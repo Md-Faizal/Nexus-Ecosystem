@@ -207,6 +207,19 @@ export default function Admin({ onExit }) {
       cpu_usage: '0.0%',
       ram_usage: '0 MB',
       storage_usage: '1.8 GB'
+    },
+    {
+      id: 'threater-app',
+      name: 'Threater Virtual Cinema',
+      node: 'container-of-souls',
+      port: 3030,
+      status: 'running',
+      type: 'docker',
+      serving_state: 'active',
+      traffic_route: 'https://faizal.uk/fun -> container-of-souls (:3030)',
+      cpu_usage: '0.8% avg',
+      ram_usage: '64 MB',
+      storage_usage: '220 MB'
     }
   ]);
 

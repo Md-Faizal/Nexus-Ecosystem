@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use tokio::time::sleep;
 
 static BLOOMBERG_CACHE: Mutex<Option<(Instant, &'static str)>> = Mutex::new(None);
+static THREATER_CACHE: Mutex<Option<(Instant, &'static str)>> = Mutex::new(None);
 static MC_MANAGER_CACHE: Mutex<Option<(Instant, Option<bool>)>> = Mutex::new(None);
 
 struct TrafficRatesTracker {
@@ -179,6 +180,50 @@ async fn bloomberg_terminal_status() -> &'static str {
     detected_status
 }
 
+async fn threater_status() -> &'static str {
+    if let Ok(guard) = THREATER_CACHE.lock() {
+        if let Some((ts, status)) = guard.as_ref() {
+            if ts.elapsed() < Duration::from_secs(15) {
+                return *status;
+            }
+        }
+    }
+
+    let req_id = format!(
+        "threater-app_status_{}",
+        chrono::Utc::now().timestamp_micros()
+    );
+    let ipc_dir = get_ipc_dir();
+    let req_path = format!("{}/{}.req", ipc_dir, req_id);
+    let res_path = format!("{}/{}.res", ipc_dir, req_id);
+
+    let mut detected_status = "stopped";
+
+    if fs::write(&req_path, "remote-docker status threater-app\n").is_ok() {
+        for _ in 0..30 {
+            sleep(Duration::from_millis(200)).await;
+            if let Ok(response) = fs::read_to_string(&res_path) {
+                let _ = fs::remove_file(&res_path);
+                let _ = fs::remove_file(&req_path);
+                let resp_upper = response.to_uppercase();
+                if resp_upper.contains("OUTPUT:RUNNING") || resp_upper.contains("RUNNING") {
+                    detected_status = "running";
+                } else {
+                    detected_status = "stopped";
+                }
+                break;
+            }
+        }
+        let _ = fs::remove_file(&req_path);
+    }
+
+    if let Ok(mut guard) = THREATER_CACHE.lock() {
+        *guard = Some((Instant::now(), detected_status));
+    }
+
+    detected_status
+}
+
 pub async fn list_services(State(_state): State<SharedState>) -> impl IntoResponse {
     // Probe ports concurrently
     let (cs_online, mc_status, _stall_admin, stall_smtps, stall_imap, nexus_online) = tokio::join!(
@@ -195,7 +240,7 @@ pub async fn list_services(State(_state): State<SharedState>) -> impl IntoRespon
     let stall_running = docker_running("stalwart-mail");
     let macos_running = docker_running("macos-server-blue");
 
-    let bloomberg_status = bloomberg_terminal_status().await;
+    let (bloomberg_status, threater_st) = tokio::join!(bloomberg_terminal_status(), threater_status());
     let services = vec![
         // ── Core ─────────────────────────────────────────────────────────────
         ServiceInfo {
@@ -456,6 +501,25 @@ pub async fn list_services(State(_state): State<SharedState>) -> impl IntoRespon
             serving_state: if bloomberg_status == "running" { "active".into() } else { "idle".into() },
             traffic_route: "bloom.faizal.uk (Port 443) on container-of-souls".into(),
         },
+        ServiceInfo {
+            id: "threater-app".into(),
+            name: "Threater Virtual Cinema".into(),
+            description: "3D IMAX virtual cinema & watch-party side project (faizal.uk/fun)".into(),
+            category: "core".into(),
+            group: "Fun & Side Projects".into(),
+            status: threater_st.into(),
+            control_type: "remote-docker".into(),
+            service_type: "docker".into(),
+            node: "container-of-souls".into(),
+            enabled: threater_st == "running",
+            port: 3030,
+            memory_mb: if threater_st == "running" { 64.0 } else { 0.0 },
+            cpu_usage: (if threater_st == "running" { "0.8% avg" } else { "0.0%" }).into(),
+            ram_usage: (if threater_st == "running" { "64 MB" } else { "0 MB" }).into(),
+            storage_usage: "220 MB".into(),
+            serving_state: if threater_st == "running" { "active".into() } else { "idle".into() },
+            traffic_route: "https://faizal.uk/fun -> container-of-souls (:3030)".into(),
+        },
     ];
 
     Json(serde_json::json!({
@@ -483,7 +547,7 @@ pub async fn control_service(
     let control_type = match service_id.as_str() {
         // Docker-controlled containers
         "stalwart-mail" | "macos-server-blue" | "personal-site-rust" => "docker",
-        "stalwart-mail-standby" | "bloomberg-terminal" | "bedrock-server" | "minecraft" | "mc-manager" | "macos-server-green" => "remote-docker",
+        "stalwart-mail-standby" | "bloomberg-terminal" | "threater-app" | "bedrock-server" | "minecraft" | "mc-manager" | "macos-server-green" => "remote-docker",
         // Systemctl-controlled services
         "cs-panel" | "nginx" | "nexus-backend" | "cockpit" => "systemctl",
         // Sub-ports: no direct control (controlled via parent container)
@@ -526,6 +590,19 @@ pub async fn control_service(
         Some(res) => res.contains("EXIT:0"),
         None => false,
     };
+
+    if service_id == "threater-app" {
+        if let Ok(mut guard) = THREATER_CACHE.lock() {
+            *guard = if success {
+                Some((
+                    Instant::now(),
+                    if valid_action == "stop" { "stopped" } else { "running" },
+                ))
+            } else {
+                None
+            };
+        }
+    }
 
     if service_id == "bloomberg-terminal" {
         if let Ok(mut guard) = BLOOMBERG_CACHE.lock() {

@@ -110,6 +110,15 @@ while true; do
         target_container="personal-site-rust"
         output=$(su - ubuntu -c "ssh -F /home/ubuntu/.ssh/config prometheus \"docker $action '$target_container'\"" 2>&1)
         exit_code=$?
+      elif [[ "$service" == "threater-app" || "$service" == "threater" ]]; then
+        target_container="threater-app"
+        if [[ "$action" == "status" ]]; then
+          output=$(su - ubuntu -c "ssh -F /home/ubuntu/.ssh/config container-of-souls \"if docker inspect -f '{{.State.Running}}' '$target_container' 2>/dev/null | grep -qx true; then printf RUNNING; else printf STOPPED; fi\"" 2>&1)
+          exit_code=$?
+        else
+          output=$(su - ubuntu -c "ssh -F /home/ubuntu/.ssh/config container-of-souls \"docker $action '$target_container'\"" 2>&1)
+          exit_code=$?
+        fi
       elif [[ "$service" =~ ^(stalwart-mail|stalwart-mail-standby|macos-server-green|personal-site-rust|personal-site-cos)$ ]]; then
         target_container="$service"
         [[ "$service" == "personal-site-cos" ]] && target_container="personal-site-rust"
