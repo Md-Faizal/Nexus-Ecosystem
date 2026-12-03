@@ -25,53 +25,27 @@ impl FitnessScore {
         all_clouds_dark: bool,
         services_healthy: bool,
     ) -> Self {
-        let free_ram_mb = total_ram_mb.saturating_sub(used_ram_mb);
-        let ram_headroom_pct = if total_ram_mb > 0 {
-            ((free_ram_mb as f32 / total_ram_mb as f32) * 100.0).clamp(0.0, 100.0)
-        } else {
-            0.0
-        };
-
-        let cpu_headroom_pct = (100.0 - cpu_usage_pct).clamp(0.0, 100.0);
-        let network_health_pct = if services_healthy { 100.0 } else { 60.0 };
-
-        // Composite resource score (0 - 100%)
-        let resource_score = 0.40 * ram_headroom_pct + 0.35 * cpu_headroom_pct + 0.25 * network_health_pct;
-
-        // Tier Factor: Cloud is heavily prioritized when available.
-        // If all cloud nodes are dark (doomsday blackout), edge scales to 1.0!
-        let tier_factor = if is_cloud {
-            1.0
-        } else if all_clouds_dark {
-            1.0
-        } else {
-            0.70
-        };
-
-        let fitness_pct = (resource_score * tier_factor).clamp(0.0, 100.0);
-
-        let role_label = if is_cloud && fitness_pct >= 85.0 {
-            "👑 Active Cloud Coordinator".to_string()
-        } else if is_cloud {
-            "⚡ Warm Quorum Standby".to_string()
-        } else if all_clouds_dark && fitness_pct >= 70.0 {
-            "🛡️ Local Emergency Coordinator".to_string()
-        } else {
-            "🛡️ Edge Worker Standby".to_string()
-        };
+        let computed = nexus_protocol::compute_fitness_score(
+            total_ram_mb,
+            used_ram_mb,
+            cpu_usage_pct,
+            is_cloud,
+            all_clouds_dark,
+            services_healthy,
+        );
 
         Self {
-            fitness_pct,
-            tier: if is_cloud { "cloud".into() } else { "edge".into() },
-            is_cloud,
-            ram_headroom_pct,
-            cpu_headroom_pct,
-            network_health_pct,
-            services_healthy,
-            free_ram_mb,
-            total_ram_mb,
-            cpu_usage_pct,
-            role_label,
+            fitness_pct: computed.fitness_pct,
+            tier: computed.tier,
+            is_cloud: computed.is_cloud,
+            ram_headroom_pct: computed.ram_headroom_pct,
+            cpu_headroom_pct: computed.cpu_headroom_pct,
+            network_health_pct: computed.network_health_pct,
+            services_healthy: computed.services_healthy,
+            free_ram_mb: computed.free_ram_mb,
+            total_ram_mb: computed.total_ram_mb,
+            cpu_usage_pct: computed.cpu_usage_pct,
+            role_label: computed.role_label,
             timestamp: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_secs())

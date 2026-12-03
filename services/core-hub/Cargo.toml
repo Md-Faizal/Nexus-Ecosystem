@@ -12,6 +12,7 @@ name = "personal-site-rust"
 path = "src/main.rs"
 
 [dependencies]
+nexus-protocol = { path = "../../crates/nexus-protocol" }
 axum = { version = "0.7", features = ["multipart", "ws"] }
 tokio = { version = "1", features = ["full"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
@@ -20,7 +21,7 @@ uuid = { version = "1", features = ["v4"] }
 tower = "0.4"
 tower-http = { version = "0.5", features = ["fs", "cors", "trace"] }
 # bundled = compiles SQLite from source (no host lib needed inside Docker)
-rusqlite = { version = "0.31", features = ["bundled"] }
+rusqlite = { version = "0.31", features = ["bundled", "backup"] }
 # lettre with rustls (no OpenSSL dependency — smaller image, musl-compatible)
 lettre = { version = "0.11", default-features = false, features = ["tokio1-rustls-tls", "builder", "smtp-transport"] }
 serde = { version = "1.0", features = ["derive"] }

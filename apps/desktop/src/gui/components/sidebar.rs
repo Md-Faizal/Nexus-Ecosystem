@@ -9,6 +9,7 @@ fn route_icon(route: GuiRoute) -> IconKind {
         GuiRoute::Overview => IconKind::Overview,
         GuiRoute::Telemetry => IconKind::Telemetry,
         GuiRoute::Cluster => IconKind::Cluster,
+        GuiRoute::Store => IconKind::Store,
         GuiRoute::AiStudio => IconKind::AiStudio,
         GuiRoute::Diagnostics => IconKind::Diagnostics,
     }

@@ -1,4 +1,4 @@
-use crate::auth::crypto::{sha256_hash, verify_jwt};
+use crate::auth::crypto::sha256_hash;
 use crate::state::SharedState;
 use axum::{
     async_trait,
@@ -137,9 +137,8 @@ impl FromRequestParts<SharedState> for AuthenticatedUser {
             }
         }
 
-        // 3. JWT Verification
-        let jwt_secret = state.config.admin_pin.as_bytes(); // Fallback / or DB settings
-        let claims = match verify_jwt(raw_token, jwt_secret) {
+        // 3. JWT Verification (uses durable cluster JWT secret with legacy admin_pin fallback)
+        let claims = match state.verify_jwt_claims(raw_token) {
             Ok(c) => c,
             Err(err) => {
                 warn!("JWT validation failed: {}", err);

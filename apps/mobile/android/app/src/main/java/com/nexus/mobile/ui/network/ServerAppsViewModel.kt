@@ -10,6 +10,9 @@ import com.nexus.mobile.data.network.NexusMeshClient
 import com.nexus.mobile.data.network.NexusNetworkClient
 import com.nexus.mobile.data.network.NexusServiceInfo
 import dagger.hilt.android.lifecycle.HiltViewModel
+import com.nexus.mobile.data.network.OverflowPolicyConfig
+import com.nexus.mobile.data.network.QuorumStatusInfo
+import com.nexus.mobile.data.network.StoreAppItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -31,6 +34,9 @@ data class ServerAppsUiState(
     val actionStatus: String? = null,
     val isSyncingR2: Boolean = false,
     val lastR2SyncLabel: String = "SQLite + R2 • Active",
+    val storeApps: List<StoreAppItem> = emptyList(),
+    val storeCategoryFilter: String = "all",
+    val quorumStatus: QuorumStatusInfo? = null,
 ) {
     val selectedCloudNode: CloudNodeStats?
         get() = cloudNodes.firstOrNull { it.id == selectedCloudId } ?: cloudNodes.firstOrNull()
@@ -77,6 +83,11 @@ class ServerAppsViewModel @Inject constructor(
 
     init {
         meshClient.start()
+        mdnsManager.registerSelf(
+            nodeId = "android-${android.os.Build.MODEL.lowercase().replace(' ', '-')}",
+            port = 7474,
+            role = "mobile_ambient",
+        )
         viewModelScope.launch {
             mdnsManager.peers.collect { peers ->
                 _uiState.update { it.copy(mdnsPeers = peers) }
@@ -85,6 +96,10 @@ class ServerAppsViewModel @Inject constructor(
                         it.nodeId.contains("hub", ignoreCase = true)
                 }
                 networkClient.lanOverrideBaseUrl = lanHub?.let { "http://${it.host}:${it.port}" }
+                val bestDesktop = peers
+                    .filterNot { it.role.contains("mobile", ignoreCase = true) || it.role.contains("android", ignoreCase = true) }
+                    .maxByOrNull { (if (it.ollamaReady) 50f else 0f) + it.fitnessPct }
+                networkClient.lanFallbackBaseUrl = bestDesktop?.let { "http://${it.host}:${it.port}" }
             }
         }
         refresh()
@@ -114,15 +129,21 @@ class ServerAppsViewModel @Inject constructor(
                 val cloudDef = async { networkClient.fetchClusterSystemStats() }
                 val meshDef = async { networkClient.fetchFleetNodes() }
                 val svcDef = async { networkClient.fetchServices() }
+                val storeDef = async { networkClient.getStoreCatalog() }
+                val quorumDef = async { networkClient.getQuorumStatus() }
 
                 val cloudRes = cloudDef.await()
                 val meshRes = meshDef.await()
                 val svcRes = svcDef.await()
+                val storeRes = storeDef.await()
+                val quorumRes = quorumDef.await()
 
                 _uiState.update { state ->
                     val clouds = cloudRes.getOrElse { state.cloudNodes }
                     val meshes = meshRes.getOrElse { state.meshNodes }
                     val svcs = svcRes.getOrElse { state.services }
+                    val stores = storeRes.getOrElse { state.storeApps }
+                    val quorum = quorumRes.getOrElse { state.quorumStatus }
 
                     // Only surface an error banner if ALL requests failed AND we have no cached data
                     val err = if (clouds.isEmpty() && meshes.isEmpty()) {
@@ -136,6 +157,8 @@ class ServerAppsViewModel @Inject constructor(
                         cloudNodes = clouds,
                         meshNodes = meshes,
                         services = svcs,
+                        storeApps = stores,
+                        quorumStatus = quorum,
                         selectedMeshNodeId = state.selectedMeshNodeId?.takeIf { id -> meshes.any { it.nodeId == id } }
                             ?: meshes.firstOrNull()?.nodeId,
                         actionStatus = err,
@@ -235,6 +258,62 @@ class ServerAppsViewModel @Inject constructor(
                     actionStatus = msg,
                 )
             }
+        }
+    }
+
+    fun setStoreCategory(cat: String) {
+        _uiState.update { it.copy(storeCategoryFilter = cat) }
+    }
+
+    fun deployStoreApp(appId: String, nodeId: String? = null) {
+        _uiState.update { it.copy(actionStatus = "Deploying $appId...") }
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = networkClient.deployStoreApp(appId, nodeId, startAfterInstall = true)
+            _uiState.update { s ->
+                s.copy(actionStatus = res.getOrElse { "Deploy failed: ${it.message}" })
+            }
+            refresh()
+        }
+    }
+
+    fun controlStoreApp(appId: String, action: String, nodeId: String? = null) {
+        _uiState.update { it.copy(actionStatus = "Running $action on $appId...") }
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = networkClient.controlStoreApp(appId, action, nodeId)
+            _uiState.update { s ->
+                s.copy(actionStatus = res.getOrElse { "Action failed: ${it.message}" })
+            }
+            refresh()
+        }
+    }
+
+    fun triggerQuorumElection(preferredNodeId: String? = null) {
+        _uiState.update { it.copy(actionStatus = "Running quorum vote...") }
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = networkClient.triggerQuorumElection("cluster_leader", preferredNodeId)
+            _uiState.update { s ->
+                s.copy(actionStatus = res.getOrElse { "Election failed: ${it.message}" })
+            }
+            refresh()
+        }
+    }
+
+    fun toggleOverflowPolicy() {
+        val current = _uiState.value.quorumStatus?.policy ?: OverflowPolicyConfig()
+        val nextMode = if (current.policy == "outage_only") "threshold_overflow" else "outage_only"
+        val updated = current.copy(policy = nextMode)
+        _uiState.update { it.copy(actionStatus = "Updating overflow policy -> $nextMode...") }
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = networkClient.updateQuorumPolicy(updated)
+            _uiState.update { s ->
+                s.copy(
+                    actionStatus = res.fold(
+                        onSuccess = { "Overflow policy set to ${it.policy}" },
+                        onFailure = { "Policy update failed: ${it.message}" },
+                    )
+                )
+            }
+            refresh()
         }
     }
 }

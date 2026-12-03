@@ -1,3 +1,9 @@
+pub use nexus_protocol::{
+    AppActionPayload, AppCategory, AppFailoverPolicy, AppInstallPayload, AppLifecycleAction,
+    AppStatusReportPayload, DbSyncNoticePayload, LeaderLeaseNoticePayload, NodeAppState,
+    NodeScoreReportPayload, NodeTier, PortMapping, QuorumVoteRequestPayload,
+    QuorumVoteResponsePayload, StoreAppSpec, TunnelRouteSpec,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -104,6 +110,16 @@ pub enum MeshMessage {
         success: bool,
         error: Option<String>,
     },
+
+    // ─── Unified Store, Quorum Voting & DB Sync ───
+    NodeScoreReport(NodeScoreReportPayload),
+    QuorumVoteRequest(QuorumVoteRequestPayload),
+    QuorumVoteResponse(QuorumVoteResponsePayload),
+    LeaderLeaseNotice(LeaderLeaseNoticePayload),
+    AppInstall(AppInstallPayload),
+    AppAction(AppActionPayload),
+    AppStatusReport(AppStatusReportPayload),
+    DbSyncNotice(DbSyncNoticePayload),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -83,10 +83,16 @@ impl VanguardEngine {
 
     pub async fn run(&self) {
         info!("Vanguard Watchdog Engine started. Monitoring {} applications every {:?}.", self.targets.len(), self.poll_interval);
+        let mut cycle: u64 = 0;
 
         loop {
             for target in &self.targets {
                 self.process_target(target).await;
+            }
+            cycle += 1;
+            // Every 40 cycles (~30m), check root disk usage and prune stale Docker/snapshot bloat
+            if cycle % 40 == 0 {
+                run_disk_hygiene_pass();
             }
             sleep(self.poll_interval).await;
         }
@@ -276,6 +282,48 @@ fn recreate_container(compose_file: &str, service_name: &str) {
             service_name,
         ])
         .output();
+}
+
+/// Micro-VM disk hygiene guard: alerts at >85% root disk usage and prunes dangling Docker layers / temp snapshots.
+fn run_disk_hygiene_pass() {
+    #[cfg(target_os = "linux")]
+    let usage_pct = Command::new("df")
+        .args(["--output=pcent", "/"])
+        .output()
+        .ok()
+        .and_then(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .nth(1)
+                .and_then(|l| l.trim().trim_end_matches('%').parse::<u32>().ok())
+        })
+        .unwrap_or(0);
+
+    #[cfg(not(target_os = "linux"))]
+    let usage_pct: u32 = 0;
+
+    if usage_pct >= 85 {
+        warn!("[Disk-Hygiene] Root filesystem usage at {}% (>= 85%). Pruning dangling Docker images and stale snapshots...", usage_pct);
+        let _ = Command::new("docker").args(["image", "prune", "-f"]).output();
+        let _ = Command::new("docker").args(["builder", "prune", "-f", "--keep-storage=512MB"]).output();
+    } else {
+        let _ = Command::new("docker").args(["image", "prune", "-f"]).output();
+    }
+
+    if let Ok(entries) = fs::read_dir(std::env::temp_dir()) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with("nexus_snap_") || name.starts_with("nexus_up_") {
+                if let Ok(meta) = entry.metadata() {
+                    if let Ok(modified) = meta.modified() {
+                        if modified.elapsed().unwrap_or_default() > Duration::from_secs(3600) {
+                            let _ = fs::remove_file(entry.path());
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[tokio::main]

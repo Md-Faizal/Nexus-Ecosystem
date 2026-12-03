@@ -550,6 +550,167 @@ fun ServerAppsScreen(
                     }
                 }
 
+                // 8B. Score-Weighted Quorum & Edge Overflow Governance
+                item {
+                    val quorum = state.quorumStatus
+                    NexusSectionHeader(
+                        title = "Quorum & Failover Policy",
+                        trailing = quorum?.let { "Term ${it.term}" } ?: "Standby",
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    NexusGlassCard {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(
+                                    text = quorum?.clusterLeaderId?.let {
+                                        "Leader: $it (${quorum.clusterLeaderTier ?: "cloud"})"
+                                    } ?: "Cluster Leader: Evaluating",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                val policyMode = quorum?.policy?.policy ?: "outage_only"
+                                val cloudState = if (quorum?.allCloudsDark == true) "ALL 3 CLOUDS DARK" else "Cloud Quorum OK"
+                                Text(
+                                    text = "$cloudState • Edge Policy: $policyMode",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (quorum?.allCloudsDark == true) palette.dangerAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Surface(
+                                    onClick = viewModel::toggleOverflowPolicy,
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = palette.cardElevated,
+                                ) {
+                                    Text(
+                                        text = if ((quorum?.policy?.policy ?: "outage_only") == "outage_only") "Outage" else "Threshold",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = FzLimeAccent,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    )
+                                }
+                                Surface(
+                                    onClick = { viewModel.triggerQuorumElection(null) },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = palette.cardElevated,
+                                ) {
+                                    Text(
+                                        text = "Vote",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 8C. Nexus Steam App & Game Store
+                item {
+                    NexusSectionHeader(
+                        title = "Nexus Store",
+                        trailing = "${state.storeApps.size} packages",
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(listOf("all" to "All", "core" to "Core-3", "app" to "Apps", "game" to "Games")) { (catKey, label) ->
+                            val selected = state.storeCategoryFilter == catKey
+                            Surface(
+                                onClick = { viewModel.setStoreCategory(catKey) },
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (selected) palette.cardElevated else palette.cardSurface,
+                                border = nexusSpecularBorder(palette.isDark, if (selected) 1f else 0.75f),
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (selected) FzLimeAccent else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+
+                    val filteredStore = state.storeApps.filter {
+                        state.storeCategoryFilter == "all" || it.category.equals(state.storeCategoryFilter, ignoreCase = true)
+                    }
+                    if (filteredStore.isEmpty()) {
+                        NexusGlassCard {
+                            Text(
+                                text = "Tap Refresh to sync Nexus Store packages from Hub.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            filteredStore.forEach { app ->
+                                NexusGlassCard {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                            Text(
+                                                text = "${app.name} • v${app.version}",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = "${app.category.uppercase()} • ${app.supportedArches.joinToString()} • ep ${app.latestDbEpoch}" +
+                                                    (app.activeLeaderNode?.let { " • $it" } ?: ""),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        item {
+                                            Surface(
+                                                onClick = { viewModel.deployStoreApp(app.id, null) },
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = FzLimeAccent.copy(alpha = 0.18f),
+                                            ) {
+                                                Text(
+                                                    text = "Install",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = FzLimeAccent,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                )
+                                            }
+                                        }
+                                        items(listOf("start" to "Start", "stop" to "Stop", "sync_state" to "Sync DB", "failover" to "Failover")) { (act, lbl) ->
+                                            Surface(
+                                                onClick = { viewModel.controlStoreApp(app.id, act, null) },
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = palette.cardElevated,
+                                            ) {
+                                                Text(
+                                                    text = lbl,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // 9. Everyday Apps Grid
                 item {
                     NexusSectionHeader(title = "Everyday Apps")

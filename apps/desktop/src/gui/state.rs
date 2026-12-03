@@ -2,7 +2,10 @@ use crate::config::AgentConfig;
 use crate::mesh::protocol::{AiEngineTelemetry, GpuTelemetry, ServiceTelemetry, TelemetryPayload};
 use crate::modules::ai_bridge::{AiBridge, OllamaProcessModel};
 use crate::modules::chat_storage::{ChatMessageItem, ChatSession, ChatSessionMeta, ChatStorage};
-use crate::modules::cluster_ops::{ClusterOps, RemoteNodeInfo, RemoteServiceInfo};
+use crate::modules::cluster_ops::{
+    ClusterOps, QuorumStatusResponse, RemoteNodeInfo, RemoteServiceInfo, StoreAppView,
+    StoreCatalogResponse,
+};
 use crate::modules::crash::CrashRecord;
 use crate::modules::docker::DockerSupervisor;
 use crate::modules::fitness::FitnessScore;
@@ -45,15 +48,17 @@ pub enum GuiRoute {
     Overview,
     Telemetry,
     Cluster,
+    Store,
     AiStudio,
     Diagnostics,
 }
 
 impl GuiRoute {
-    pub const ALL: [GuiRoute; 5] = [
+    pub const ALL: [GuiRoute; 6] = [
         GuiRoute::Overview,
         GuiRoute::Telemetry,
         GuiRoute::Cluster,
+        GuiRoute::Store,
         GuiRoute::AiStudio,
         GuiRoute::Diagnostics,
     ];
@@ -63,6 +68,7 @@ impl GuiRoute {
             GuiRoute::Overview => "Overview",
             GuiRoute::Telemetry => "Telemetry",
             GuiRoute::Cluster => "Cluster & Mesh",
+            GuiRoute::Store => "App Store",
             GuiRoute::AiStudio => "AI Studio",
             GuiRoute::Diagnostics => "Diagnostics",
         }
@@ -73,6 +79,7 @@ impl GuiRoute {
             GuiRoute::Overview => "HUD",
             GuiRoute::Telemetry => "HW",
             GuiRoute::Cluster => "Mesh",
+            GuiRoute::Store => "Store",
             GuiRoute::AiStudio => "AI",
             GuiRoute::Diagnostics => "Diag",
         }
@@ -83,6 +90,7 @@ impl GuiRoute {
             GuiRoute::Overview => "◈",
             GuiRoute::Telemetry => "▤",
             GuiRoute::Cluster => "⬡",
+            GuiRoute::Store => "▦",
             GuiRoute::AiStudio => "✦",
             GuiRoute::Diagnostics => "⚡",
         }
@@ -95,6 +103,7 @@ impl GuiRoute {
             GuiRoute::Cluster => "3",
             GuiRoute::AiStudio => "4",
             GuiRoute::Diagnostics => "5",
+            GuiRoute::Store => "6",
         }
     }
 }
@@ -242,6 +251,40 @@ pub enum GuiCommand {
     ForceUpdate {
         manifest_url: String,
     },
+    RefreshStoreAndQuorum {
+        hub_url: String,
+        pin: Option<String>,
+    },
+    DeployStoreApp {
+        hub_url: String,
+        pin: Option<String>,
+        app_id: String,
+        node_id: Option<String>,
+        start_after_install: bool,
+    },
+    StoreAppAction {
+        hub_url: String,
+        pin: Option<String>,
+        app_id: String,
+        node_id: Option<String>,
+        action: String,
+    },
+    TriggerQuorumElection {
+        hub_url: String,
+        pin: Option<String>,
+        scope: Option<String>,
+        preferred_node_id: Option<String>,
+    },
+    UpdateOverflowPolicy {
+        hub_url: String,
+        pin: Option<String>,
+        policy: nexus_protocol::OverflowThresholds,
+    },
+    SyncAiChatToHub {
+        hub_url: String,
+        pin: Option<String>,
+        session: ChatSession,
+    },
     RunDaemonAction(DaemonAction),
 }
 
@@ -251,6 +294,10 @@ pub enum GuiEvent {
         nodes: Result<Vec<RemoteNodeInfo>, String>,
         services: Result<Vec<RemoteServiceInfo>, String>,
         latency_ms: Option<u64>,
+    },
+    StoreAndQuorumUpdated {
+        catalog: Result<StoreCatalogResponse, String>,
+        quorum: Result<QuorumStatusResponse, String>,
     },
     DockerUpdated(Vec<ServiceTelemetry>),
     OllamaUpdated {
@@ -324,6 +371,15 @@ pub struct GuiState {
     pub hub_latency_ms: Option<u64>,
     pub docker_containers: Vec<ServiceTelemetry>,
     pub selected_node_id: Option<String>,
+
+    // Nexus Store & Quorum Governance
+    pub store_apps: Vec<StoreAppView>,
+    pub store_category_filter: String,
+    pub store_target_node_input: String,
+    pub store_loading: bool,
+    pub store_error: Option<String>,
+    pub quorum_status: Option<QuorumStatusResponse>,
+    pub overflow_draft: nexus_protocol::OverflowThresholds,
 
     // Topology & Fleet Mesh Controls
     pub topology_zoom: f32,
@@ -827,6 +883,184 @@ async fn handle_command(cmd: GuiCommand, tx: &Sender<GuiEvent>) {
             }
         }
 
+        GuiCommand::RefreshStoreAndQuorum { hub_url, pin } => {
+            if let Some(pin_val) = pin.as_deref() {
+                let (catalog, quorum) = tokio::join!(
+                    ClusterOps::fetch_store_catalog(&hub_url, Some(pin_val)),
+                    ClusterOps::fetch_quorum_status(&hub_url, Some(pin_val))
+                );
+                let _ = tx.send(GuiEvent::StoreAndQuorumUpdated { catalog, quorum });
+            } else {
+                let _ = tx.send(GuiEvent::StoreAndQuorumUpdated {
+                    catalog: Err("Admin PIN / Nexus PAT required in Preferences".to_string()),
+                    quorum: Err("Admin PIN / Nexus PAT required in Preferences".to_string()),
+                });
+            }
+        }
+
+        GuiCommand::DeployStoreApp {
+            hub_url,
+            pin,
+            app_id,
+            node_id,
+            start_after_install,
+        } => {
+            match ClusterOps::deploy_store_app(
+                &hub_url,
+                pin.as_deref(),
+                &app_id,
+                node_id.as_deref(),
+                start_after_install,
+            )
+            .await
+            {
+                Ok(msg) => {
+                    let _ = tx.send(GuiEvent::Toast {
+                        msg,
+                        level: LogLevel::Success,
+                        source: "Store".to_string(),
+                    });
+                    let (catalog, quorum) = tokio::join!(
+                        ClusterOps::fetch_store_catalog(&hub_url, pin.as_deref()),
+                        ClusterOps::fetch_quorum_status(&hub_url, pin.as_deref())
+                    );
+                    let _ = tx.send(GuiEvent::StoreAndQuorumUpdated { catalog, quorum });
+                }
+                Err(e) => {
+                    let _ = tx.send(GuiEvent::Toast {
+                        msg: format!("Deploy failed: {}", e),
+                        level: LogLevel::Error,
+                        source: "Store".to_string(),
+                    });
+                }
+            }
+        }
+
+        GuiCommand::StoreAppAction {
+            hub_url,
+            pin,
+            app_id,
+            node_id,
+            action,
+        } => {
+            match ClusterOps::dispatch_store_action(
+                &hub_url,
+                pin.as_deref(),
+                &app_id,
+                node_id.as_deref(),
+                &action,
+            )
+            .await
+            {
+                Ok(msg) => {
+                    let _ = tx.send(GuiEvent::Toast {
+                        msg,
+                        level: LogLevel::Success,
+                        source: "Store".to_string(),
+                    });
+                    let (catalog, quorum) = tokio::join!(
+                        ClusterOps::fetch_store_catalog(&hub_url, pin.as_deref()),
+                        ClusterOps::fetch_quorum_status(&hub_url, pin.as_deref())
+                    );
+                    let _ = tx.send(GuiEvent::StoreAndQuorumUpdated { catalog, quorum });
+                }
+                Err(e) => {
+                    let _ = tx.send(GuiEvent::Toast {
+                        msg: format!("Store action failed: {}", e),
+                        level: LogLevel::Error,
+                        source: "Store".to_string(),
+                    });
+                }
+            }
+        }
+
+        GuiCommand::TriggerQuorumElection {
+            hub_url,
+            pin,
+            scope,
+            preferred_node_id,
+        } => {
+            match ClusterOps::trigger_quorum_election(
+                &hub_url,
+                pin.as_deref(),
+                scope.as_deref(),
+                preferred_node_id.as_deref(),
+            )
+            .await
+            {
+                Ok(msg) => {
+                    let _ = tx.send(GuiEvent::Toast {
+                        msg,
+                        level: LogLevel::Success,
+                        source: "Quorum".to_string(),
+                    });
+                    let (catalog, quorum) = tokio::join!(
+                        ClusterOps::fetch_store_catalog(&hub_url, pin.as_deref()),
+                        ClusterOps::fetch_quorum_status(&hub_url, pin.as_deref())
+                    );
+                    let _ = tx.send(GuiEvent::StoreAndQuorumUpdated { catalog, quorum });
+                }
+                Err(e) => {
+                    let _ = tx.send(GuiEvent::Toast {
+                        msg: format!("Quorum election failed: {}", e),
+                        level: LogLevel::Error,
+                        source: "Quorum".to_string(),
+                    });
+                }
+            }
+        }
+
+        GuiCommand::UpdateOverflowPolicy {
+            hub_url,
+            pin,
+            policy,
+        } => {
+            match ClusterOps::update_quorum_policy(&hub_url, pin.as_deref(), &policy).await {
+                Ok(saved) => {
+                    let _ = tx.send(GuiEvent::Toast {
+                        msg: format!("Updated overflow policy: {:?}", saved.policy),
+                        level: LogLevel::Success,
+                        source: "Quorum".to_string(),
+                    });
+                    let (catalog, quorum) = tokio::join!(
+                        ClusterOps::fetch_store_catalog(&hub_url, pin.as_deref()),
+                        ClusterOps::fetch_quorum_status(&hub_url, pin.as_deref())
+                    );
+                    let _ = tx.send(GuiEvent::StoreAndQuorumUpdated { catalog, quorum });
+                }
+                Err(e) => {
+                    let _ = tx.send(GuiEvent::Toast {
+                        msg: format!("Policy update failed: {}", e),
+                        level: LogLevel::Error,
+                        source: "Quorum".to_string(),
+                    });
+                }
+            }
+        }
+
+        GuiCommand::SyncAiChatToHub {
+            hub_url,
+            pin,
+            session,
+        } => {
+            match ChatStorage::sync_session_to_hub(&session, &hub_url, pin.as_deref()).await {
+                Ok(id) => {
+                    let _ = tx.send(GuiEvent::Toast {
+                        msg: format!("Synced chat '{}' to Hub", id),
+                        level: LogLevel::Success,
+                        source: "AI Studio".to_string(),
+                    });
+                }
+                Err(e) => {
+                    let _ = tx.send(GuiEvent::Toast {
+                        msg: format!("Cloud sync error: {}", e),
+                        level: LogLevel::Warn,
+                        source: "AI Studio".to_string(),
+                    });
+                }
+            }
+        }
+
         GuiCommand::RunDaemonAction(action) => {
             let res = tokio::task::spawn_blocking(move || match action {
                 DaemonAction::Start => ServiceManager::start(false)
@@ -978,6 +1212,13 @@ mod tests {
             hub_latency_ms: None,
             docker_containers: vec![],
             selected_node_id: None,
+            store_apps: vec![],
+            store_category_filter: "all".to_string(),
+            store_target_node_input: String::new(),
+            store_loading: false,
+            store_error: None,
+            quorum_status: None,
+            overflow_draft: nexus_protocol::OverflowThresholds::default(),
             topology_zoom: 1.0,
             topology_pan: eframe::egui::Vec2::ZERO,
             topology_view_mode: TopologyViewMode::CanBusHybrid,

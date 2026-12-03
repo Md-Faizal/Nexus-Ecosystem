@@ -364,6 +364,73 @@ fn init_schema(conn: &Connection) -> Result<()> {
         );
 
         CREATE INDEX IF NOT EXISTS idx_responder_sender ON mail_responder_cooldown(sender_email);
+
+        -- Unified Nexus Store Catalog (Docker + SQLite Workloads)
+        CREATE TABLE IF NOT EXISTS store_apps (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            description TEXT NOT NULL,
+            category TEXT NOT NULL DEFAULT 'app',
+            docker_image TEXT NOT NULL,
+            supported_arches_json TEXT NOT NULL DEFAULT '["x86_64"]',
+            ports_json TEXT NOT NULL DEFAULT '[]',
+            sqlite_db_paths_json TEXT NOT NULL DEFAULT '[]',
+            save_dirs_json TEXT NOT NULL DEFAULT '[]',
+            min_ram_mb INTEGER NOT NULL DEFAULT 128,
+            requires_public_ip INTEGER NOT NULL DEFAULT 0,
+            oidc_app_id TEXT,
+            failover_policy TEXT NOT NULL DEFAULT 'cloud_first',
+            version TEXT NOT NULL DEFAULT 'latest',
+            is_core_three INTEGER NOT NULL DEFAULT 0,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE TABLE IF NOT EXISTS node_installed_apps (
+            node_id TEXT NOT NULL,
+            app_id TEXT NOT NULL REFERENCES store_apps(id) ON DELETE CASCADE,
+            installed_version TEXT NOT NULL DEFAULT 'latest',
+            container_status TEXT NOT NULL DEFAULT 'installed',
+            last_synced_epoch INTEGER NOT NULL DEFAULT 0,
+            db_sha256 TEXT,
+            last_synced_at DATETIME,
+            serving_port INTEGER,
+            is_active_writer INTEGER NOT NULL DEFAULT 0,
+            pending_upgrade_version TEXT,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (node_id, app_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS quorum_leases (
+            scope TEXT PRIMARY KEY,
+            leader_node_id TEXT NOT NULL,
+            leader_tier TEXT NOT NULL,
+            term INTEGER NOT NULL DEFAULT 1,
+            db_epoch INTEGER NOT NULL DEFAULT 0,
+            score REAL NOT NULL DEFAULT 0.0,
+            all_clouds_dark INTEGER NOT NULL DEFAULT 0,
+            expires_at DATETIME NOT NULL,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE TABLE IF NOT EXISTS store_app_secrets (
+            app_id TEXT NOT NULL,
+            env_key TEXT NOT NULL,
+            env_value TEXT NOT NULL,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (app_id, env_key)
+        );
+
+        CREATE TABLE IF NOT EXISTS db_sync_snapshots (
+            app_id TEXT NOT NULL,
+            db_name TEXT NOT NULL,
+            epoch INTEGER NOT NULL DEFAULT 1,
+            sha256 TEXT NOT NULL,
+            size_bytes INTEGER NOT NULL DEFAULT 0,
+            source_node_id TEXT NOT NULL,
+            storage_uri TEXT NOT NULL,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (app_id, db_name)
+        );
         "#,
     )?;
 
@@ -385,6 +452,12 @@ fn init_schema(conn: &Connection) -> Result<()> {
         ("resend_api_key", ""),
         ("mail_active_tier", "tier1"),
         ("mail_preferred_cloud", "resend"),
+        ("edge_failover_policy", "outage_only"),
+        ("overflow_cpu_threshold_pct", "85.0"),
+        ("overflow_ram_threshold_pct", "85.0"),
+        ("overflow_fitness_floor", "45.0"),
+        ("mesh_require_pat", "false"),
+        ("cloudflare_failover_mode", "api_tunnel_and_ipv6"),
     ];
 
     for (k, v) in defaults {
@@ -393,6 +466,29 @@ fn init_schema(conn: &Connection) -> Result<()> {
             params![k, v],
         );
     }
+
+    // Ensure a durable 64-char JWT signing secret exists in settings for cluster-wide JWT continuity
+    let existing_jwt_secret: Option<String> = conn
+        .query_row(
+            "SELECT value FROM settings WHERE key = 'nexus_jwt_secret'",
+            [],
+            |r| r.get(0),
+        )
+        .ok();
+    if existing_jwt_secret
+        .as_deref()
+        .map(|s| s.trim().is_empty())
+        .unwrap_or(true)
+    {
+        let generated = crate::auth::crypto::generate_random_token(32);
+        let _ = conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('nexus_jwt_secret', ?1)",
+            params![generated],
+        );
+    }
+
+    // Seed Store apps catalog with current x86_64 Docker + SQLite workloads
+    seed_store_apps(conn)?;
 
     // Seed initial projects if table is empty
     let project_count: i64 = conn.query_row(
@@ -744,6 +840,468 @@ pub async fn log_mail_responder_event(
     conn.execute(
         "INSERT INTO mail_responder_logs (message_id, sender_email, subject, action) VALUES (?1, ?2, ?3, ?4)",
         params![msg_id, email, subject, action],
+    )?;
+    Ok(())
+}
+
+fn seed_store_apps(conn: &Connection) -> Result<()> {
+    let apps = [
+        (
+            "personal-site-rust",
+            "Personal Site & Nexus Core Hub",
+            "Portfolio, Nexus Central Auth IdP, Fleet Control Plane, and Admin Console.",
+            "core",
+            "ghcr.io/fazztronic/personal-site-rust:latest",
+            r#"["x86_64"]"#,
+            r#"[{"host_port":3002,"container_port":3002,"protocol":"http","public_tunnel":true}]"#,
+            r#"["messages.db","cluster_hub.db"]"#,
+            r#"[]"#,
+            64i64,
+            0i64,
+            Some("app_web_admin"),
+            "cloud_first",
+            "0.1.0",
+            1i64,
+        ),
+        (
+            "macos-server",
+            "macOS Business Suite",
+            "Interactive macOS business desktop, ERP, billing, and orders platform.",
+            "core",
+            "ghcr.io/fazztronic/macos-server:latest",
+            r#"["x86_64"]"#,
+            r#"[{"host_port":3001,"container_port":3001,"protocol":"http","public_tunnel":true}]"#,
+            r#"["MacOS.db"]"#,
+            r#"[]"#,
+            256i64,
+            0i64,
+            Some("app_macos_suite"),
+            "cloud_first",
+            "1.0.0",
+            1i64,
+        ),
+        (
+            "stalwart-mail",
+            "Stalwart Mail Server",
+            "Enterprise IMAP/JMAP/SMTP mail server (cloud-active; local read/Resend-outbound snapshot during total blackout).",
+            "core",
+            "stalwartlabs/stalwart:latest",
+            r#"["x86_64"]"#,
+            r#"[{"host_port":8080,"container_port":8080,"protocol":"http","public_tunnel":true},{"host_port":465,"container_port":465,"protocol":"tcp","public_tunnel":false},{"host_port":587,"container_port":587,"protocol":"tcp","public_tunnel":false},{"host_port":993,"container_port":993,"protocol":"tcp","public_tunnel":false}]"#,
+            r#"["mail.db"]"#,
+            r#"["mail/etc"]"#,
+            192i64,
+            1i64,
+            Some("app_stalwart_mail"),
+            "cloud_first",
+            "latest",
+            1i64,
+        ),
+        (
+            "threater-app",
+            "Threater Virtual Cinema",
+            "3D IMAX virtual cinema and multiplayer watch-party side project (faizal.uk/fun).",
+            "app",
+            "ghcr.io/fazztronic/threater-app:latest",
+            r#"["x86_64"]"#,
+            r#"[{"host_port":3030,"container_port":3030,"protocol":"http","public_tunnel":true}]"#,
+            r#"["threater.db"]"#,
+            r#"[]"#,
+            128i64,
+            0i64,
+            Some("app_threater"),
+            "load_balance",
+            "1.0.0",
+            0i64,
+        ),
+        (
+            "mc-manager",
+            "Minecraft Server & Controller",
+            "Dedicated Paper/Forge/Fabric/Bedrock orchestrator with world snapshot sync and TCP/UDP tunneling.",
+            "game",
+            "ghcr.io/fazztronic/mc-manager:latest",
+            r#"["x86_64"]"#,
+            r#"[{"host_port":5000,"container_port":5000,"protocol":"http","public_tunnel":true},{"host_port":25565,"container_port":25565,"protocol":"tcp","public_tunnel":true},{"host_port":19132,"container_port":19132,"protocol":"udp","public_tunnel":true}]"#,
+            r#"["mc.db"]"#,
+            r#"["world","world_nether","world_the_end","mods","config"]"#,
+            2048i64,
+            0i64,
+            Some("app_minecraft"),
+            "on_demand",
+            "1.21.4",
+            0i64,
+        ),
+        (
+            "cs-panel",
+            "Counter-Strike 1.6 Dedicated Server",
+            "CS 1.6 HLDS server (UDP 27015) and RCON web management panel (port 3005).",
+            "game",
+            "ghcr.io/fazztronic/cs16-server:latest",
+            r#"["x86_64"]"#,
+            r#"[{"host_port":3005,"container_port":3005,"protocol":"http","public_tunnel":true},{"host_port":27015,"container_port":27015,"protocol":"udp","public_tunnel":true}]"#,
+            r#"["cs16.db"]"#,
+            r#"["cstrike/addons","cstrike/maps"]"#,
+            512i64,
+            0i64,
+            None,
+            "on_demand",
+            "1.6.0",
+            0i64,
+        ),
+        (
+            "bloomberg-terminal",
+            "Bloomberg Market Terminal",
+            "Interactive financial market demo terminal (bloom.faizal.uk).",
+            "app",
+            "ghcr.io/fazztronic/bloomberg-terminal:latest",
+            r#"["x86_64"]"#,
+            r#"[{"host_port":3040,"container_port":3040,"protocol":"http","public_tunnel":true}]"#,
+            r#"["bloomberg.db"]"#,
+            r#"[]"#,
+            192i64,
+            0i64,
+            None,
+            "load_balance",
+            "1.0.0",
+            0i64,
+        ),
+    ];
+
+    for (
+        id,
+        name,
+        desc,
+        cat,
+        image,
+        arches,
+        ports,
+        dbs,
+        saves,
+        min_ram,
+        req_pub_ip,
+        oidc_id,
+        policy,
+        version,
+        is_core,
+    ) in apps
+    {
+        conn.execute(
+            r#"
+            INSERT OR IGNORE INTO store_apps (
+                id, name, description, category, docker_image, supported_arches_json,
+                ports_json, sqlite_db_paths_json, save_dirs_json, min_ram_mb,
+                requires_public_ip, oidc_app_id, failover_policy, version, is_core_three
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+            "#,
+            params![
+                id,
+                name,
+                desc,
+                cat,
+                image,
+                arches,
+                ports,
+                dbs,
+                saves,
+                min_ram,
+                req_pub_ip,
+                oidc_id,
+                policy,
+                version,
+                is_core
+            ],
+        )?;
+    }
+
+    Ok(())
+}
+
+/// Resolves the active cluster JWT secret (env `JWT_SECRET` -> persisted `settings['nexus_jwt_secret']` -> `admin_pin`).
+pub async fn resolve_jwt_secret(db: &DbPool, config: &crate::config::AppConfig) -> Vec<u8> {
+    if !config.jwt_secret.trim().is_empty() {
+        let s = config.jwt_secret.trim().to_string();
+        let _ = set_setting(db, "nexus_jwt_secret", &s).await;
+        return s.into_bytes();
+    }
+    if let Some(stored) = get_setting(db, "nexus_jwt_secret").await {
+        if !stored.trim().is_empty() {
+            return stored.trim().as_bytes().to_vec();
+        }
+    }
+    config.admin_pin.as_bytes().to_vec()
+}
+
+pub async fn get_overflow_thresholds(db: &DbPool) -> nexus_protocol::OverflowThresholds {
+    let policy_str = get_setting(db, "edge_failover_policy")
+        .await
+        .unwrap_or_else(|| "outage_only".into());
+    let policy = if policy_str.eq_ignore_ascii_case("threshold_overflow") {
+        nexus_protocol::EdgeOverflowPolicy::ThresholdOverflow
+    } else {
+        nexus_protocol::EdgeOverflowPolicy::OutageOnly
+    };
+    let cpu = get_setting(db, "overflow_cpu_threshold_pct")
+        .await
+        .and_then(|v| v.parse::<f32>().ok())
+        .unwrap_or(85.0);
+    let ram = get_setting(db, "overflow_ram_threshold_pct")
+        .await
+        .and_then(|v| v.parse::<f32>().ok())
+        .unwrap_or(85.0);
+    let floor = get_setting(db, "overflow_fitness_floor")
+        .await
+        .and_then(|v| v.parse::<f32>().ok())
+        .unwrap_or(45.0);
+
+    nexus_protocol::OverflowThresholds {
+        policy,
+        cpu_threshold_pct: cpu,
+        ram_threshold_pct: ram,
+        fitness_floor_pct: floor,
+    }
+}
+
+pub async fn set_overflow_thresholds(
+    db: &DbPool,
+    thresholds: &nexus_protocol::OverflowThresholds,
+) -> Result<()> {
+    let policy_str = match thresholds.policy {
+        nexus_protocol::EdgeOverflowPolicy::OutageOnly => "outage_only",
+        nexus_protocol::EdgeOverflowPolicy::ThresholdOverflow => "threshold_overflow",
+    };
+    set_setting(db, "edge_failover_policy", policy_str).await?;
+    set_setting(
+        db,
+        "overflow_cpu_threshold_pct",
+        &thresholds.cpu_threshold_pct.to_string(),
+    )
+    .await?;
+    set_setting(
+        db,
+        "overflow_ram_threshold_pct",
+        &thresholds.ram_threshold_pct.to_string(),
+    )
+    .await?;
+    set_setting(
+        db,
+        "overflow_fitness_floor",
+        &thresholds.fitness_floor_pct.to_string(),
+    )
+    .await?;
+    Ok(())
+}
+
+pub async fn list_store_apps(db: &DbPool) -> Vec<nexus_protocol::StoreAppSpec> {
+    let conn = db.lock().await;
+    let mut stmt = match conn.prepare(
+        r#"
+        SELECT id, name, description, category, docker_image, supported_arches_json,
+               ports_json, sqlite_db_paths_json, save_dirs_json, min_ram_mb,
+               requires_public_ip, oidc_app_id, failover_policy, version, is_core_three
+        FROM store_apps
+        ORDER BY is_core_three DESC, category ASC, name ASC
+        "#,
+    ) {
+        Ok(s) => s,
+        Err(_) => return Vec::new(),
+    };
+
+    let rows = match stmt.query_map([], |row| {
+        let cat_str: String = row.get(3)?;
+        let arches_str: String = row.get(5)?;
+        let ports_str: String = row.get(6)?;
+        let dbs_str: String = row.get(7)?;
+        let saves_str: String = row.get(8)?;
+        let policy_str: String = row.get(12)?;
+
+        let category = match cat_str.as_str() {
+            "core" => nexus_protocol::AppCategory::Core,
+            "game" => nexus_protocol::AppCategory::Game,
+            _ => nexus_protocol::AppCategory::App,
+        };
+        let failover_policy = match policy_str.as_str() {
+            "load_balance" => nexus_protocol::AppFailoverPolicy::LoadBalance,
+            "on_demand" => nexus_protocol::AppFailoverPolicy::OnDemand,
+            _ => nexus_protocol::AppFailoverPolicy::CloudFirst,
+        };
+
+        Ok(nexus_protocol::StoreAppSpec {
+            id: row.get(0)?,
+            name: row.get(1)?,
+            description: row.get(2)?,
+            category,
+            docker_image: row.get(4)?,
+            supported_arches: serde_json::from_str(&arches_str)
+                .unwrap_or_else(|_| vec!["x86_64".into()]),
+            ports: serde_json::from_str(&ports_str).unwrap_or_default(),
+            sqlite_db_paths: serde_json::from_str(&dbs_str).unwrap_or_default(),
+            save_dirs: serde_json::from_str(&saves_str).unwrap_or_default(),
+            min_ram_mb: row.get::<_, i64>(9)?.max(0) as u64,
+            requires_public_ip: row.get::<_, i64>(10)? != 0,
+            oidc_app_id: row.get(11)?,
+            failover_policy,
+            version: row.get(13)?,
+            is_core_three: row.get::<_, i64>(14)? != 0,
+        })
+    }) {
+        Ok(r) => r,
+        Err(_) => return Vec::new(),
+    };
+
+    rows.flatten().collect()
+}
+
+pub async fn get_store_app(db: &DbPool, app_id: &str) -> Option<nexus_protocol::StoreAppSpec> {
+    list_store_apps(db)
+        .await
+        .into_iter()
+        .find(|a| a.id == app_id)
+}
+
+pub async fn upsert_node_installed_app(
+    db: &DbPool,
+    node_id: &str,
+    report: &nexus_protocol::AppStatusReportPayload,
+) -> Result<()> {
+    let conn = db.lock().await;
+    conn.execute(
+        r#"
+        INSERT INTO node_installed_apps (
+            node_id, app_id, installed_version, container_status,
+            last_synced_epoch, db_sha256, last_synced_at, pending_upgrade_version, updated_at
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, CURRENT_TIMESTAMP, NULL, CURRENT_TIMESTAMP)
+        ON CONFLICT(node_id, app_id) DO UPDATE SET
+            installed_version = excluded.installed_version,
+            container_status = excluded.container_status,
+            last_synced_epoch = MAX(node_installed_apps.last_synced_epoch, excluded.last_synced_epoch),
+            db_sha256 = COALESCE(excluded.db_sha256, node_installed_apps.db_sha256),
+            last_synced_at = CURRENT_TIMESTAMP,
+            pending_upgrade_version = CASE
+                WHEN node_installed_apps.pending_upgrade_version = excluded.installed_version THEN NULL
+                ELSE node_installed_apps.pending_upgrade_version
+            END,
+            updated_at = CURRENT_TIMESTAMP
+        "#,
+        params![
+            node_id,
+            report.app_id,
+            report.installed_version,
+            report.state,
+            report.db_epoch as i64,
+            report.db_sha256
+        ],
+    )?;
+    Ok(())
+}
+
+pub async fn list_node_app_states(db: &DbPool) -> Vec<nexus_protocol::NodeAppState> {
+    let conn = db.lock().await;
+    let mut stmt = match conn.prepare(
+        r#"
+        SELECT node_id, app_id, installed_version, container_status,
+               last_synced_epoch, last_synced_at, serving_port, is_active_writer
+        FROM node_installed_apps
+        ORDER BY app_id ASC, node_id ASC
+        "#,
+    ) {
+        Ok(s) => s,
+        Err(_) => return Vec::new(),
+    };
+    let rows = match stmt.query_map([], |row| {
+        Ok(nexus_protocol::NodeAppState {
+            node_id: row.get(0)?,
+            app_id: row.get(1)?,
+            installed_version: row.get(2)?,
+            container_status: row.get(3)?,
+            last_synced_epoch: row.get::<_, i64>(4)?.max(0) as u64,
+            last_synced_at: row.get(5)?,
+            serving_port: row.get::<_, Option<i64>>(6)?.map(|p| p as u16),
+            is_active_writer: row.get::<_, i64>(7)? != 0,
+        })
+    }) {
+        Ok(r) => r,
+        Err(_) => return Vec::new(),
+    };
+    rows.flatten().collect()
+}
+
+pub async fn get_app_secrets_map(
+    db: &DbPool,
+    app_id: &str,
+) -> std::collections::HashMap<String, String> {
+    let conn = db.lock().await;
+    let mut map = std::collections::HashMap::new();
+    if let Ok(mut stmt) =
+        conn.prepare("SELECT env_key, env_value FROM store_app_secrets WHERE app_id = ?1")
+    {
+        if let Ok(rows) = stmt.query_map(params![app_id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        }) {
+            for (k, v) in rows.flatten() {
+                map.insert(k, v);
+            }
+        }
+    }
+    map
+}
+
+pub async fn set_app_secret(
+    db: &DbPool,
+    app_id: &str,
+    env_key: &str,
+    env_value: &str,
+) -> Result<()> {
+    let conn = db.lock().await;
+    conn.execute(
+        r#"
+        INSERT INTO store_app_secrets (app_id, env_key, env_value, updated_at)
+        VALUES (?1, ?2, ?3, CURRENT_TIMESTAMP)
+        ON CONFLICT(app_id, env_key) DO UPDATE SET
+            env_value = excluded.env_value,
+            updated_at = CURRENT_TIMESTAMP
+        "#,
+        params![app_id, env_key, env_value],
+    )?;
+    Ok(())
+}
+
+pub async fn latest_db_epoch_for_app(db: &DbPool, app_id: &str) -> u64 {
+    let conn = db.lock().await;
+    conn.query_row(
+        "SELECT COALESCE(MAX(epoch), 0) FROM db_sync_snapshots WHERE app_id = ?1",
+        params![app_id],
+        |r| r.get::<_, i64>(0),
+    )
+    .unwrap_or(0)
+    .max(0) as u64
+}
+
+pub async fn record_db_snapshot(
+    db: &DbPool,
+    notice: &nexus_protocol::DbSyncNoticePayload,
+) -> Result<()> {
+    let conn = db.lock().await;
+    conn.execute(
+        r#"
+        INSERT INTO db_sync_snapshots (app_id, db_name, epoch, sha256, size_bytes, source_node_id, storage_uri, updated_at)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, CURRENT_TIMESTAMP)
+        ON CONFLICT(app_id, db_name) DO UPDATE SET
+            epoch = excluded.epoch,
+            sha256 = excluded.sha256,
+            size_bytes = excluded.size_bytes,
+            source_node_id = excluded.source_node_id,
+            storage_uri = excluded.storage_uri,
+            updated_at = CURRENT_TIMESTAMP
+        "#,
+        params![
+            notice.app_id,
+            notice.db_name,
+            notice.epoch as i64,
+            notice.sha256,
+            notice.size_bytes as i64,
+            notice.source_node_id,
+            notice.storage_uri
+        ],
     )?;
     Ok(())
 }

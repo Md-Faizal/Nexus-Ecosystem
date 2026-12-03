@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import ServiceCard from '../components/ServiceCard';
 import ClusterNetworkVisualizer from '../components/ClusterNetworkVisualizer';
+import StoreQuorumSection from '../components/StoreQuorumSection';
 
 export default function ServicesTab({
   services = [],
@@ -781,6 +782,11 @@ export default function ServicesTab({
           </div>
         </div>
       </div>
+
+      {/* ──────────────────────────────────────────────────────────── */}
+      {/* 4B. NEXUS STEAM STORE & SCORE-WEIGHTED QUORUM ENGINE */}
+      {/* ──────────────────────────────────────────────────────────── */}
+      <StoreQuorumSection fetchWithAuth={fetchWithAuth} showToast={showToast} />
 
       {/* ──────────────────────────────────────────────────────────── */}
       {/* 5. ALL APPS & GAMES 1-CLICK ORCHESTRATION GRID */}

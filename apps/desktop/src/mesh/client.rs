@@ -1,6 +1,6 @@
 use crate::config::AgentConfig;
 use crate::mesh::protocol::{CrashReportPayload, MeshFrame, MeshMessage};
-use crate::modules::ModuleManager;
+use crate::modules::{quorum, store_runner, survivor, ModuleManager};
 use crate::updater::rollback::RollbackUpdater;
 use futures_util::{SinkExt, StreamExt};
 use std::collections::VecDeque;
@@ -10,6 +10,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::{mpsc, Mutex};
 use tokio::time::sleep;
 use tokio_tungstenite::connect_async;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::Message;
 use tracing::{error, info, warn};
 
@@ -66,7 +67,12 @@ impl MeshClient {
     }
 
     async fn connect_and_serve(&mut self, hub_url: &str) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        let (ws_stream, _) = connect_async(hub_url).await?;
+        let mut req = hub_url.into_client_request()?;
+        if let Some(ref tok) = self.config.token.as_deref().filter(|t| !t.trim().is_empty()) {
+            let val = format!("Bearer {}", tok.trim()).parse()?;
+            req.headers_mut().insert("Authorization", val);
+        }
+        let (ws_stream, _) = connect_async(req).await?;
         info!("Successfully connected to mesh hub: {}", hub_url);
 
         let (mut ws_sink, mut ws_read) = ws_stream.split();
@@ -148,10 +154,22 @@ impl MeshClient {
                     guard.gather_full_telemetry(&config_clone).await
                 };
 
+                let total_ram_mb = payload.memory.total_bytes / (1024 * 1024);
+                let used_ram_mb = payload.memory.used_bytes / (1024 * 1024);
+                let score_report = quorum::build_local_score_report(
+                    &config_clone,
+                    payload.cpu.usage_pct,
+                    total_ram_mb,
+                    used_ram_mb,
+                    false,
+                    survivor::SurvivorSupervisor::load_config().opt_in,
+                );
+
                 let telemetry_msg = MeshMessage::TelemetryReport(Box::new(payload));
                 if telemetry_tx.send(telemetry_msg).await.is_err() {
                     break;
                 }
+                let _ = telemetry_tx.send(MeshMessage::NodeScoreReport(score_report)).await;
 
                 // Periodically flush any crash records written by child GUI/CLI processes
                 for (path, rec) in crate::modules::crash::load_pending_crashes() {
@@ -317,6 +335,64 @@ impl MeshClient {
                     error: err_msg,
                 };
                 let _ = outbox_tx.send(ack).await;
+            }
+
+            MeshMessage::AppInstall(install_payload) => {
+                let hub_url = self.config.hubs.first().cloned().unwrap_or_else(|| "https://faizal.uk".into());
+                let token = self.config.token.clone();
+                let tx = outbox_tx.clone();
+                tokio::spawn(async move {
+                    let report = store_runner::execute_app_install(&install_payload, &hub_url, token.as_deref()).await;
+                    let _ = tx.send(MeshMessage::AppStatusReport(report)).await;
+                });
+            }
+
+            MeshMessage::AppAction(action_payload) => {
+                let hub_url = self.config.hubs.first().cloned().unwrap_or_else(|| "https://faizal.uk".into());
+                let token = self.config.token.clone();
+                let node_id = self.config.node_id.clone();
+                let tx = outbox_tx.clone();
+                tokio::spawn(async move {
+                    let report = store_runner::execute_app_action(&action_payload, &node_id, &hub_url, token.as_deref()).await;
+                    let _ = tx.send(MeshMessage::AppStatusReport(report)).await;
+                });
+            }
+
+            MeshMessage::QuorumVoteRequest(req) => {
+                let mut sys = sysinfo::System::new();
+                sys.refresh_memory();
+                sys.refresh_cpu_usage();
+                let total_mb = sys.total_memory() / (1024 * 1024);
+                let used_mb = sys.used_memory() / (1024 * 1024);
+                let fitness = crate::modules::fitness::FitnessScore::calculate(
+                    total_mb,
+                    used_mb,
+                    sys.global_cpu_usage(),
+                    crate::modules::fitness::FitnessScore::detect_is_cloud(),
+                    req.all_clouds_dark,
+                    true,
+                )
+                .fitness_pct;
+                let resp = quorum::handle_vote_request(&req, &self.config, fitness);
+                let _ = outbox_tx.send(MeshMessage::QuorumVoteResponse(resp)).await;
+            }
+
+            MeshMessage::LeaderLeaseNotice(notice) => {
+                quorum::update_leader_lease(notice.clone());
+                let my_id = self.config.node_id.clone();
+                let hub_url = self.config.hubs.first().cloned().unwrap_or_else(|| "https://faizal.uk".into());
+                let tok = self.config.token.clone().unwrap_or_default();
+                tokio::spawn(async move {
+                    if notice.all_clouds_dark && notice.leader_id == my_id {
+                        survivor::SurvivorSupervisor::promote_on_quorum_win(true, &notice.leader_id, &my_id).await;
+                    } else if !notice.all_clouds_dark {
+                        // Cloud recovered: if we had local survivor containers running, sync & demote cleanly
+                        let cfg = survivor::SurvivorSupervisor::load_config();
+                        if cfg.opt_in && !cfg.hot_standby {
+                            survivor::SurvivorSupervisor::demote_on_cloud_recovery(&hub_url, &my_id, &tok).await;
+                        }
+                    }
+                });
             }
 
             _ => {}

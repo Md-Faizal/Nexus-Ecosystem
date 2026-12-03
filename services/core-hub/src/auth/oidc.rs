@@ -1,4 +1,4 @@
-use crate::auth::crypto::{sha256_hash, sign_jwt, verify_jwt, TokenClaims};
+use crate::auth::crypto::{sha256_hash, sign_jwt, TokenClaims};
 use crate::state::SharedState;
 use axum::{
     extract::{Query, State},
@@ -278,7 +278,7 @@ pub async fn oauth_token(
             jti: uuid::Uuid::new_v4().to_string(),
         };
 
-        let secret = state.config.admin_pin.as_bytes();
+        let secret = state.jwt_signing_secret();
         let access_token = match sign_jwt(&claims, secret) {
             Ok(t) => t,
             Err(e) => {
@@ -371,7 +371,7 @@ pub async fn oauth_token(
                 jti: uuid::Uuid::new_v4().to_string(),
             };
 
-            let secret = state.config.admin_pin.as_bytes();
+            let secret = state.jwt_signing_secret();
             if let Ok(new_token) = sign_jwt(&claims, secret) {
                 return (
                     StatusCode::OK,
@@ -415,8 +415,7 @@ pub async fn oauth_userinfo(
         }
     };
 
-    let secret = state.config.admin_pin.as_bytes();
-    let claims = match verify_jwt(token, secret) {
+    let claims = match state.verify_jwt_claims(token) {
         Ok(c) => c,
         Err(_) => {
             return (

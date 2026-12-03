@@ -7,6 +7,9 @@ pub struct AppConfig {
     pub static_dir: PathBuf,
     pub public_dir: PathBuf,
     pub admin_pin: String,
+    pub jwt_secret: String,
+    pub mesh_bootstrap_token: String,
+    pub snapshot_dir: PathBuf,
     // ── SMTP (routed through stalwart-mail Docker container) ─────────────────
     pub smtp_host: String,
     pub smtp_port: u16,
@@ -106,6 +109,11 @@ impl AppConfig {
             static_dir,
             public_dir,
             admin_pin: std::env::var("ADMIN_PIN").unwrap_or_else(|_| "2004".into()),
+            jwt_secret: std::env::var("JWT_SECRET").unwrap_or_default(),
+            mesh_bootstrap_token: std::env::var("NEXUS_MESH_BOOTSTRAP_TOKEN").unwrap_or_default(),
+            snapshot_dir: PathBuf::from(
+                std::env::var("NEXUS_SNAPSHOT_DIR").unwrap_or_else(|_| "/tmp/nexus-snapshots".into()),
+            ),
             // ── SMTP defaults point to the stalwart-mail Docker container ────
             // Docker DNS resolves "stalwart-mail" on the shared mail_default network
             smtp_host: std::env::var("SMTP_HOST")

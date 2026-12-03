@@ -1,6 +1,68 @@
-use reqwest::Client;
+use nexus_protocol::{
+    LeaderLeaseNoticePayload, NodeAppState, OverflowThresholds, QuorumCandidate, StoreAppSpec,
+};
+use reqwest::{Client, RequestBuilder};
 use serde::Deserialize;
+use std::collections::HashMap;
 use std::time::Duration;
+
+#[derive(Debug, Clone, Deserialize)]
+#[allow(dead_code)]
+pub struct StoreAppView {
+    #[serde(flatten)]
+    pub spec: StoreAppSpec,
+    #[serde(default)]
+    pub latest_db_epoch: u64,
+    pub active_leader_node: Option<String>,
+    #[serde(default)]
+    pub installations: Vec<NodeAppState>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[allow(dead_code)]
+pub struct StoreCatalogResponse {
+    pub success: bool,
+    #[serde(default)]
+    pub apps: Vec<StoreAppView>,
+    #[serde(default)]
+    pub overflow_policy: OverflowThresholds,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[allow(dead_code)]
+pub struct QuorumElectionSummary {
+    pub election_id: String,
+    pub scope: String,
+    pub term: u64,
+    pub candidate_id: String,
+    pub winner_id: Option<String>,
+    pub votes_for: usize,
+    pub votes_against: usize,
+    pub total_voters: usize,
+    pub all_clouds_dark: bool,
+    pub overflow_active: bool,
+    pub decided_at: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[allow(dead_code)]
+pub struct QuorumStatusResponse {
+    pub success: bool,
+    #[serde(default)]
+    pub term: u64,
+    #[serde(default)]
+    pub all_clouds_dark: bool,
+    #[serde(default)]
+    pub overflow_active: bool,
+    #[serde(default)]
+    pub policy: OverflowThresholds,
+    #[serde(default)]
+    pub candidates: Vec<QuorumCandidate>,
+    #[serde(default)]
+    pub leases: HashMap<String, LeaderLeaseNoticePayload>,
+    #[serde(default)]
+    pub recent_elections: Vec<QuorumElectionSummary>,
+}
 
 #[derive(Debug, Clone, Deserialize)]
 #[allow(dead_code)]
@@ -318,6 +380,130 @@ impl ClusterOps {
             Ok(res) => println!("\x1b[31mFailed with HTTP {}\x1b[0m", res.status()),
             Err(e) => println!("\x1b[31mError: {}\x1b[0m", e),
         }
+    }
+
+    fn apply_auth(req: RequestBuilder, pin: Option<&str>) -> RequestBuilder {
+        if let Some(p) = pin.filter(|s| !s.trim().is_empty()) {
+            req.header("Authorization", format!("Bearer {}", p))
+                .header("x-admin-pin", p)
+        } else {
+            req
+        }
+    }
+
+    async fn decode_authed_json<T: for<'de> Deserialize<'de>>(
+        req: RequestBuilder,
+    ) -> Result<T, String> {
+        let res = req.send().await.map_err(|e| format!("Network error: {}", e))?;
+        if res.status().as_u16() == 403 || res.status().as_u16() == 401 {
+            return Err("403 Unauthorized (Set Admin PIN or Nexus Token in Preferences)".to_string());
+        }
+        if !res.status().is_success() {
+            let status = res.status();
+            let text = res.text().await.unwrap_or_default();
+            return Err(format!("HTTP {} {}", status, text.trim()));
+        }
+        res.json::<T>()
+            .await
+            .map_err(|e| format!("JSON parse error: {}", e))
+    }
+
+    pub async fn fetch_store_catalog(
+        raw_hub: &str,
+        pin: Option<&str>,
+    ) -> Result<StoreCatalogResponse, String> {
+        let url = format!("{}/api/store/apps", Self::hub_base_url(raw_hub));
+        let req = Self::apply_auth(Self::get_client().get(&url), pin);
+        Self::decode_authed_json(req).await
+    }
+
+    pub async fn deploy_store_app(
+        raw_hub: &str,
+        pin: Option<&str>,
+        app_id: &str,
+        node_id: Option<&str>,
+        start_after_install: bool,
+    ) -> Result<String, String> {
+        let url = format!("{}/api/store/apps/{}/deploy", Self::hub_base_url(raw_hub), app_id);
+        let req = Self::apply_auth(
+            Self::get_client().post(&url).json(&serde_json::json!({
+                "node_id": node_id,
+                "start_after_install": start_after_install,
+            })),
+            pin,
+        );
+        let v: serde_json::Value = Self::decode_authed_json(req).await?;
+        Ok(v["message"]
+            .as_str()
+            .unwrap_or("Deploy request queued")
+            .to_string())
+    }
+
+    pub async fn dispatch_store_action(
+        raw_hub: &str,
+        pin: Option<&str>,
+        app_id: &str,
+        node_id: Option<&str>,
+        action: &str,
+    ) -> Result<String, String> {
+        let url = format!("{}/api/store/apps/{}/action", Self::hub_base_url(raw_hub), app_id);
+        let req = Self::apply_auth(
+            Self::get_client().post(&url).json(&serde_json::json!({
+                "node_id": node_id,
+                "action": action,
+            })),
+            pin,
+        );
+        let v: serde_json::Value = Self::decode_authed_json(req).await?;
+        if let Some(err) = v["error"].as_str() {
+            return Err(err.to_string());
+        }
+        Ok(format!(
+            "Store '{}': {} on {}",
+            app_id,
+            v["action"].as_str().unwrap_or(action),
+            v["node_id"].as_str().unwrap_or("leader")
+        ))
+    }
+
+    pub async fn fetch_quorum_status(
+        raw_hub: &str,
+        pin: Option<&str>,
+    ) -> Result<QuorumStatusResponse, String> {
+        let url = format!("{}/api/quorum/status", Self::hub_base_url(raw_hub));
+        let req = Self::apply_auth(Self::get_client().get(&url), pin);
+        Self::decode_authed_json(req).await
+    }
+
+    pub async fn trigger_quorum_election(
+        raw_hub: &str,
+        pin: Option<&str>,
+        scope: Option<&str>,
+        preferred_node_id: Option<&str>,
+    ) -> Result<String, String> {
+        let url = format!("{}/api/quorum/elect", Self::hub_base_url(raw_hub));
+        let req = Self::apply_auth(
+            Self::get_client().post(&url).json(&serde_json::json!({
+                "scope": scope,
+                "preferred_node_id": preferred_node_id,
+            })),
+            pin,
+        );
+        let v: serde_json::Value = Self::decode_authed_json(req).await?;
+        let winner = v["election"]["winner_id"].as_str().unwrap_or("none");
+        let term = v["election"]["term"].as_u64().unwrap_or(0);
+        Ok(format!("Quorum term {} elected leader '{}'", term, winner))
+    }
+
+    pub async fn update_quorum_policy(
+        raw_hub: &str,
+        pin: Option<&str>,
+        policy: &OverflowThresholds,
+    ) -> Result<OverflowThresholds, String> {
+        let url = format!("{}/api/quorum/policy", Self::hub_base_url(raw_hub));
+        let req = Self::apply_auth(Self::get_client().post(&url).json(policy), pin);
+        let v: serde_json::Value = Self::decode_authed_json(req).await?;
+        serde_json::from_value(v["policy"].clone()).map_err(|e| format!("Policy decode error: {}", e))
     }
 
     pub async fn print_health_report(raw_hub: &str, pin: Option<&str>) {

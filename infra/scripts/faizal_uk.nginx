@@ -1,8 +1,15 @@
-# ─── Tri-Node Cluster Upstream: my-mac (Active) > cos (Failsafe 1) > pro (Failsafe 2) ───
+# ─── Tri-Node Cluster Upstream: my-mac (Active) > cos (Failsafe 1) > pro (Failsafe 2) > Nexus Tunnel (:9302) ───
 upstream personal_site_cluster {
     server 127.0.0.1:3002 max_fails=2 fail_timeout=5s;
     server 127.0.0.1:9100 weight=90 max_fails=2 fail_timeout=5s backup;
     server 127.0.0.1:9101 weight=10 max_fails=2 fail_timeout=5s backup;
+    server 127.0.0.1:9302 max_fails=2 fail_timeout=5s backup;
+}
+
+# ─── Threater Virtual Cinema Upstream (cos WireGuard + Nexus Tunnel Load/Failover :9330) ───
+upstream threater_cluster {
+    server 10.10.0.2:3030 max_fails=2 fail_timeout=5s;
+    server 127.0.0.1:9330 max_fails=2 fail_timeout=5s backup;
 }
 
 map $http_upgrade $connection_upgrade {
@@ -185,7 +192,7 @@ server {
     }
 
     location /fun/ {
-        proxy_pass http://10.10.0.2:3030/;
+        proxy_pass http://threater_cluster/;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
@@ -193,6 +200,7 @@ server {
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto https;
+        proxy_next_upstream error timeout invalid_header http_502 http_503 http_504;
         proxy_read_timeout 86400s;
         proxy_send_timeout 86400s;
     }

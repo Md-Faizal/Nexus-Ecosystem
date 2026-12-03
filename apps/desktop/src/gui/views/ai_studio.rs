@@ -211,6 +211,16 @@ fn render_chat_workspace(
                 state.show_ai_params = !state.show_ai_params;
             }
 
+            if !state.active_chat.messages.is_empty()
+                && accent_button(ui, "Sync Cloud", ACCENT_CYAN).clicked()
+            {
+                let _ = state.cmd_tx.send(GuiCommand::SyncAiChatToHub {
+                    hub_url: state.hub_url_input.clone(),
+                    pin: state.effective_pin(),
+                    session: state.active_chat.clone(),
+                });
+            }
+
             if tier.is_compact() && icon_label_button(ui, IconKind::Plus, "New").clicked() {
                 state.start_new_chat();
             }

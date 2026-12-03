@@ -4,7 +4,7 @@ use axum::{
         ws::{Message, WebSocket, WebSocketUpgrade},
         Path, Query, State,
     },
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::{
         sse::{Event, KeepAlive, Sse},
         IntoResponse, Response,
@@ -37,6 +37,8 @@ pub struct NodeInfo {
     pub telemetry: Option<serde_json::Value>,
     #[serde(default)]
     pub fitness: Option<serde_json::Value>,
+    #[serde(default)]
+    pub authenticated: bool,
 }
 
 pub struct ActiveSession {
@@ -53,6 +55,7 @@ pub struct ActiveSession {
     pub ws_tx: mpsc::Sender<String>,
     pub pending_commands: Arc<RwLock<HashMap<String, oneshot::Sender<CommandResult>>>>,
     pub active_ai_streams: Arc<RwLock<HashMap<String, mpsc::Sender<String>>>>,
+    pub authenticated: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -81,14 +84,71 @@ impl FleetHubState {
 
 // ─── WebSocket Upgrade Handler ───────────────────────────────────────────────
 
-pub async fn handle_mesh_ws(
-    ws: WebSocketUpgrade,
-    State(state): State<SharedState>,
-) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| handle_node_connection(socket, state))
+async fn verify_ws_credential(state: &SharedState, raw_token: &str) -> bool {
+    let tok = raw_token.trim();
+    if tok.is_empty() {
+        return false;
+    }
+    if tok == state.config.admin_pin {
+        return true;
+    }
+    if !state.config.mesh_bootstrap_token.is_empty() && tok == state.config.mesh_bootstrap_token {
+        return true;
+    }
+    if tok.starts_with("nex_live_") {
+        let hash = crate::auth::crypto::sha256_hash(tok);
+        let conn = state.db.lock().await;
+        return conn
+            .query_row(
+                "SELECT 1 FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ?1 AND u.status = 'active' AND (t.expires_at IS NULL OR t.expires_at > CURRENT_TIMESTAMP)",
+                rusqlite::params![hash],
+                |_| Ok(true),
+            )
+            .unwrap_or(false);
+    }
+    state.verify_jwt_claims(tok).is_ok()
 }
 
-async fn handle_node_connection(socket: WebSocket, state: SharedState) {
+pub async fn handle_mesh_ws(
+    ws: WebSocketUpgrade,
+    headers: HeaderMap,
+    Query(query): Query<HashMap<String, String>>,
+    State(state): State<SharedState>,
+) -> Response {
+    let raw_token = headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().strip_prefix("Bearer ").unwrap_or(s).trim().to_string())
+        .or_else(|| headers.get("x-admin-pin").and_then(|v| v.to_str().ok()).map(|s| s.trim().to_string()))
+        .or_else(|| query.get("token").cloned())
+        .unwrap_or_default();
+
+    let is_authenticated = verify_ws_credential(&state, &raw_token).await;
+    let strict_pat = crate::db::get_setting(&state.db, "mesh_require_pat")
+        .await
+        .map(|v| v == "true")
+        .unwrap_or(false);
+
+    if strict_pat && !is_authenticated {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({
+                "success": false,
+                "error": "Mesh WebSocket requires a valid Nexus PAT (nex_live_...) or JWT"
+            })),
+        )
+            .into_response();
+    }
+
+    if !is_authenticated {
+        warn!("Mesh WS connection accepted in legacy unauthenticated mode (set mesh_require_pat=true after pairing nodes)");
+    }
+
+    ws.on_upgrade(move |socket| handle_node_connection(socket, state, is_authenticated))
+        .into_response()
+}
+
+async fn handle_node_connection(socket: WebSocket, state: SharedState, authenticated: bool) {
     let (mut sink, mut stream) = socket.split();
     let (tx, mut rx) = mpsc::channel::<String>(100);
 
@@ -141,6 +201,7 @@ async fn handle_node_connection(socket: WebSocket, state: SharedState) {
                                 ws_tx: tx.clone(),
                                 pending_commands: pending_commands.clone(),
                                 active_ai_streams: active_ai_streams.clone(),
+                                authenticated,
                             };
 
                             let mut sessions = state.fleet.sessions.write().await;
@@ -186,6 +247,7 @@ async fn handle_node_connection(socket: WebSocket, state: SharedState) {
                                     models: vec![],
                                     telemetry: None,
                                     fitness: None,
+                                    authenticated,
                                 },
                             );
 
@@ -194,6 +256,33 @@ async fn handle_node_connection(socket: WebSocket, state: SharedState) {
                             tokio::spawn(async move {
                                 drain_spool_to_best_node(&state_drain).await;
                             });
+
+                            // Push any pending Store CI/CD upgrades queued while node was offline
+                            if authenticated {
+                                let state_upgrade = state.clone();
+                                let nid_up = node_id.clone();
+                                tokio::spawn(async move {
+                                    let pending_apps: Vec<String> = {
+                                        let conn = state_upgrade.db.lock().await;
+                                        let mut out = Vec::new();
+                                        if let Ok(mut stmt) = conn.prepare(
+                                            "SELECT app_id FROM node_installed_apps WHERE node_id = ?1 AND pending_upgrade_version IS NOT NULL",
+                                        ) {
+                                            if let Ok(rows) = stmt.query_map(rusqlite::params![nid_up], |r| r.get::<_, String>(0)) {
+                                                for a in rows.flatten() {
+                                                    out.push(a);
+                                                }
+                                            }
+                                        }
+                                        out
+                                    };
+                                    for aid in pending_apps {
+                                        if let Some(app) = crate::db::get_store_app(&state_upgrade.db, &aid).await {
+                                            let _ = crate::routes::store_api::dispatch_install_to_node(&state_upgrade, &app, &nid_up, true).await;
+                                        }
+                                    }
+                                });
+                            }
                         }
 
                         "heartbeat" => {
@@ -328,6 +417,39 @@ async fn handle_node_connection(socket: WebSocket, state: SharedState) {
                             }
                         }
 
+                        "node_score_report" => {
+                            if let Ok(report) = serde_json::from_value::<nexus_protocol::NodeScoreReportPayload>(payload) {
+                                let mut scores = state.quorum.node_scores.write().await;
+                                scores.insert(node_id.clone(), report);
+                            }
+                        }
+
+                        "quorum_vote_response" => {
+                            if let Ok(resp) = serde_json::from_value::<nexus_protocol::QuorumVoteResponsePayload>(payload) {
+                                let pending = state.quorum.pending_votes.read().await;
+                                if let Some(vtx) = pending.get(&resp.election_id) {
+                                    let _ = vtx.send(resp).await;
+                                }
+                            }
+                        }
+
+                        "app_status_report" => {
+                            if let Ok(report) = serde_json::from_value::<nexus_protocol::AppStatusReportPayload>(payload) {
+                                let _ = crate::db::upsert_node_installed_app(&state.db, &node_id, &report).await;
+                            }
+                        }
+
+                        "db_sync_notice" => {
+                            if authenticated {
+                                if let Ok(notice) = serde_json::from_value::<nexus_protocol::DbSyncNoticePayload>(payload) {
+                                    let current_ep = crate::db::latest_db_epoch_for_app(&state.db, &notice.app_id).await;
+                                    if notice.epoch >= current_ep {
+                                        let _ = crate::db::record_db_snapshot(&state.db, &notice).await;
+                                    }
+                                }
+                            }
+                        }
+
                         _ => {}
                     }
                 }
@@ -398,6 +520,7 @@ pub async fn list_nodes(State(state): State<SharedState>) -> Json<Vec<NodeInfo>>
                 models,
                 telemetry,
                 fitness: None,
+                authenticated: false,
             })
         }) {
             for r in rows.flatten() {
@@ -415,6 +538,7 @@ pub async fn list_nodes(State(state): State<SharedState>) -> Json<Vec<NodeInfo>>
             node.last_seen_secs = sess.last_seen.elapsed().as_secs();
             node.models = sess.models.clone();
             node.telemetry = sess.latest_telemetry.clone();
+            node.authenticated = sess.authenticated;
         } else {
             node.status = "offline".into();
         }

@@ -77,6 +77,7 @@ data class AiChatUiState(
     val selectedModel: String = "qwen3.5:4b",
     val streamingReply: String = "",
     val isStreaming: Boolean = false,
+    val transportLabel: String = "Cloud",
     val error: String? = null,
 )
 
@@ -114,6 +115,7 @@ class AiChatViewModel @Inject constructor(
                     conversations = convs,
                     activeConversationId = activeId,
                     messages = msgs,
+                    transportLabel = networkClient.activeTransportLabel(),
                 )
             }
         }
@@ -272,7 +274,7 @@ fun AiChatScreen(
     ) {
         NexusModalTopBar(
             title = "AI Chat",
-            subtitle = "${state.selectedNodeId} • ${state.selectedModel}",
+            subtitle = "${state.selectedNodeId} • ${state.selectedModel} • ${state.transportLabel}",
             onBack = onBack,
             trailingContent = {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

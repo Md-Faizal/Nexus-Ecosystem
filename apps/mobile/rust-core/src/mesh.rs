@@ -1,6 +1,9 @@
 use crate::engine::EngineState;
 use futures_util::{SinkExt, StreamExt};
-use nexus_protocol::{HeartbeatPayload, MeshEnvelope, MeshMessage, NodeHelloPayload};
+use nexus_protocol::{
+    evaluate_quorum_vote, HeartbeatPayload, MeshEnvelope, MeshMessage, NodeHelloPayload,
+    QuorumVoteResponsePayload,
+};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -100,8 +103,22 @@ pub async fn run_mesh_loop(
                             match incoming {
                                 Some(Ok(Message::Text(txt))) => {
                                     if let Ok(env) = serde_json::from_str::<MeshEnvelope>(&txt) {
-                                        if let MeshMessage::HeartbeatAck(_) = env.msg {
-                                            // Connection healthy
+                                        match env.msg {
+                                            MeshMessage::HeartbeatAck(_) => {
+                                                // Connection healthy
+                                            }
+                                            MeshMessage::QuorumVoteRequest(req) => {
+                                                if let Some(reply) = build_mobile_witness_vote_reply(&req, &cfg.node_id, 0, 0) {
+                                                    let _ = sink.send(Message::Text(reply)).await;
+                                                }
+                                            }
+                                            MeshMessage::LeaderLeaseNotice(lease) => {
+                                                info!(
+                                                    "Mobile witness observed quorum leader '{}' ({}) for term {}",
+                                                    lease.leader_id, lease.scope, lease.term
+                                                );
+                                            }
+                                            _ => {}
                                         }
                                     }
                                 }
@@ -131,5 +148,81 @@ pub async fn run_mesh_loop(
             }
         }
         backoff_secs = (backoff_secs * 2).min(60);
+    }
+}
+
+pub fn build_mobile_witness_vote_reply(
+    req: &nexus_protocol::QuorumVoteRequestPayload,
+    voter_id: &str,
+    known_epoch: u64,
+    current_term: u64,
+) -> Option<String> {
+    let resp: QuorumVoteResponsePayload = evaluate_quorum_vote(
+        req,
+        voter_id,
+        15.0,
+        known_epoch,
+        current_term,
+    );
+    let env = MeshEnvelope {
+        frame_id: 0,
+        node_id: voter_id.to_string(),
+        timestamp: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0),
+        msg: MeshMessage::QuorumVoteResponse(resp),
+    };
+    serde_json::to_string(&env).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nexus_protocol::{LeaderLeaseNoticePayload, NodeTier, QuorumVoteRequestPayload};
+
+    #[test]
+    fn mobile_witness_votes_as_ambient_voter() {
+        let req = QuorumVoteRequestPayload {
+            election_id: "el-1".into(),
+            term: 4,
+            scope: "cluster_leader".into(),
+            candidate_id: "potato-pro".into(),
+            candidate_tier: NodeTier::EdgeWorkstation,
+            candidate_score: 78.0,
+            db_epoch: 12,
+            all_clouds_dark: true,
+        };
+        let reply_json = build_mobile_witness_vote_reply(&req, "pixel-9", 10, 3).unwrap();
+        let env: MeshEnvelope = serde_json::from_str(&reply_json).unwrap();
+        match env.msg {
+            MeshMessage::QuorumVoteResponse(resp) => {
+                assert_eq!(resp.voter_id, "pixel-9");
+                assert!(resp.granted);
+            }
+            other => panic!("unexpected variant: {:?}", other),
+        }
+    }
+
+    #[test]
+    fn mobile_witness_parses_leader_lease_notice() {
+        let env = MeshEnvelope {
+            frame_id: 7,
+            node_id: "hub".into(),
+            timestamp: 1000,
+            msg: MeshMessage::LeaderLeaseNotice(LeaderLeaseNoticePayload {
+                term: 5,
+                scope: "cluster_leader".into(),
+                leader_id: "my-mac".into(),
+                leader_tier: NodeTier::CloudPrimary,
+                score: 94.5,
+                db_epoch: 20,
+                lease_ttl_secs: 45,
+                all_clouds_dark: false,
+            }),
+        };
+        let raw = serde_json::to_string(&env).unwrap();
+        let parsed: MeshEnvelope = serde_json::from_str(&raw).unwrap();
+        assert!(matches!(parsed.msg, MeshMessage::LeaderLeaseNotice(_)));
     }
 }

@@ -108,43 +108,60 @@ impl SurvivorSupervisor {
     }
 
     pub async fn sync_from_hub(hub_http: &str, pin: &str) -> Result<String, String> {
-        let base_url = hub_http.trim_end_matches('/').replace("wss://", "https://").replace("ws://", "http://");
+        let base_url = crate::modules::store_runner::hub_http_base(hub_http);
         let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(15))
+            .timeout(std::time::Duration::from_secs(20))
             .build()
             .map_err(|e| e.to_string())?;
 
         let data_dir = Self::survivor_data_dir();
-        fs::create_dir_all(data_dir.join("macos")).map_err(|e| e.to_string())?;
         fs::create_dir_all(data_dir.join("backend")).map_err(|e| e.to_string())?;
+        fs::create_dir_all(data_dir.join("macos")).map_err(|e| e.to_string())?;
         fs::create_dir_all(data_dir.join("mail")).map_err(|e| e.to_string())?;
 
-        // 1. Snapshot messages.db
-        let msg_url = format!("{}/api/snapshot/messages.db", base_url);
-        let mut req = client.get(&msg_url);
-        if !pin.is_empty() {
-            req = req.header("x-admin-pin", pin);
-        }
-        if let Ok(resp) = req.send().await {
-            if resp.status().is_success() {
-                if let Ok(bytes) = resp.bytes().await {
-                    let _ = fs::write(data_dir.join("backend").join("messages.db"), &bytes);
-                    info!("Survivor Sync: Successfully downloaded messages.db ({} bytes)", bytes.len());
-                }
-            }
+        let tok = if pin.trim().is_empty() { None } else { Some(pin) };
+        let mut synced_count = 0usize;
+
+        // 1. Sync Core 3 databases atomically with PRAGMA quick_check
+        let msg_dest = data_dir.join("backend").join("messages.db");
+        if crate::modules::store_runner::download_and_verify_snapshot(
+            &client,
+            &format!("{}/api/snapshot/personal-site-rust/messages.db", base_url),
+            &msg_dest,
+            tok,
+            5,
+        )
+        .await
+        .is_ok()
+        {
+            synced_count += 1;
         }
 
-        // 2. Snapshot MacOS.db
-        let macos_url = format!("{}/api/snapshot/MacOS.db", base_url);
-        let mut req = client.get(&macos_url);
-        if !pin.is_empty() {
-            req = req.header("x-admin-pin", pin);
+        let mac_dest = data_dir.join("macos").join("MacOS.db");
+        if crate::modules::store_runner::download_and_verify_snapshot(
+            &client,
+            &format!("{}/api/snapshot/macos-server/MacOS.db", base_url),
+            &mac_dest,
+            tok,
+            5,
+        )
+        .await
+        .is_ok()
+        {
+            synced_count += 1;
         }
-        if let Ok(resp) = req.send().await {
-            if resp.status().is_success() {
-                if let Ok(bytes) = resp.bytes().await {
-                    let _ = fs::write(data_dir.join("macos").join("MacOS.db"), &bytes);
-                    info!("Survivor Sync: Successfully downloaded MacOS.db ({} bytes)", bytes.len());
+
+        // 2. Sync all Store apps installed locally on this workstation
+        let reg = crate::modules::store_runner::load_registry();
+        for (app_id, rec) in &reg {
+            for db_name in &rec.spec.sqlite_db_paths {
+                let dest = PathBuf::from(&rec.data_dir).join(db_name);
+                let url = format!("{}/api/snapshot/{}/{}", base_url, app_id, db_name);
+                if crate::modules::store_runner::download_and_verify_snapshot(&client, &url, &dest, tok, 5)
+                    .await
+                    .is_ok()
+                {
+                    synced_count += 1;
                 }
             }
         }
@@ -154,7 +171,50 @@ impl SurvivorSupervisor {
         cfg.last_synced_at = Some(now);
         let _ = Self::save_config(&cfg);
 
-        Ok(format!("Snapshots mirrored successfully to {:?}", data_dir))
+        Ok(format!("Atomically synchronized {} SQLite snapshot(s) to {:?} & Store registry", synced_count, data_dir))
+    }
+
+    /// Promotes this edge node during total 3-cloud outage if elected by Quorum.
+    pub async fn promote_on_quorum_win(all_clouds_dark: bool, winner_id: &str, my_node_id: &str) {
+        let cfg = Self::load_config();
+        if !cfg.opt_in || !all_clouds_dark || winner_id != my_node_id {
+            return;
+        }
+        info!("Survivor Quorum Win: Promoting local Core stack & Cloudflare failover for '{}'", my_node_id);
+        let _ = Self::start_local_survivor_stack();
+        let mut cf_cfg = crate::modules::cloudflare_failover::CloudflareFailoverConfig::load();
+        if cf_cfg.cloudflared_token.is_none() {
+            cf_cfg.cloudflared_token = cfg.cloudflared_token;
+        }
+        let _ = crate::modules::cloudflare_failover::apply_failover_routing(&cf_cfg).await;
+    }
+
+    /// Safely drains local survivor writes back to Hub before stepping down on cloud recovery.
+    pub async fn demote_on_cloud_recovery(hub_http: &str, node_id: &str, pin: &str) {
+        let data_dir = Self::survivor_data_dir();
+        let base_url = crate::modules::store_runner::hub_http_base(hub_http);
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(15))
+            .build()
+            .unwrap_or_default();
+        let tok = if pin.trim().is_empty() { None } else { Some(pin) };
+
+        let epoch = crate::modules::store_runner::max_local_db_epoch() + 1;
+        let mac_db = data_dir.join("macos").join("MacOS.db");
+        if mac_db.exists() {
+            let _ = crate::modules::store_runner::upload_atomic_snapshot(
+                &client,
+                &base_url,
+                "macos-server",
+                &mac_db,
+                node_id,
+                epoch,
+                tok,
+            )
+            .await;
+        }
+        crate::modules::cloudflare_failover::stop_cloudflared();
+        let _ = Self::stop_local_survivor_stack();
     }
 
     pub fn start_local_survivor_stack() -> Result<(), String> {

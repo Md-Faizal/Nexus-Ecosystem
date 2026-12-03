@@ -20,6 +20,9 @@ data class DiscoveredMdnsPeer(
     val nodeId: String,
     val role: String,
     val version: String,
+    val fitnessPct: Float = 0f,
+    val apps: List<String> = emptyList(),
+    val ollamaReady: Boolean = false,
     val discoveredAtMs: Long = System.currentTimeMillis(),
 )
 
@@ -43,7 +46,49 @@ class MdnsDiscoveryManager @Inject constructor(
     val isScanning: StateFlow<Boolean> = _isScanning.asStateFlow()
 
     private var activeListener: NsdManager.DiscoveryListener? = null
+    private var registrationListener: NsdManager.RegistrationListener? = null
     private var onPeerChangedCallback: ((List<DiscoveredMdnsPeer>, DiscoveredMdnsPeer?) -> Unit)? = null
+
+    fun registerSelf(
+        nodeId: String,
+        port: Int = 7474,
+        role: String = "mobile_ambient",
+    ) {
+        val manager = nsdManager ?: return
+        if (registrationListener != null) return
+        val cleanName = "nexus-${nodeId.take(24)}-${port}"
+        val info = NsdServiceInfo().apply {
+            serviceName = cleanName
+            serviceType = this@MdnsDiscoveryManager.serviceType
+            setPort(port)
+            setAttribute("node_id", nodeId)
+            setAttribute("role", role)
+            setAttribute("os", "android")
+            setAttribute("version", "2.0.0")
+        }
+        val regListener = object : NsdManager.RegistrationListener {
+            override fun onServiceRegistered(serviceInfo: NsdServiceInfo) {}
+            override fun onRegistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+                registrationListener = null
+            }
+            override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) {
+                registrationListener = null
+            }
+            override fun onUnregistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {}
+        }
+        registrationListener = regListener
+        runCatching {
+            manager.registerService(info, NsdManager.PROTOCOL_DNS_SD, regListener)
+        }.onFailure {
+            registrationListener = null
+        }
+    }
+
+    fun unregisterSelf() {
+        val reg = registrationListener ?: return
+        runCatching { nsdManager?.unregisterService(reg) }
+        registrationListener = null
+    }
 
     fun setOnPeersChanged(listener: (List<DiscoveredMdnsPeer>, DiscoveredMdnsPeer?) -> Unit) {
         onPeerChangedCallback = listener
@@ -124,6 +169,13 @@ class MdnsDiscoveryManager @Inject constructor(
                 val nodeId = attrs["node_id"]?.decodeToString() ?: resolved.serviceName
                 val role = attrs["role"]?.decodeToString() ?: "node"
                 val version = attrs["version"]?.decodeToString() ?: ""
+                val fitnessPct = attrs["fitness_pct"]?.decodeToString()?.toFloatOrNull() ?: 0f
+                val appsList = attrs["apps"]?.decodeToString()
+                    ?.split(',')
+                    ?.map { it.trim() }
+                    ?.filter { it.isNotEmpty() }
+                    ?: emptyList()
+                val ollamaReady = attrs["ollama"]?.decodeToString()?.equals("true", ignoreCase = true) == true
                 val peer = DiscoveredMdnsPeer(
                     serviceName = resolved.serviceName,
                     host = hostAddress,
@@ -131,6 +183,9 @@ class MdnsDiscoveryManager @Inject constructor(
                     nodeId = nodeId,
                     role = role,
                     version = version,
+                    fitnessPct = fitnessPct,
+                    apps = appsList,
+                    ollamaReady = ollamaReady,
                 )
                 _peers.update { current ->
                     (current.filterNot { it.serviceName == peer.serviceName } + peer)

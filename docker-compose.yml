@@ -35,9 +35,9 @@ services:
     deploy:
       resources:
         limits:
-          memory: 48M
+          memory: 96M
         reservations:
-          memory: 8M
+          memory: 16M
     logging:
       driver: "json-file"
       options:

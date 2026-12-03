@@ -476,6 +476,175 @@ class NexusNetworkClient @Inject constructor(
         postJson("${activeBaseUrl()}/api/fleet/chat/messages", body)
     }
 
+    @Volatile
+    var lanFallbackBaseUrl: String? = null
+
+    fun activeTransportLabel(): String = when {
+        !lanOverrideBaseUrl.isNullOrBlank() -> "LAN Hub (${lanOverrideBaseUrl})"
+        !lanFallbackBaseUrl.isNullOrBlank() -> "Cloud + LAN Standby"
+        else -> "Cloud (${activeBaseUrl()})"
+    }
+
+    fun getStoreCatalog(): Result<List<StoreAppItem>> = runCatching {
+        val raw = getString("${activeBaseUrl()}/api/store/apps")
+        val root = JSONObject(raw)
+        val arr = root.optJSONArray("apps") ?: JSONArray()
+        buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val archesArr = obj.optJSONArray("supported_arches") ?: JSONArray()
+                val arches = buildList {
+                    for (j in 0 until archesArr.length()) add(archesArr.optString(j))
+                }.ifEmpty { listOf("x86_64") }
+
+                val portsArr = obj.optJSONArray("ports") ?: JSONArray()
+                val ports = buildList {
+                    for (j in 0 until portsArr.length()) {
+                        val p = portsArr.getJSONObject(j)
+                        add(
+                            StorePortItem(
+                                hostPort = p.optInt("host_port"),
+                                containerPort = p.optInt("container_port"),
+                                protocol = p.optString("protocol", "tcp"),
+                                publicTunnel = p.optBoolean("public_tunnel", false),
+                            )
+                        )
+                    }
+                }
+
+                val instArr = obj.optJSONArray("installations") ?: JSONArray()
+                val installs = buildList {
+                    for (j in 0 until instArr.length()) {
+                        val inst = instArr.getJSONObject(j)
+                        add(
+                            StoreNodeInstallItem(
+                                nodeId = inst.optString("node_id"),
+                                appId = inst.optString("app_id"),
+                                installedVersion = inst.optString("installed_version", "0.0.0"),
+                                containerStatus = inst.optString("container_status", "installed"),
+                                lastSyncedEpoch = inst.optLong("last_synced_epoch", 0L),
+                                isActiveWriter = inst.optBoolean("is_active_writer", false),
+                            )
+                        )
+                    }
+                }
+
+                add(
+                    StoreAppItem(
+                        id = obj.optString("id"),
+                        name = obj.optString("name", obj.optString("id")),
+                        description = obj.optString("description", ""),
+                        category = obj.optString("category", "app"),
+                        dockerImage = obj.optString("docker_image", ""),
+                        supportedArches = arches,
+                        version = obj.optString("version", "0.1.0"),
+                        latestDbEpoch = obj.optLong("latest_db_epoch", 0L),
+                        activeLeaderNode = obj.optString("active_leader_node")
+                            .takeIf { it.isNotBlank() && it != "null" },
+                        minRamMb = obj.optLong("min_ram_mb", 128L),
+                        isCoreThree = obj.optBoolean("is_core_three", false),
+                        ports = ports,
+                        installations = installs,
+                    )
+                )
+            }
+        }
+    }
+
+    fun deployStoreApp(appId: String, nodeId: String? = null, startAfterInstall: Boolean = true): Result<String> = runCatching {
+        val body = JSONObject().apply {
+            if (!nodeId.isNullOrBlank()) put("node_id", nodeId)
+            put("start_after_install", startAfterInstall)
+        }
+        val raw = postJson("${activeBaseUrl()}/api/store/apps/$appId/deploy", body)
+        val obj = JSONObject(raw)
+        obj.optString("message", "Deployed $appId")
+    }
+
+    fun controlStoreApp(appId: String, action: String, nodeId: String? = null): Result<String> = runCatching {
+        val body = JSONObject().apply {
+            if (!nodeId.isNullOrBlank()) put("node_id", nodeId)
+            put("action", action)
+        }
+        val raw = postJson("${activeBaseUrl()}/api/store/apps/$appId/action", body)
+        val obj = JSONObject(raw)
+        if (!obj.optBoolean("success", true)) {
+            throw IllegalStateException(obj.optString("error", "Store action failed"))
+        }
+        "${appId}: $action dispatched to ${obj.optString("node_id", "leader")}"
+    }
+
+    fun getQuorumStatus(): Result<QuorumStatusInfo> = runCatching {
+        val raw = getString("${activeBaseUrl()}/api/quorum/status")
+        val obj = JSONObject(raw)
+        val pObj = obj.optJSONObject("policy")
+        val policy = OverflowPolicyConfig(
+            policy = pObj?.optString("policy", "outage_only") ?: "outage_only",
+            cpuThresholdPct = (pObj?.optDouble("cpu_threshold_pct", 85.0) ?: 85.0).toFloat(),
+            ramThresholdPct = (pObj?.optDouble("ram_threshold_pct", 85.0) ?: 85.0).toFloat(),
+            fitnessFloorPct = (pObj?.optDouble("fitness_floor_pct", 45.0) ?: 45.0).toFloat(),
+        )
+        val leasesObj = obj.optJSONObject("leases")
+        val clusterLease = leasesObj?.optJSONObject("cluster_leader")
+        val cArr = obj.optJSONArray("candidates") ?: JSONArray()
+        val candidates = buildList {
+            for (i in 0 until cArr.length()) {
+                val c = cArr.getJSONObject(i)
+                add(
+                    QuorumCandidateItem(
+                        nodeId = c.optString("node_id"),
+                        tier = c.optString("tier", "edge_workstation"),
+                        arch = c.optString("arch", "x86_64"),
+                        online = c.optBoolean("online", false),
+                        fitnessPct = c.optDouble("fitness_pct", 0.0).toFloat(),
+                        cpuUsagePct = c.optDouble("cpu_usage_pct", 0.0).toFloat(),
+                        ramUsedPct = c.optDouble("ram_used_pct", 0.0).toFloat(),
+                        dbEpoch = c.optLong("db_epoch", 0L),
+                    )
+                )
+            }
+        }
+        QuorumStatusInfo(
+            term = obj.optLong("term", 1L),
+            allCloudsDark = obj.optBoolean("all_clouds_dark", false),
+            overflowActive = obj.optBoolean("overflow_active", false),
+            policy = policy,
+            clusterLeaderId = clusterLease?.optString("leader_id")?.takeIf { it.isNotBlank() && it != "null" },
+            clusterLeaderTier = clusterLease?.optString("leader_tier")?.takeIf { it.isNotBlank() && it != "null" },
+            clusterLeaderScore = clusterLease?.optDouble("score", 0.0)?.toFloat(),
+            clusterLeaderEpoch = clusterLease?.optLong("db_epoch", 0L),
+            candidates = candidates,
+        )
+    }
+
+    fun triggerQuorumElection(scope: String = "cluster_leader", preferredNodeId: String? = null): Result<String> = runCatching {
+        val body = JSONObject().apply {
+            put("scope", scope)
+            if (!preferredNodeId.isNullOrBlank()) put("preferred_node_id", preferredNodeId)
+        }
+        val raw = postJson("${activeBaseUrl()}/api/quorum/elect", body)
+        val obj = JSONObject(raw)
+        val el = obj.optJSONObject("election")
+        "Term ${el?.optLong("term") ?: 0}: elected ${el?.optString("winner_id") ?: "none"}"
+    }
+
+    fun updateQuorumPolicy(policy: OverflowPolicyConfig): Result<OverflowPolicyConfig> = runCatching {
+        val body = JSONObject().apply {
+            put("policy", policy.policy)
+            put("cpu_threshold_pct", policy.cpuThresholdPct.toDouble())
+            put("ram_threshold_pct", policy.ramThresholdPct.toDouble())
+            put("fitness_floor_pct", policy.fitnessFloorPct.toDouble())
+        }
+        val raw = postJson("${activeBaseUrl()}/api/quorum/policy", body)
+        val saved = JSONObject(raw).optJSONObject("policy")
+        OverflowPolicyConfig(
+            policy = saved?.optString("policy", policy.policy) ?: policy.policy,
+            cpuThresholdPct = (saved?.optDouble("cpu_threshold_pct", policy.cpuThresholdPct.toDouble()) ?: policy.cpuThresholdPct.toDouble()).toFloat(),
+            ramThresholdPct = (saved?.optDouble("ram_threshold_pct", policy.ramThresholdPct.toDouble()) ?: policy.ramThresholdPct.toDouble()).toFloat(),
+            fitnessFloorPct = (saved?.optDouble("fitness_floor_pct", policy.fitnessFloorPct.toDouble()) ?: policy.fitnessFloorPct.toDouble()).toFloat(),
+        )
+    }
+
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     private val httpClient: OkHttpClient by lazy {
@@ -498,6 +667,13 @@ class NexusNetworkClient @Inject constructor(
         return builder
     }
 
+    private fun rewriteUrlWithFallback(urlStr: String): String? {
+        val lan = lanFallbackBaseUrl?.trimEnd('/') ?: return null
+        val cur = activeBaseUrl().trimEnd('/')
+        if (lan.isBlank() || lan == cur || !urlStr.startsWith(cur)) return null
+        return lan + urlStr.removePrefix(cur)
+    }
+
     private fun getString(urlStr: String): String {
         val start = System.currentTimeMillis()
         Log.d("NexusNetwork", "GET $urlStr")
@@ -514,7 +690,17 @@ class NexusNetworkClient @Inject constructor(
                 }
                 text
             }
-        } catch (e: Exception) {
+        } catch (e: java.io.IOException) {
+            val fb = rewriteUrlWithFallback(urlStr)
+            if (fb != null) {
+                Log.w("NexusNetwork", "GET cloud IO failure (${e.message}); falling back to LAN $fb")
+                val fbReq = authRequestBuilder(fb).header("Accept", "application/json").get().build()
+                return httpClient.newCall(fbReq).execute().use { resp ->
+                    val text = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) throw IllegalStateException(text.ifBlank { "HTTP ${resp.code}" })
+                    text
+                }
+            }
             Log.w("NexusNetwork", "GET $urlStr FAILED in ${System.currentTimeMillis() - start}ms: ${e.javaClass.simpleName}: ${e.message}")
             throw e
         }
@@ -527,13 +713,30 @@ class NexusNetworkClient @Inject constructor(
             .header("Accept", "application/json")
             .post(reqBody)
             .build()
-        return httpClient.newCall(req).execute().use { resp ->
-            val text = resp.body?.string().orEmpty()
-            Log.d("NexusNetwork", "POST $urlStr -> ${resp.code} in ${System.currentTimeMillis() - start}ms")
-            if (!resp.isSuccessful) {
-                throw IllegalStateException(text.ifBlank { "HTTP ${resp.code}" })
+        return try {
+            httpClient.newCall(req).execute().use { resp ->
+                val text = resp.body?.string().orEmpty()
+                Log.d("NexusNetwork", "POST $urlStr -> ${resp.code} in ${System.currentTimeMillis() - start}ms")
+                if (!resp.isSuccessful) {
+                    throw IllegalStateException(text.ifBlank { "HTTP ${resp.code}" })
+                }
+                text
             }
-            text
+        } catch (e: java.io.IOException) {
+            val fb = rewriteUrlWithFallback(urlStr)
+            if (fb != null) {
+                Log.w("NexusNetwork", "POST cloud IO failure (${e.message}); falling back to LAN $fb")
+                val fbReq = authRequestBuilder(fb)
+                    .header("Accept", "application/json")
+                    .post(body.toString().toRequestBody(jsonMediaType))
+                    .build()
+                return httpClient.newCall(fbReq).execute().use { resp ->
+                    val text = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) throw IllegalStateException(text.ifBlank { "HTTP ${resp.code}" })
+                    text
+                }
+            }
+            throw e
         }
     }
 }

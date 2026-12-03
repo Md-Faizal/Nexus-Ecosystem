@@ -130,6 +130,13 @@ impl NodeMonitorApp {
             hub_latency_ms: None,
             docker_containers: Vec::new(),
             selected_node_id: None,
+            store_apps: Vec::new(),
+            store_category_filter: "all".to_string(),
+            store_target_node_input: String::new(),
+            store_loading: true,
+            store_error: None,
+            quorum_status: None,
+            overflow_draft: nexus_protocol::OverflowThresholds::default(),
             topology_zoom: 1.0,
             topology_pan: Vec2::ZERO,
             topology_view_mode: crate::gui::state::TopologyViewMode::CanBusHybrid,
@@ -184,6 +191,10 @@ impl NodeMonitorApp {
 
         // Kick off initial async discovery
         let _ = cmd_tx.send(GuiCommand::RefreshCluster {
+            hub_url: hub_url_input.clone(),
+            pin: state.effective_pin(),
+        });
+        let _ = cmd_tx.send(GuiCommand::RefreshStoreAndQuorum {
             hub_url: hub_url_input,
             pin: state.effective_pin(),
         });
@@ -300,6 +311,22 @@ impl NodeMonitorApp {
                         self.state.remote_services = s;
                     }
                 }
+                GuiEvent::StoreAndQuorumUpdated { catalog, quorum } => {
+                    self.state.store_loading = false;
+                    match catalog {
+                        Ok(cat) => {
+                            self.state.store_apps = cat.apps;
+                            self.state.store_error = None;
+                        }
+                        Err(e) => {
+                            self.state.store_error = Some(e);
+                        }
+                    }
+                    if let Ok(q) = quorum {
+                        self.state.overflow_draft = q.policy.clone();
+                        self.state.quorum_status = Some(q);
+                    }
+                }
                 GuiEvent::DockerUpdated(containers) => {
                     self.state.docker_containers = containers;
                 }
@@ -339,6 +366,13 @@ impl NodeMonitorApp {
                     if let Ok(_) = ChatStorage::save_session(&self.state.active_chat) {
                         self.state.refresh_chat_sessions();
                     }
+                    if let Some(pin) = self.state.effective_pin() {
+                        let _ = self.state.cmd_tx.send(GuiCommand::SyncAiChatToHub {
+                            hub_url: self.state.hub_url_input.clone(),
+                            pin: Some(pin),
+                            session: self.state.active_chat.clone(),
+                        });
+                    }
                 }
                 GuiEvent::AiStreamError(err) => {
                     self.state.ai_streaming = false;
@@ -374,6 +408,10 @@ impl NodeMonitorApp {
         if self.last_bg_poll.elapsed() >= Duration::from_secs(15) {
             self.last_bg_poll = Instant::now();
             let _ = self.state.cmd_tx.send(GuiCommand::RefreshCluster {
+                hub_url: self.state.hub_url_input.clone(),
+                pin: self.state.effective_pin(),
+            });
+            let _ = self.state.cmd_tx.send(GuiCommand::RefreshStoreAndQuorum {
                 hub_url: self.state.hub_url_input.clone(),
                 pin: self.state.effective_pin(),
             });
@@ -422,6 +460,9 @@ impl NodeMonitorApp {
             }
             if i.modifiers.ctrl && i.key_pressed(egui::Key::Num5) {
                 self.state.route = GuiRoute::Diagnostics;
+            }
+            if i.modifiers.ctrl && i.key_pressed(egui::Key::Num6) {
+                self.state.route = GuiRoute::Store;
             }
         });
     }
@@ -558,6 +599,9 @@ impl eframe::App for NodeMonitorApp {
                                     }
                                     GuiRoute::Cluster => {
                                         views::cluster::render(ui, &mut self.state, content_tier);
+                                    }
+                                    GuiRoute::Store => {
+                                        views::store::render(ui, &mut self.state, content_tier);
                                     }
                                     GuiRoute::AiStudio => {
                                         views::ai_studio::render(ui, &mut self.state, content_tier);

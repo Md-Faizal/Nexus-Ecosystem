@@ -125,9 +125,8 @@ pub async fn require_admin_middleware(
         drop(conn);
     }
 
-    // 2. Check for Modern Signed JWT Session Token
-    let jwt_secret = state.config.admin_pin.as_bytes();
-    if let Ok(claims) = crate::auth::crypto::verify_jwt(&raw_token, jwt_secret) {
+    // 2. Check for Modern Signed JWT Session Token (with cluster continuity secret)
+    if let Ok(claims) = state.verify_jwt_claims(&raw_token) {
         let is_admin: bool = {
             let conn = state.db.lock().await;
             conn.query_row(

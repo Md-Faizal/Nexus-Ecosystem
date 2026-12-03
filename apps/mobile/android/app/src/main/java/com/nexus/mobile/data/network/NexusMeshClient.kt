@@ -44,6 +44,14 @@ class NexusMeshClient @Inject constructor(
     private val _incomingChat = MutableSharedFlow<NexusChatMessage>(extraBufferCapacity = 32)
     val incomingChat: SharedFlow<NexusChatMessage> = _incomingChat.asSharedFlow()
 
+    private val _latestLeaderLease = MutableStateFlow<String?>(null)
+    val latestLeaderLease: StateFlow<String?> = _latestLeaderLease.asStateFlow()
+
+    @Volatile
+    private var knownTerm: Long = 0L
+    @Volatile
+    private var knownDbEpoch: Long = 0L
+
     @Volatile
     private var activeSocket: WebSocket? = null
     private var heartbeatJob: Job? = null
@@ -112,6 +120,18 @@ class NexusMeshClient @Inject constructor(
                             createdAt = "",
                         )
                     )
+                } else if (type == "quorum_vote_request") {
+                    respondToQuorumVote(webSocket, payload)
+                } else if (type == "leader_lease_notice") {
+                    val term = payload.optLong("term", 0L)
+                    val leaderId = payload.optString("leader_id", "")
+                    val scope = payload.optString("scope", "cluster_leader")
+                    val ep = payload.optLong("db_epoch", 0L)
+                    if (term > knownTerm) knownTerm = term
+                    if (ep > knownDbEpoch) knownDbEpoch = ep
+                    if (leaderId.isNotBlank()) {
+                        _latestLeaderLease.value = "$scope -> $leaderId (term $term)"
+                    }
                 }
             }
         }
@@ -129,6 +149,45 @@ class NexusMeshClient @Inject constructor(
             Log.w("NexusMesh", "Mesh WS failure: ${t.javaClass.simpleName}: ${t.message}")
             handleDisconnect(webSocket)
         }
+    }
+
+    private fun respondToQuorumVote(webSocket: WebSocket, req: JSONObject) {
+        val reqTerm = req.optLong("term", 0L)
+        val reqEpoch = req.optLong("db_epoch", 0L)
+        val granted = reqTerm >= knownTerm && reqEpoch >= knownDbEpoch
+        if (reqTerm > knownTerm) knownTerm = reqTerm
+        val reason = when {
+            reqTerm < knownTerm -> "stale_term"
+            reqEpoch < knownDbEpoch -> "stale_epoch"
+            else -> null
+        }
+        val voterId = storage.getOrCreateDeviceId()
+        val reply = JSONObject().apply {
+            put("frame_id", frameCounter.getAndIncrement())
+            put("node_id", voterId)
+            put("timestamp", System.currentTimeMillis())
+            put(
+                "msg",
+                JSONObject().apply {
+                    put("type", "quorum_vote_response")
+                    put(
+                        "payload",
+                        JSONObject().apply {
+                            put("election_id", req.optString("election_id"))
+                            put("term", reqTerm)
+                            put("scope", req.optString("scope", "cluster_leader"))
+                            put("candidate_id", req.optString("candidate_id"))
+                            put("voter_id", voterId)
+                            put("granted", granted)
+                            put("voter_score", 15.0)
+                            put("voter_known_epoch", knownDbEpoch)
+                            if (reason != null) put("reason", reason)
+                        },
+                    )
+                },
+            )
+        }
+        webSocket.send(reply.toString())
     }
 
     private fun handleDisconnect(webSocket: WebSocket) {

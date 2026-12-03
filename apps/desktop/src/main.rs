@@ -236,6 +236,87 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
+
+    /// Steam-like Nexus Store: install, run, sync, and fail over Docker + SQLite apps & games
+    Store {
+        #[command(subcommand)]
+        action: StoreCommands,
+    },
+
+    /// Inspect or run Score-Weighted Quorum Leader elections and overflow policy
+    Quorum {
+        #[command(subcommand)]
+        action: QuorumCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum StoreCommands {
+    /// List all apps & games in the Nexus Store (including x86_64 markers & node installs)
+    List,
+    /// Install or deploy a Store app/game onto a node (auto-selects leader if --node omitted)
+    Install {
+        app_id: String,
+        #[arg(short, long)]
+        node: Option<String>,
+        #[arg(long)]
+        no_start: bool,
+    },
+    /// Start an installed Store app/game
+    Start {
+        app_id: String,
+        #[arg(short, long)]
+        node: Option<String>,
+    },
+    /// Stop an installed Store app/game
+    Stop {
+        app_id: String,
+        #[arg(short, long)]
+        node: Option<String>,
+    },
+    /// Sync SQLite DB / game save snapshots for an app across nodes
+    Sync {
+        app_id: String,
+        #[arg(short, long)]
+        node: Option<String>,
+    },
+    /// Trigger Quorum failover for an app/game to the healthiest eligible node
+    Failover {
+        app_id: String,
+        #[arg(short, long)]
+        node: Option<String>,
+    },
+    /// Push a CI/CD version rollout across ALL nodes where this app is installed
+    Rollout {
+        app_id: String,
+        version: String,
+        #[arg(long)]
+        image: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum QuorumCommands {
+    /// Show live candidate scores, active leases, and election history
+    Status,
+    /// Trigger an immediate score-weighted quorum leader election
+    Elect {
+        #[arg(short, long, default_value = "cluster_leader")]
+        scope: String,
+        #[arg(short, long)]
+        node: Option<String>,
+    },
+    /// View or update Home PC Core-3 failover policy (outage_only | threshold_overflow)
+    Policy {
+        /// Optional new mode: outage_only | threshold_overflow
+        mode: Option<String>,
+        #[arg(long)]
+        cpu_threshold: Option<f32>,
+        #[arg(long)]
+        ram_threshold: Option<f32>,
+        #[arg(long)]
+        fitness_floor: Option<f32>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -795,6 +876,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     println!();
                 }
             }
+        }
+
+        Some(Commands::Store { action }) => {
+            handle_store_command(&primary_hub, admin_pin.as_deref(), action).await?;
+        }
+
+        Some(Commands::Quorum { action }) => {
+            handle_quorum_command(&primary_hub, admin_pin.as_deref(), action).await?;
         }
 
         Some(Commands::Service { action }) => match action {
@@ -1475,11 +1564,22 @@ async fn handle_run_command(config: config::AgentConfig, foreground: bool, silen
     // Launch non-blocking Windows Taskbar Notification Area (System Tray) icon
     modules::tray::start_system_tray(config.node_id.clone());
 
-    // Activate mDNS LAN broadcast & discovery for Nexus Mobile / LAN peers
+    // Activate mDNS LAN broadcast & discovery for Nexus Mobile / LAN peers on port 7474
     let _mdns_guard = match modules::mdns_discovery::MdnsDiscoveryManager::new() {
         Ok(mdns) => {
-            let role = if config.node_id.contains("mac") { "desktop" } else { "agent" };
-            let _ = mdns.register_self(&config.node_id, role, 9090, env!("CARGO_PKG_VERSION"));
+            let is_cloud = modules::fitness::FitnessScore::detect_is_cloud();
+            let role = if is_cloud { "hub" } else if config.node_id.contains("mac") { "desktop" } else { "agent" };
+            let installed: Vec<String> = modules::store_runner::load_registry().keys().cloned().collect();
+            let ai_ready = !modules::ai_bridge::AiBridge::new(&config.ai_endpoint).check_models().await.models.is_empty();
+            let _ = mdns.register_self_rich(
+                &config.node_id,
+                role,
+                modules::lan_peer::DEFAULT_LAN_PORT,
+                env!("CARGO_PKG_VERSION"),
+                85.0,
+                &installed,
+                ai_ready,
+            );
             let _ = mdns.start_discovery();
             Some(mdns)
         }
@@ -1488,6 +1588,37 @@ async fn handle_run_command(config: config::AgentConfig, foreground: bool, silen
             None
         }
     };
+
+    // Launch embedded LAN Peer HTTP/WS server (port 7474) for Android <-> PC mDNS bridge
+    let lan_cfg = config.clone();
+    let lan_mdns = _mdns_guard.clone();
+    tokio::spawn(async move {
+        modules::lan_peer::start_lan_peer_server(
+            lan_cfg,
+            lan_mdns,
+            modules::lan_peer::DEFAULT_LAN_PORT,
+        )
+        .await;
+    });
+
+    // Periodic Survivor SQLite Sync & Disk Hygiene Loop
+    let sync_hub = config.hubs.first().cloned().unwrap_or_else(|| "https://faizal.uk".into());
+    let sync_tok = config.token.clone().unwrap_or_default();
+    tokio::spawn(async move {
+        let mut tick_count: u64 = 0;
+        loop {
+            let cfg = modules::survivor::SurvivorSupervisor::load_config();
+            let wait_secs = cfg.sync_interval_secs.max(30);
+            tokio::time::sleep(std::time::Duration::from_secs(wait_secs)).await;
+            if cfg.opt_in || !modules::store_runner::load_registry().is_empty() {
+                let _ = modules::survivor::SurvivorSupervisor::sync_from_hub(&sync_hub, &sync_tok).await;
+            }
+            tick_count += 1;
+            if tick_count % 15 == 0 {
+                modules::store_runner::run_disk_hygiene_pass();
+            }
+        }
+    });
 
     let mut client = MeshClient::new(config);
     client.run().await;
@@ -1730,6 +1861,157 @@ async fn handle_auth_command(
             config.token = None;
             config.save()?;
             println!("\x1b[32m✓ Logged out successfully. Token cleared from local configuration.\x1b[0m");
+        }
+    }
+    Ok(())
+}
+
+async fn handle_store_command(
+    raw_hub: &str,
+    token: Option<&str>,
+    action: StoreCommands,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let base = modules::store_runner::hub_http_base(raw_hub);
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()?;
+
+    let attach_auth = |req: reqwest::RequestBuilder| -> reqwest::RequestBuilder {
+        if let Some(tok) = token.filter(|t| !t.trim().is_empty()) {
+            req.header("Authorization", format!("Bearer {}", tok))
+                .header("x-admin-pin", tok)
+        } else {
+            req
+        }
+    };
+
+    match action {
+        StoreCommands::List => {
+            let res = attach_auth(client.get(format!("{}/api/store/apps", base))).send().await?;
+            let val: serde_json::Value = res.json().await?;
+            let apps = val["apps"].as_array().cloned().unwrap_or_default();
+            println!("\x1b[1;36m=== NEXUS STORE CATALOG ({} Workloads) ===\x1b[0m", apps.len());
+            for a in apps {
+                let id = a["id"].as_str().unwrap_or("");
+                let name = a["name"].as_str().unwrap_or(id);
+                let cat = a["category"].as_str().unwrap_or("app");
+                let ver = a["version"].as_str().unwrap_or("latest");
+                let ep = a["latest_db_epoch"].as_u64().unwrap_or(0);
+                let leader = a["active_leader_node"].as_str().unwrap_or("unassigned");
+                let arches: Vec<&str> = a["supported_arches"]
+                    .as_array()
+                    .map(|arr| arr.iter().filter_map(|x| x.as_str()).collect())
+                    .unwrap_or_else(|| vec!["x86_64"]);
+                println!(
+                    "  • \x1b[1;32m{:<20}\x1b[0m [{}] [{}] v{} | Leader: \x1b[36m{}\x1b[0m | DB Epoch: {}",
+                    id,
+                    cat.to_uppercase(),
+                    arches.join(","),
+                    ver,
+                    leader,
+                    ep
+                );
+                println!("    \x1b[90m{}\x1b[0m", name);
+            }
+        }
+        StoreCommands::Install { app_id, node, no_start } => {
+            let res = attach_auth(client.post(format!("{}/api/store/apps/{}/deploy", base, app_id)))
+                .json(&serde_json::json!({ "node_id": node, "start_after_install": !no_start }))
+                .send()
+                .await?;
+            let data: serde_json::Value = res.json().await?;
+            println!("{}", serde_json::to_string_pretty(&data)?);
+        }
+        StoreCommands::Start { app_id, node } => {
+            let res = attach_auth(client.post(format!("{}/api/store/apps/{}/action", base, app_id)))
+                .json(&serde_json::json!({ "node_id": node, "action": "start" }))
+                .send()
+                .await?;
+            println!("{}", serde_json::to_string_pretty(&res.json::<serde_json::Value>().await?)?);
+        }
+        StoreCommands::Stop { app_id, node } => {
+            let res = attach_auth(client.post(format!("{}/api/store/apps/{}/action", base, app_id)))
+                .json(&serde_json::json!({ "node_id": node, "action": "stop" }))
+                .send()
+                .await?;
+            println!("{}", serde_json::to_string_pretty(&res.json::<serde_json::Value>().await?)?);
+        }
+        StoreCommands::Sync { app_id, node } => {
+            let res = attach_auth(client.post(format!("{}/api/store/apps/{}/action", base, app_id)))
+                .json(&serde_json::json!({ "node_id": node, "action": "sync_state" }))
+                .send()
+                .await?;
+            println!("{}", serde_json::to_string_pretty(&res.json::<serde_json::Value>().await?)?);
+        }
+        StoreCommands::Failover { app_id, node } => {
+            let res = attach_auth(client.post(format!("{}/api/store/apps/{}/action", base, app_id)))
+                .json(&serde_json::json!({ "node_id": node, "action": "failover" }))
+                .send()
+                .await?;
+            println!("{}", serde_json::to_string_pretty(&res.json::<serde_json::Value>().await?)?);
+        }
+        StoreCommands::Rollout { app_id, version, image } => {
+            let res = attach_auth(client.post(format!("{}/api/store/apps/{}/rollout", base, app_id)))
+                .json(&serde_json::json!({ "version": version, "docker_image": image }))
+                .send()
+                .await?;
+            println!("{}", serde_json::to_string_pretty(&res.json::<serde_json::Value>().await?)?);
+        }
+    }
+    Ok(())
+}
+
+async fn handle_quorum_command(
+    raw_hub: &str,
+    token: Option<&str>,
+    action: QuorumCommands,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let base = modules::store_runner::hub_http_base(raw_hub);
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()?;
+    let attach_auth = |req: reqwest::RequestBuilder| -> reqwest::RequestBuilder {
+        if let Some(tok) = token.filter(|t| !t.trim().is_empty()) {
+            req.header("Authorization", format!("Bearer {}", tok))
+                .header("x-admin-pin", tok)
+        } else {
+            req
+        }
+    };
+
+    match action {
+        QuorumCommands::Status => {
+            let res = attach_auth(client.get(format!("{}/api/quorum/status", base))).send().await?;
+            println!("{}", serde_json::to_string_pretty(&res.json::<serde_json::Value>().await?)?);
+        }
+        QuorumCommands::Elect { scope, node } => {
+            let res = attach_auth(client.post(format!("{}/api/quorum/elect", base)))
+                .json(&serde_json::json!({ "scope": scope, "preferred_node_id": node }))
+                .send()
+                .await?;
+            println!("{}", serde_json::to_string_pretty(&res.json::<serde_json::Value>().await?)?);
+        }
+        QuorumCommands::Policy { mode, cpu_threshold, ram_threshold, fitness_floor } => {
+            if let Some(m) = mode {
+                let policy = nexus_protocol::OverflowThresholds {
+                    policy: if m.eq_ignore_ascii_case("threshold_overflow") {
+                        nexus_protocol::EdgeOverflowPolicy::ThresholdOverflow
+                    } else {
+                        nexus_protocol::EdgeOverflowPolicy::OutageOnly
+                    },
+                    cpu_threshold_pct: cpu_threshold.unwrap_or(85.0),
+                    ram_threshold_pct: ram_threshold.unwrap_or(85.0),
+                    fitness_floor_pct: fitness_floor.unwrap_or(45.0),
+                };
+                let res = attach_auth(client.post(format!("{}/api/quorum/policy", base)))
+                    .json(&policy)
+                    .send()
+                    .await?;
+                println!("{}", serde_json::to_string_pretty(&res.json::<serde_json::Value>().await?)?);
+            } else {
+                let res = attach_auth(client.get(format!("{}/api/quorum/policy", base))).send().await?;
+                println!("{}", serde_json::to_string_pretty(&res.json::<serde_json::Value>().await?)?);
+            }
         }
     }
     Ok(())

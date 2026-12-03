@@ -1,0 +1,50 @@
+name: Nexus Store Fleet Rollout
+
+# Dispatch a rolling update for ANY Store app/game across all local and remote installed nodes.
+# Other repos (macos-production, threater-app, mc-manager, cs-panel) can also call
+# POST https://faizal.uk/api/store/apps/<app_id>/rollout directly with NEXUS_CI_PAT.
+on:
+  workflow_dispatch:
+    inputs:
+      app_id:
+        description: 'Nexus Store App ID'
+        required: true
+        type: choice
+        options:
+          - personal-site-rust
+          - macos-server
+          - stalwart-mail
+          - threater-app
+          - mc-manager
+          - cs-panel
+          - bloomberg-terminal
+      version:
+        description: 'Target Version Tag (e.g. 2.1.0)'
+        required: true
+      docker_image:
+        description: 'Optional updated Docker image (e.g. ghcr.io/owner/app:2.1.0)'
+        required: false
+        default: ''
+
+jobs:
+  rollout:
+    name: "📦 Rollout ${{ inputs.app_id }} @ v${{ inputs.version }}"
+    runs-on: ubuntu-latest
+    steps:
+      - name: "🚀 Push Rollout to Core Hub"
+        env:
+          NEXUS_CI_PAT: ${{ secrets.NEXUS_CI_PAT }}
+        run: |
+          if [ -z "$NEXUS_CI_PAT" ]; then
+            echo "❌ NEXUS_CI_PAT secret is required (issue a Personal Access Token via Nexus Auth)."
+            exit 1
+          fi
+          PAYLOAD="{\"version\":\"${{ inputs.version }}\"}"
+          if [ -n "${{ inputs.docker_image }}" ]; then
+            PAYLOAD="{\"version\":\"${{ inputs.version }}\",\"docker_image\":\"${{ inputs.docker_image }}\"}"
+          fi
+          curl -fsS -X POST \
+            -H "Authorization: Bearer ${NEXUS_CI_PAT}" \
+            -H "Content-Type: application/json" \
+            -d "$PAYLOAD" \
+            "https://faizal.uk/api/store/apps/${{ inputs.app_id }}/rollout" | tee rollout.json

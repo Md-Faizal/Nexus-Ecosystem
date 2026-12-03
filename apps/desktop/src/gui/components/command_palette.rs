@@ -54,6 +54,12 @@ pub fn render_command_palette(ctx: &egui::Context, state: &mut GuiState) {
             badge: "Ctrl+3",
         },
         PaletteItem {
+            id: "nav_store",
+            title: "Go to Nexus App Store & Quorum".into(),
+            subtitle: "Install/start Docker workloads, SQLite sync epochs & failover voting".into(),
+            badge: "Ctrl+6",
+        },
+        PaletteItem {
             id: "nav_ai",
             title: "Go to Distributed AI Studio".into(),
             subtitle: "Streaming Ollama chat, VRAM residency & saved sessions".into(),
@@ -283,6 +289,14 @@ pub fn render_command_palette(ctx: &egui::Context, state: &mut GuiState) {
             "nav_overview" => state.route = GuiRoute::Overview,
             "nav_telemetry" => state.route = GuiRoute::Telemetry,
             "nav_cluster" => state.route = GuiRoute::Cluster,
+            "nav_store" => {
+                state.route = GuiRoute::Store;
+                state.store_loading = true;
+                let _ = state.cmd_tx.send(GuiCommand::RefreshStoreAndQuorum {
+                    hub_url: state.hub_url_input.clone(),
+                    pin: state.effective_pin(),
+                });
+            }
             "nav_ai" => state.route = GuiRoute::AiStudio,
             "nav_diag" => state.route = GuiRoute::Diagnostics,
             "act_refresh_cluster" => {

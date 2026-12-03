@@ -606,3 +606,28 @@ jobs:
               exit 1
             fi
           fi
+
+      - name: "📦 Fleet-Wide Nexus Store Rollout (All Installed Nodes)"
+        if: github.event.inputs.dry_run != 'true'
+        env:
+          NEXUS_CI_PAT: ${{ secrets.NEXUS_CI_PAT }}
+        run: |
+          if [ -z "$NEXUS_CI_PAT" ]; then
+            echo "ℹ️ Skipping remote Store rollout: set GitHub Secret NEXUS_CI_PAT (nex_live_...) to auto-upgrade local/remote nodes."
+            exit 0
+          fi
+          SHORT_SHA="${GITHUB_SHA::7}"
+          VERSION="2.0.${GITHUB_RUN_NUMBER}-${SHORT_SHA}"
+          echo "🚀 Dispatching Store rollout for personal-site-rust @ v${VERSION} to all installed nodes..."
+          RESP=$(curl -sS -w "\n%{http_code}" -X POST \
+            -H "Authorization: Bearer ${NEXUS_CI_PAT}" \
+            -H "Content-Type: application/json" \
+            -d "{\"version\":\"${VERSION}\"}" \
+            "https://faizal.uk/api/store/apps/personal-site-rust/rollout")
+          CODE=$(echo "$RESP" | tail -n1)
+          BODY=$(echo "$RESP" | sed '$d')
+          echo "Rollout API HTTP ${CODE}: ${BODY}"
+          if [ "$CODE" -lt 200 ] || [ "$CODE" -ge 300 ]; then
+            echo "❌ Fleet Store rollout returned HTTP ${CODE}"
+            exit 1
+          fi

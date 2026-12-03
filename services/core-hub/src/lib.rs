@@ -7,6 +7,7 @@ pub mod mail_gateway;
 pub mod mailer;
 pub mod middleware;
 pub mod models;
+pub mod quorum;
 pub mod routes;
 pub mod state;
 
@@ -31,15 +32,23 @@ pub async fn run_server(config: AppConfig) -> Result<(), Box<dyn std::error::Err
     info!("Public path: {:?}", config.public_dir);
 
     let db = open_database(&config.db_path)?;
+    let jwt_secret = db::resolve_jwt_secret(&db, &config).await;
+    let quorum = Arc::new(quorum::QuorumState::new());
+    quorum.load_persisted_leases(&db).await;
 
     let state: SharedState = Arc::new(AppStateInner {
         config: config.clone(),
         db: db.clone(),
         fleet: Arc::new(routes::mesh_api::FleetHubState::new()),
+        quorum,
+        jwt_secret,
     });
 
     // Spawn 24h health report background cron
     tokio::spawn(health::run_scheduled_reporter(config.clone(), db.clone()));
+
+    // Spawn Score-Weighted Quorum Lease Watcher
+    quorum::start_quorum_monitor(state.clone());
 
     // Spawn Tier-2 Doomsday Local SMTP Ingress Gateway for Stalwart Mail Relay
     let gateway_state = state.clone();
@@ -101,6 +110,24 @@ pub async fn run_server(config: AppConfig) -> Result<(), Box<dyn std::error::Err
         .route("/fleet/mail-relay/status", get(routes::mesh_api::get_mail_relay_status))
         .route("/fleet/mail-relay/drain", post(routes::mesh_api::trigger_mail_spool_drain))
         .route("/snapshot/:db_name", get(routes::mesh_api::download_snapshot))
+        .route(
+            "/snapshot/:app_id/:db_name",
+            get(routes::store_api::download_app_snapshot).post(routes::store_api::upload_app_snapshot),
+        )
+        .route("/store/apps", get(routes::store_api::list_store_catalog))
+        .route("/store/apps/:id/deploy", post(routes::store_api::deploy_store_app))
+        .route("/store/apps/:id/rollout", post(routes::store_api::rollout_store_app))
+        .route("/store/apps/:id/action", post(routes::store_api::control_store_app))
+        .route(
+            "/store/apps/:id/secrets",
+            get(routes::store_api::list_app_secrets).post(routes::store_api::upsert_app_secret),
+        )
+        .route("/quorum/status", get(routes::store_api::get_quorum_status))
+        .route("/quorum/elect", post(routes::store_api::trigger_quorum_election))
+        .route(
+            "/quorum/policy",
+            get(routes::store_api::get_quorum_policy).post(routes::store_api::update_quorum_policy),
+        )
         .route("/auto-responder/config", get(routes::auto_responder_api::get_config).post(routes::auto_responder_api::update_config))
         .route("/auto-responder/preview-html", get(routes::auto_responder_api::get_preview_html))
         .route("/auto-responder/test", post(routes::auto_responder_api::send_test))

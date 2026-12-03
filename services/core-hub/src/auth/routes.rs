@@ -173,7 +173,7 @@ async fn register(
                 updated_at: Utc::now().to_rfc3339(),
             };
 
-            let jwt_secret = state.config.admin_pin.as_bytes();
+            let jwt_secret = state.jwt_signing_secret();
             let token = issue_user_session(&user, None, jwt_secret).ok();
 
             (
@@ -286,7 +286,7 @@ async fn login(
         None
     };
 
-    let jwt_secret = state.config.admin_pin.as_bytes();
+    let jwt_secret = state.jwt_signing_secret();
     let token = match issue_user_session(&user, device_id.clone(), jwt_secret) {
         Ok(t) => t,
         Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "success": false, "error": e }))),
@@ -500,7 +500,7 @@ async fn verify_magic_link(
 
     // Look up or auto-create user
     let user = get_or_create_user_by_email(&conn, &email);
-    let jwt_secret = state.config.admin_pin.as_bytes();
+    let jwt_secret = state.jwt_signing_secret();
     let token = issue_user_session(&user, None, jwt_secret).ok();
 
     (
@@ -665,7 +665,7 @@ async fn verify_otp(
         None
     };
 
-    let jwt_secret = state.config.admin_pin.as_bytes();
+    let jwt_secret = state.jwt_signing_secret();
     let token = issue_user_session(&user, device_id.clone(), jwt_secret).ok();
 
     let mut profile = PublicUserProfile::from(&user);
@@ -932,7 +932,7 @@ async fn recover_with_security_question(
         }
     }
 
-    let jwt_secret = state.config.admin_pin.as_bytes();
+    let jwt_secret = state.jwt_signing_secret();
     let token = issue_user_session(&user, None, jwt_secret).ok();
 
     (
@@ -994,7 +994,7 @@ async fn google_auth(
         None
     };
 
-    let jwt_secret = state.config.admin_pin.as_bytes();
+    let jwt_secret = state.jwt_signing_secret();
     let token = issue_user_session(&user, device_id.clone(), jwt_secret).ok();
 
     let mut profile = PublicUserProfile::from(&user);
@@ -1028,7 +1028,7 @@ async fn meta_auth(
     let conn = state.db.lock().await;
     let user = get_or_create_social_user(&conn, &identity);
 
-    let jwt_secret = state.config.admin_pin.as_bytes();
+    let jwt_secret = state.jwt_signing_secret();
     let token = issue_user_session(&user, None, jwt_secret).ok();
 
     (
@@ -1069,7 +1069,7 @@ async fn x_auth(
     let conn = state.db.lock().await;
     let user = get_or_create_social_user(&conn, &identity);
 
-    let jwt_secret = state.config.admin_pin.as_bytes();
+    let jwt_secret = state.jwt_signing_secret();
     let token = issue_user_session(&user, None, jwt_secret).ok();
 
     (
@@ -1381,7 +1381,7 @@ async fn poll_device_token(
 
             if let Ok(u) = user {
                 let _ = conn.execute("DELETE FROM device_codes WHERE device_code = ?1", params![payload.device_code]);
-                let jwt_secret = state.config.admin_pin.as_bytes();
+                let jwt_secret = state.jwt_signing_secret();
                 let token = issue_user_session(&u, Some("cli_device".to_string()), jwt_secret).ok();
                 return (
                     StatusCode::OK,

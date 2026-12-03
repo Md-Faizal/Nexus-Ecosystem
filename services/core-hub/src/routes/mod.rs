@@ -7,4 +7,5 @@ pub mod projects;
 pub mod security;
 pub mod services_api;
 pub mod settings;
+pub mod store_api;
 pub mod visitors;

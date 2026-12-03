@@ -25,6 +25,7 @@ pub enum IconKind {
     Send,
     Sliders,
     Bolt,
+    Store,
 }
 
 /// Paints a crisp, DPI-independent vector icon inside `rect`.
@@ -229,6 +230,22 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, kind: IconKind, color: Co
                 );
                 painter.circle_filled(Pos2::new(knob_x, c.y + dy), 2.1, color);
             }
+        }
+        IconKind::Store => {
+            // Crisp hexagonal container / store package icon
+            let box_r = Rect::from_min_max(
+                Pos2::new(c.x - r * 0.85, c.y - r * 0.65),
+                Pos2::new(c.x + r * 0.85, c.y + r * 0.85),
+            );
+            painter.rect_stroke(box_r, Rounding::same(2.0), thin);
+            painter.line_segment(
+                [Pos2::new(c.x - r * 0.85, c.y - r * 0.15), Pos2::new(c.x + r * 0.85, c.y - r * 0.15)],
+                thin,
+            );
+            painter.line_segment(
+                [Pos2::new(c.x, c.y - r * 0.65), Pos2::new(c.x, c.y + r * 0.85)],
+                thin,
+            );
         }
     }
 }

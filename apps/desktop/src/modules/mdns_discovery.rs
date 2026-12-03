@@ -42,6 +42,20 @@ impl MdnsDiscoveryManager {
         port: u16,
         version: &str,
     ) -> Result<(), String> {
+        self.register_self_rich(node_id, role, port, version, 80.0, &[], false)
+    }
+
+    /// Broadcast rich Nexus node capabilities (`apps`, `fitness_pct`, `ollama`) for Android & LAN peers
+    pub fn register_self_rich(
+        &self,
+        node_id: &str,
+        role: &str,
+        port: u16,
+        version: &str,
+        fitness_pct: f32,
+        installed_apps: &[String],
+        ollama_ready: bool,
+    ) -> Result<(), String> {
         let instance_name = format!("{}-{}", role, node_id);
         let hostname = format!("{}.local.", node_id);
 
@@ -50,6 +64,9 @@ impl MdnsDiscoveryManager {
         properties.insert("role".to_string(), role.to_string());
         properties.insert("version".to_string(), version.to_string());
         properties.insert("status".to_string(), "active".to_string());
+        properties.insert("fitness_pct".to_string(), format!("{:.1}", fitness_pct));
+        properties.insert("apps".to_string(), installed_apps.join(","));
+        properties.insert("ollama".to_string(), if ollama_ready { "true" } else { "false" }.to_string());
 
         let service_info = ServiceInfo::new(
             NEXUS_MDNS_SERVICE_TYPE,

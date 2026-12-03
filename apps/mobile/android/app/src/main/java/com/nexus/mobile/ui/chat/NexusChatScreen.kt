@@ -67,6 +67,7 @@ import javax.inject.Inject
 data class NexusChatUiState(
     val messages: List<NexusChatMessage> = emptyList(),
     val isLoading: Boolean = false,
+    val transportLabel: String = "Cloud",
     val error: String? = null,
 )
 
@@ -101,10 +102,23 @@ class NexusChatViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             networkClient.listNexusChatMessages()
                 .onSuccess { list ->
-                    _uiState.update { it.copy(messages = list, isLoading = false, error = null) }
+                    _uiState.update {
+                        it.copy(
+                            messages = list,
+                            isLoading = false,
+                            transportLabel = networkClient.activeTransportLabel(),
+                            error = null,
+                        )
+                    }
                 }
                 .onFailure { err ->
-                    _uiState.update { it.copy(isLoading = false, error = err.message) }
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            transportLabel = networkClient.activeTransportLabel(),
+                            error = err.message,
+                        )
+                    }
                 }
         }
     }
@@ -152,7 +166,7 @@ fun NexusChatScreen(
     ) {
         NexusModalTopBar(
             title = "Nexus Chat",
-            subtitle = "Global Fleet Channel",
+            subtitle = "Global Fleet • ${state.transportLabel}",
             onBack = onBack,
             trailingContent = {
                 NexusCircularButton(

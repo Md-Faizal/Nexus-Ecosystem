@@ -1,5 +1,20 @@
+pub mod quorum;
+pub mod store;
+
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+
+pub use quorum::{
+    compute_fitness_score, evaluate_quorum_vote, is_cloud_overloaded, select_best_candidate,
+    ComputedFitness, EdgeOverflowPolicy, LeaderLeaseNoticePayload, NodeScoreReportPayload,
+    NodeTier, OverflowThresholds, QuorumCandidate, QuorumVoteRequestPayload,
+    QuorumVoteResponsePayload,
+};
+pub use store::{
+    AppActionPayload, AppCategory, AppFailoverPolicy, AppInstallPayload, AppLifecycleAction,
+    AppStatusReportPayload, DbSyncNoticePayload, NodeAppState, PortMapping, StoreAppSpec,
+    TunnelRouteSpec,
+};
 
 /// Outer WebSocket frame envelope used on `/api/mesh/ws`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -18,6 +33,14 @@ pub enum MeshMessage {
     Heartbeat(HeartbeatPayload),
     HeartbeatAck(HeartbeatAckPayload),
     TelemetryReport(TelemetryReportPayload),
+    NodeScoreReport(NodeScoreReportPayload),
+    QuorumVoteRequest(QuorumVoteRequestPayload),
+    QuorumVoteResponse(QuorumVoteResponsePayload),
+    LeaderLeaseNotice(LeaderLeaseNoticePayload),
+    AppInstall(AppInstallPayload),
+    AppAction(AppActionPayload),
+    AppStatusReport(AppStatusReportPayload),
+    DbSyncNotice(DbSyncNoticePayload),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

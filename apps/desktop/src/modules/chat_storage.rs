@@ -213,4 +213,39 @@ impl ChatStorage {
         fs::write(out_path, md).map_err(|e| format!("Export error: {}", e))?;
         Ok(())
     }
+
+    /// Mirrors a local AI chat session into `core-hub`'s `fleet_ai_conversations` so Web & Mobile stay synced.
+    pub async fn sync_session_to_hub(
+        session: &ChatSession,
+        hub_ws_or_http: &str,
+        token: Option<&str>,
+    ) -> Result<String, String> {
+        if session.messages.is_empty() {
+            return Ok("Empty session skipped".into());
+        }
+        let base = crate::modules::store_runner::hub_http_base(hub_ws_or_http);
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(8))
+            .build()
+            .map_err(|e| e.to_string())?;
+
+        let mut req = client
+            .post(format!("{}/api/fleet/ai/conversations", base))
+            .json(&serde_json::json!({
+                "title": session.title,
+                "target_node_id": session.target_node_id,
+                "model": session.model,
+                "system_prompt": session.system_prompt,
+                "temperature": session.temperature,
+            }));
+        if let Some(tok) = token.filter(|t| !t.trim().is_empty()) {
+            req = req.header("Authorization", format!("Bearer {}", tok)).header("x-admin-pin", tok);
+        }
+        let resp = req.send().await.map_err(|e| e.to_string())?;
+        if !resp.status().is_success() {
+            return Err(format!("Hub sync HTTP {}", resp.status()));
+        }
+        let val: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+        Ok(val["id"].as_str().unwrap_or(&session.id).to_string())
+    }
 }

@@ -99,6 +99,25 @@ pub fn verify_jwt(token: &str, secret: &[u8]) -> Result<TokenClaims, String> {
         .map_err(|e| format!("Invalid or expired JWT: {}", e))
 }
 
+/// Validate a JWT using the primary cluster signing secret, falling back gracefully
+/// to a legacy secret (e.g. `admin_pin`) during secret migration so sessions do not drop.
+pub fn verify_jwt_with_fallback(
+    token: &str,
+    primary_secret: &[u8],
+    fallback_secret: &[u8],
+) -> Result<TokenClaims, String> {
+    match verify_jwt(token, primary_secret) {
+        Ok(claims) => Ok(claims),
+        Err(primary_err) => {
+            if !fallback_secret.is_empty() && fallback_secret != primary_secret {
+                verify_jwt(token, fallback_secret).map_err(|_| primary_err)
+            } else {
+                Err(primary_err)
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
