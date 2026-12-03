@@ -565,6 +565,228 @@ pub async fn execute_app_action(
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LocalAppInstallInfo {
+    pub app_id: String,
+    pub installed: bool,
+    pub install_dir: PathBuf,
+    pub data_dir: PathBuf,
+    pub compose_path: PathBuf,
+    pub disk_bytes: u64,
+    pub local_version: Option<String>,
+    pub status: String,
+    pub db_epoch: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DbIntegrityReport {
+    pub file_name: String,
+    pub size_bytes: u64,
+    pub quick_check_ok: bool,
+    pub sha256: String,
+    pub backup_count: usize,
+}
+
+fn dir_size_bytes(path: &Path) -> u64 {
+    let mut total = 0u64;
+    if let Ok(entries) = fs::read_dir(path) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                total = total.saturating_add(dir_size_bytes(&p));
+            } else if let Ok(meta) = entry.metadata() {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    total
+}
+
+pub fn get_local_app_install_info(app_id: &str) -> LocalAppInstallInfo {
+    let reg = load_registry();
+    let rec = reg.get(app_id);
+    let install_dir = apps_root_dir().join(app_id);
+    let data_dir = install_dir.join("data");
+    let compose_path = install_dir.join("docker-compose.yml");
+    let disk_bytes = if install_dir.exists() {
+        dir_size_bytes(&install_dir)
+    } else {
+        0
+    };
+    LocalAppInstallInfo {
+        app_id: app_id.to_string(),
+        installed: rec.is_some() || compose_path.exists(),
+        install_dir,
+        data_dir,
+        compose_path: compose_path.clone(),
+        disk_bytes,
+        local_version: rec.map(|r| r.spec.version.clone()),
+        status: rec
+            .map(|r| r.status.clone())
+            .unwrap_or_else(|| if compose_path.exists() { "installed".into() } else { "not_installed".into() }),
+        db_epoch: rec.map(|r| r.db_epoch).unwrap_or(0),
+    }
+}
+
+pub fn open_app_location(app_id: &str) -> Result<PathBuf, String> {
+    let info = get_local_app_install_info(app_id);
+    let target = if info.install_dir.exists() {
+        info.install_dir.clone()
+    } else {
+        fs::create_dir_all(&info.install_dir).map_err(|e| e.to_string())?;
+        info.install_dir.clone()
+    };
+
+    #[cfg(target_os = "windows")]
+    let res = Command::new("explorer.exe").arg(&target).spawn();
+    #[cfg(target_os = "macos")]
+    let res = Command::new("open").arg(&target).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let res = Command::new("xdg-open").arg(&target).spawn();
+
+    res.map(|_| target).map_err(|e| format!("Failed to open folder: {}", e))
+}
+
+pub fn open_external_url(url: &str) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    let res = Command::new("cmd").args(["/C", "start", "", url]).spawn();
+    #[cfg(target_os = "macos")]
+    let res = Command::new("open").arg(url).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let res = Command::new("xdg-open").arg(url).spawn();
+
+    res.map(|_| ()).map_err(|e| format!("Failed to open URL: {}", e))
+}
+
+pub fn uninstall_local_app(app_id: &str, purge_data: bool) -> Result<String, String> {
+    let app_dir = apps_root_dir().join(app_id);
+    let compose_path = app_dir.join("docker-compose.yml");
+    if compose_path.exists() {
+        let cp = compose_path.to_string_lossy().to_string();
+        let _ = Command::new("docker").args(["compose", "-f", &cp, "down"]).output();
+    }
+    let mut reg = load_registry();
+    reg.remove(app_id);
+    save_registry(&reg)?;
+    if purge_data && app_dir.exists() {
+        fs::remove_dir_all(&app_dir).map_err(|e| e.to_string())?;
+        return Ok(format!("Uninstalled '{}' and purged local files", app_id));
+    }
+    Ok(format!("Uninstalled '{}' container (SQLite data preserved in {})", app_id, app_dir.display()))
+}
+
+pub fn read_app_logs(app_id: &str, tail: usize) -> Result<String, String> {
+    let container = format!("nexus-{}", app_id);
+    let tail_str = tail.clamp(10, 500).to_string();
+    let out = Command::new("docker")
+        .args(["logs", "--tail", &tail_str, &container])
+        .output()
+        .map_err(|e| format!("Failed to invoke docker logs: {}", e))?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let combined = format!("{}{}", stdout, stderr).trim().to_string();
+    if combined.is_empty() {
+        Ok(format!("No logs yet for '{}' (status exit={}).", container, out.status))
+    } else {
+        Ok(combined)
+    }
+}
+
+pub fn verify_local_app_dbs(app_id: &str) -> Vec<DbIntegrityReport> {
+    let data_dir = apps_root_dir().join(app_id).join("data");
+    let mut reports = Vec::new();
+    let Ok(entries) = fs::read_dir(&data_dir) else {
+        return reports;
+    };
+    let all_names: Vec<String> = fs::read_dir(&data_dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .collect();
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.extension().and_then(|e| e.to_str()) != Some("db") {
+            continue;
+        }
+        let fname = p
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("unknown.db")
+            .to_string();
+        let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+        let bak_prefix = format!("{}.bak.", stem);
+        let backup_count = all_names.iter().filter(|n| n.starts_with(&bak_prefix)).count();
+        let bytes = fs::read(&p).unwrap_or_default();
+        let size_bytes = bytes.len() as u64;
+        let sha256 = sha256_bytes(&bytes);
+        let quick_check_ok = rusqlite::Connection::open(&p)
+            .and_then(|c| {
+                c.query_row("PRAGMA quick_check", [], |r| r.get::<_, String>(0))
+                    .map(|res| res.eq_ignore_ascii_case("ok"))
+            })
+            .unwrap_or(false);
+        reports.push(DbIntegrityReport {
+            file_name: fname,
+            size_bytes,
+            quick_check_ok,
+            sha256,
+            backup_count,
+        });
+    }
+    reports
+}
+
+pub async fn probe_app_health(spec: &StoreAppSpec) -> String {
+    let start = std::time::Instant::now();
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(5))
+        .build()
+        .unwrap_or_default();
+
+    let mut lines = Vec::new();
+    // 1. Check local container port if exposed
+    for p in &spec.ports {
+        if p.protocol == "http" {
+            let local_url = format!("http://127.0.0.1:{}", p.host_port);
+            match client.get(&local_url).send().await {
+                Ok(r) => lines.push(format!("Local :{} -> HTTP {} ({}ms)", p.host_port, r.status().as_u16(), start.elapsed().as_millis())),
+                Err(_) => lines.push(format!("Local :{} -> Offline/Not running locally", p.host_port)),
+            }
+        } else if p.protocol == "tcp" {
+            let addr = format!("127.0.0.1:{}", p.host_port);
+            match tokio::time::timeout(std::time::Duration::from_secs(2), tokio::net::TcpStream::connect(&addr)).await {
+                Ok(Ok(_)) => lines.push(format!("Local TCP :{} -> Listening", p.host_port)),
+                _ => lines.push(format!("Local TCP :{} -> Closed", p.host_port)),
+            }
+        }
+    }
+    // 2. Check public launch_url if present
+    if let Some(ref url) = spec.launch_url {
+        let t0 = std::time::Instant::now();
+        match client.get(url).send().await {
+            Ok(r) => lines.push(format!("Public {} -> HTTP {} ({}ms)", url, r.status().as_u16(), t0.elapsed().as_millis())),
+            Err(e) => lines.push(format!("Public {} -> Error ({})", url, e)),
+        }
+    }
+    // 3. Local SQLite checks
+    let dbs = verify_local_app_dbs(&spec.id);
+    for db in dbs {
+        lines.push(format!(
+            "SQLite {} -> {} ({} B, {} backups)",
+            db.file_name,
+            if db.quick_check_ok { "quick_check OK" } else { "CORRUPT" },
+            db.size_bytes,
+            db.backup_count
+        ));
+    }
+    if lines.is_empty() {
+        "No HTTP/TCP ports or local DB files configured.".into()
+    } else {
+        lines.join("\n")
+    }
+}
+
 /// Runs periodic disk hygiene on local workstations and micro-VMs (pruning dangling Docker layers & old backups).
 pub fn run_disk_hygiene_pass() {
     let _ = Command::new("docker").args(["image", "prune", "-f"]).output();
@@ -615,6 +837,13 @@ mod tests {
             failover_policy: nexus_protocol::AppFailoverPolicy::OnDemand,
             version: "1.6.0".into(),
             is_core_three: false,
+            long_description: "Classic CS 1.6 dedicated server".into(),
+            developer: "Md Faizal".into(),
+            changelog: "v1.6.0".into(),
+            tags: vec!["game".into()],
+            disk_size_mb: 1100,
+            launch_url: Some("https://cs.faizal.uk".into()),
+            repo_url: Some("https://github.com/Md-Faizal/Nexus-Ecosystem".into()),
         };
         let yml = generate_compose_yml(&spec, Path::new("/tmp/cs/data"), Path::new("/tmp/cs/.env"));
         assert!(yml.contains("27015:27015/udp"));
@@ -706,5 +935,37 @@ mod tests {
             .unwrap();
         assert_eq!(val2, "v2-synced");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn local_install_info_db_verify_and_uninstall_preserve_or_purge() {
+        let app_id = format!("test-store-app-{}", now_secs());
+        let app_dir = apps_root_dir().join(&app_id);
+        let data_dir = app_dir.join("data");
+        fs::create_dir_all(&data_dir).unwrap();
+        let db_file = data_dir.join("app.db");
+        {
+            let conn = rusqlite::Connection::open(&db_file).unwrap();
+            conn.execute("CREATE TABLE t (x INTEGER); INSERT INTO t VALUES (1);", []).unwrap();
+        }
+        fs::write(app_dir.join("docker-compose.yml"), "services: {}").unwrap();
+
+        let info = get_local_app_install_info(&app_id);
+        assert!(info.installed);
+        assert!(info.disk_bytes > 0);
+
+        let db_reports = verify_local_app_dbs(&app_id);
+        assert_eq!(db_reports.len(), 1);
+        assert!(db_reports[0].quick_check_ok);
+
+        // Safe uninstall keeps SQLite data
+        let msg = uninstall_local_app(&app_id, false).unwrap();
+        assert!(msg.contains("preserved"));
+        assert!(db_file.exists());
+
+        // Purge uninstall deletes directory completely
+        let msg_purge = uninstall_local_app(&app_id, true).unwrap();
+        assert!(msg_purge.contains("purged"));
+        assert!(!app_dir.exists());
     }
 }

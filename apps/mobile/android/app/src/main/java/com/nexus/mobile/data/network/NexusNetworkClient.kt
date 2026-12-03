@@ -529,11 +529,26 @@ class NexusNetworkClient @Inject constructor(
                     }
                 }
 
+                val tagsArr = obj.optJSONArray("tags") ?: JSONArray()
+                val tags = buildList {
+                    for (j in 0 until tagsArr.length()) {
+                        val t = tagsArr.optString(j)
+                        if (t.isNotBlank()) add(t)
+                    }
+                }
+
                 add(
                     StoreAppItem(
                         id = obj.optString("id"),
                         name = obj.optString("name", obj.optString("id")),
                         description = obj.optString("description", ""),
+                        longDescription = obj.optString("long_description", ""),
+                        developer = obj.optString("developer", "Nexus Fleet"),
+                        changelog = obj.optString("changelog", ""),
+                        tags = tags,
+                        diskSizeMb = obj.optLong("disk_size_mb", 256L),
+                        launchUrl = obj.optString("launch_url").takeIf { it.isNotBlank() && it != "null" },
+                        repoUrl = obj.optString("repo_url").takeIf { it.isNotBlank() && it != "null" },
                         category = obj.optString("category", "app"),
                         dockerImage = obj.optString("docker_image", ""),
                         supportedArches = arches,

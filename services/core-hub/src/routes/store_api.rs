@@ -442,6 +442,25 @@ pub async fn control_store_app(
         }
     }
 
+    if action_lower == "uninstall" {
+        let conn = state.db.lock().await;
+        let _ = conn.execute(
+            "DELETE FROM node_installed_apps WHERE node_id = ?1 AND app_id = ?2",
+            rusqlite::params![target_node, app_id],
+        );
+        return (
+            StatusCode::OK,
+            Json(serde_json::json!({
+                "success": true,
+                "command_id": cmd_id,
+                "app_id": app_id,
+                "node_id": target_node,
+                "action": "uninstall",
+                "message": format!("Removed offline installation record for {} on {}", app_id, target_node),
+            })),
+        );
+    }
+
     (
         StatusCode::NOT_FOUND,
         Json(serde_json::json!({ "success": false, "error": format!("Target node '{}' is offline on mesh", target_node) })),

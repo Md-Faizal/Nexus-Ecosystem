@@ -441,6 +441,15 @@ fn init_schema(conn: &Connection) -> Result<()> {
     // Safe migration for central synced 4-digit unlock PIN
     let _ = conn.execute("ALTER TABLE users ADD COLUMN pin_hash TEXT", []);
 
+    // Safe migrations for Steam-style Nexus Storefront rich metadata
+    let _ = conn.execute("ALTER TABLE store_apps ADD COLUMN long_description TEXT NOT NULL DEFAULT ''", []);
+    let _ = conn.execute("ALTER TABLE store_apps ADD COLUMN developer TEXT NOT NULL DEFAULT 'Md Faizal'", []);
+    let _ = conn.execute("ALTER TABLE store_apps ADD COLUMN changelog TEXT NOT NULL DEFAULT ''", []);
+    let _ = conn.execute("ALTER TABLE store_apps ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]'", []);
+    let _ = conn.execute("ALTER TABLE store_apps ADD COLUMN disk_size_mb INTEGER NOT NULL DEFAULT 256", []);
+    let _ = conn.execute("ALTER TABLE store_apps ADD COLUMN launch_url TEXT", []);
+    let _ = conn.execute("ALTER TABLE store_apps ADD COLUMN repo_url TEXT", []);
+
     // Seed default settings if missing
     let defaults = [
         ("maintenance_mode", "false"),
@@ -1013,6 +1022,97 @@ fn seed_store_apps(conn: &Connection) -> Result<()> {
         )?;
     }
 
+    // Backfill rich Steam-style metadata (non-destructive if already populated)
+    let rich_meta: [(&str, &str, &str, &str, &str, i64, Option<&str>, Option<&str>); 7] = [
+        (
+            "personal-site-rust",
+            "Md Faizal • Nexus Ecosystem",
+            "The central brain of the Nexus Ecosystem. Hosts your public portfolio, Nexus Central Auth (OIDC/PAT/PIN), Fleet Mesh WebSocket coordinator, Score-Weighted Quorum voting, and the Admin Console. Designed to run on my-mac with hot standby replicas on cos/pro and emergency home-PC overflow.",
+            "v0.1.0: Added Nexus Storefront catalog, Score-Weighted Quorum leader election, atomic SQLite snapshot sync, and JWT continuity.",
+            r#"["Rust","Axum","Core-3","OIDC","SQLite"]"#,
+            140,
+            Some("https://faizal.uk/admin.html"),
+            Some("https://github.com/Md-Faizal/Nexus-Ecosystem"),
+        ),
+        (
+            "macos-server",
+            "Md Faizal • Nexus Ecosystem",
+            "Full interactive browser-based macOS desktop environment backed by SQLite (MacOS.db) for business operations, ERP workflows, billing, orders, and Nexus OIDC single sign-on. Syncs snapshots across cluster and edge nodes so your workspace stays live even during cloud outages.",
+            "v1.0.0: Added Blue/Green failover slots, automatic MacOS.db epoch sync, and Nexus OIDC login.",
+            r#"["ERP","Desktop UI","Core-3","SQLite"]"#,
+            520,
+            Some("https://mac.faizal.uk"),
+            Some("https://github.com/Md-Faizal/MacOS-Production"),
+        ),
+        (
+            "stalwart-mail",
+            "Stalwart Labs / Nexus Mail",
+            "All-in-one IMAP, JMAP, and SMTP server with webmail (:8080) and Resend HTTPS port-443 outbound relay. Stays cloud-active while any cloud node is online for clean inbound MX delivery, while syncing encrypted mail.db snapshots to local standby nodes.",
+            "latest: Resend port-443 outbound fallback + automatic mail.db standby snapshot sync.",
+            r#"["Email","IMAP/JMAP","Core-3","Resend"]"#,
+            280,
+            Some("https://mail.faizal.uk"),
+            Some("https://github.com/stalwartlabs/stalwart"),
+        ),
+        (
+            "threater-app",
+            "Md Faizal • Side Project",
+            "3D WebGPU IMAX virtual cinema & watch-party auditorium at faizal.uk/fun. Features live browser tab casting (WebRTC), HLS/MP4/YouTube playback, multiplayer room chat, and Nexus Central Auth login.",
+            "v1.0.0: Integrated WebGPU auditorium, Indian OTT tab cast, and Nginx /fun proxy.",
+            r#"["WebGPU","Bevy","Cinema","Multiplayer"]"#,
+            220,
+            Some("https://faizal.uk/fun/"),
+            Some("https://github.com/Md-Faizal/Nexus-Ecosystem"),
+        ),
+        (
+            "mc-manager",
+            "Md Faizal • Game Server",
+            "Dedicated Minecraft (Paper/Forge/Fabric/Bedrock) server controller with web panel (:5000), Java TCP (:25565) & Bedrock UDP (:19132) tunneling, world snapshot backups, and headless RAM-freeing mode.",
+            "v1.21.4: Added UDP Bedrock tunnel support and automatic world save snapshot sync.",
+            r#"["Minecraft","Game","TCP/UDP","Multiplayer"]"#,
+            1800,
+            Some("https://mine.faizal.uk"),
+            Some("https://github.com/Md-Faizal/Nexus-Ecosystem"),
+        ),
+        (
+            "cs-panel",
+            "Md Faizal • Game Server",
+            "Classic Counter-Strike 1.6 HLDS dedicated server (UDP :27015) paired with an RCON web management panel (:3005). Ready for instant LAN/Tailscale play and local map/addon save syncing.",
+            "v1.6.0: Added UDP 27015 tunnel framing and cstrike/addons save sync.",
+            r#"["CS 1.6","Game","UDP","LAN"]"#,
+            1100,
+            Some("https://cs.faizal.uk"),
+            Some("https://github.com/Md-Faizal/Nexus-Ecosystem"),
+        ),
+        (
+            "bloomberg-terminal",
+            "Md Faizal • Analytics",
+            "Interactive financial market demo terminal with live-style tickers, charts, and order-book simulations served at bloom.faizal.uk.",
+            "v1.0.0: Added Dockerized SQLite state and load-balanced deployment.",
+            r#"["Finance","Terminal","Analytics"]"#,
+            340,
+            Some("https://bloom.faizal.uk"),
+            Some("https://github.com/Md-Faizal/Nexus-Ecosystem"),
+        ),
+    ];
+
+    for (id, dev, long_desc, changelog, tags_json, disk_mb, launch_url, repo_url) in rich_meta {
+        let _ = conn.execute(
+            r#"
+            UPDATE store_apps
+            SET developer = CASE WHEN developer = '' OR developer = 'Md Faizal' THEN ?2 ELSE developer END,
+                long_description = CASE WHEN long_description = '' THEN ?3 ELSE long_description END,
+                changelog = CASE WHEN changelog = '' THEN ?4 ELSE changelog END,
+                tags_json = CASE WHEN tags_json = '[]' OR tags_json = '' THEN ?5 ELSE tags_json END,
+                disk_size_mb = CASE WHEN disk_size_mb = 256 OR disk_size_mb = 0 THEN ?6 ELSE disk_size_mb END,
+                launch_url = COALESCE(launch_url, ?7),
+                repo_url = COALESCE(repo_url, ?8)
+            WHERE id = ?1
+            "#,
+            params![id, dev, long_desc, changelog, tags_json, disk_mb, launch_url, repo_url],
+        );
+    }
+
     Ok(())
 }
 
@@ -1097,7 +1197,8 @@ pub async fn list_store_apps(db: &DbPool) -> Vec<nexus_protocol::StoreAppSpec> {
         r#"
         SELECT id, name, description, category, docker_image, supported_arches_json,
                ports_json, sqlite_db_paths_json, save_dirs_json, min_ram_mb,
-               requires_public_ip, oidc_app_id, failover_policy, version, is_core_three
+               requires_public_ip, oidc_app_id, failover_policy, version, is_core_three,
+               long_description, developer, changelog, tags_json, disk_size_mb, launch_url, repo_url
         FROM store_apps
         ORDER BY is_core_three DESC, category ASC, name ASC
         "#,
@@ -1113,6 +1214,7 @@ pub async fn list_store_apps(db: &DbPool) -> Vec<nexus_protocol::StoreAppSpec> {
         let dbs_str: String = row.get(7)?;
         let saves_str: String = row.get(8)?;
         let policy_str: String = row.get(12)?;
+        let tags_str: String = row.get(18).unwrap_or_else(|_| "[]".into());
 
         let category = match cat_str.as_str() {
             "core" => nexus_protocol::AppCategory::Core,
@@ -1142,6 +1244,13 @@ pub async fn list_store_apps(db: &DbPool) -> Vec<nexus_protocol::StoreAppSpec> {
             failover_policy,
             version: row.get(13)?,
             is_core_three: row.get::<_, i64>(14)? != 0,
+            long_description: row.get(15).unwrap_or_default(),
+            developer: row.get(16).unwrap_or_default(),
+            changelog: row.get(17).unwrap_or_default(),
+            tags: serde_json::from_str(&tags_str).unwrap_or_default(),
+            disk_size_mb: row.get::<_, i64>(19).unwrap_or(256).max(0) as u64,
+            launch_url: row.get(20).unwrap_or(None),
+            repo_url: row.get(21).unwrap_or(None),
         })
     }) {
         Ok(r) => r,
@@ -1164,6 +1273,13 @@ pub async fn upsert_node_installed_app(
     report: &nexus_protocol::AppStatusReportPayload,
 ) -> Result<()> {
     let conn = db.lock().await;
+    if report.state.eq_ignore_ascii_case("uninstalled") {
+        conn.execute(
+            "DELETE FROM node_installed_apps WHERE node_id = ?1 AND app_id = ?2",
+            params![node_id, report.app_id],
+        )?;
+        return Ok(());
+    }
     conn.execute(
         r#"
         INSERT INTO node_installed_apps (

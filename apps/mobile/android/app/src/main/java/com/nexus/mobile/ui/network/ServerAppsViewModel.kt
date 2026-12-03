@@ -36,6 +36,10 @@ data class ServerAppsUiState(
     val lastR2SyncLabel: String = "SQLite + R2 • Active",
     val storeApps: List<StoreAppItem> = emptyList(),
     val storeCategoryFilter: String = "all",
+    val storeSearchQuery: String = "",
+    val busyAppIds: Set<String> = emptySet(),
+    val activeOpLabel: String? = null,
+    val isQuorumBusy: Boolean = false,
     val quorumStatus: QuorumStatusInfo? = null,
 ) {
     val selectedCloudNode: CloudNodeStats?
@@ -265,52 +269,84 @@ class ServerAppsViewModel @Inject constructor(
         _uiState.update { it.copy(storeCategoryFilter = cat) }
     }
 
+    fun setStoreSearchQuery(query: String) {
+        _uiState.update { it.copy(storeSearchQuery = query) }
+    }
+
     fun deployStoreApp(appId: String, nodeId: String? = null) {
-        _uiState.update { it.copy(actionStatus = "Deploying $appId...") }
+        if (_uiState.value.busyAppIds.contains(appId)) return
+        _uiState.update {
+            it.copy(
+                busyAppIds = it.busyAppIds + appId,
+                activeOpLabel = "Installing $appId...",
+                actionStatus = "Deploying $appId...",
+            )
+        }
         viewModelScope.launch(Dispatchers.IO) {
             val res = networkClient.deployStoreApp(appId, nodeId, startAfterInstall = true)
             _uiState.update { s ->
-                s.copy(actionStatus = res.getOrElse { "Deploy failed: ${it.message}" })
+                s.copy(
+                    busyAppIds = s.busyAppIds - appId,
+                    activeOpLabel = null,
+                    actionStatus = res.getOrElse { "Deploy failed: ${it.message}" },
+                )
             }
             refresh()
         }
     }
 
     fun controlStoreApp(appId: String, action: String, nodeId: String? = null) {
-        _uiState.update { it.copy(actionStatus = "Running $action on $appId...") }
+        if (_uiState.value.busyAppIds.contains(appId)) return
+        _uiState.update {
+            it.copy(
+                busyAppIds = it.busyAppIds + appId,
+                activeOpLabel = "Running $action on $appId...",
+                actionStatus = "Running $action on $appId...",
+            )
+        }
         viewModelScope.launch(Dispatchers.IO) {
             val res = networkClient.controlStoreApp(appId, action, nodeId)
             _uiState.update { s ->
-                s.copy(actionStatus = res.getOrElse { "Action failed: ${it.message}" })
+                s.copy(
+                    busyAppIds = s.busyAppIds - appId,
+                    activeOpLabel = null,
+                    actionStatus = res.getOrElse { "Action failed: ${it.message}" },
+                )
             }
             refresh()
         }
     }
 
     fun triggerQuorumElection(preferredNodeId: String? = null) {
-        _uiState.update { it.copy(actionStatus = "Running quorum vote...") }
+        if (_uiState.value.isQuorumBusy) return
+        _uiState.update { it.copy(isQuorumBusy = true, actionStatus = "Running quorum vote...") }
         viewModelScope.launch(Dispatchers.IO) {
             val res = networkClient.triggerQuorumElection("cluster_leader", preferredNodeId)
             _uiState.update { s ->
-                s.copy(actionStatus = res.getOrElse { "Election failed: ${it.message}" })
+                s.copy(
+                    isQuorumBusy = false,
+                    actionStatus = res.getOrElse { "Election failed: ${it.message}" },
+                )
             }
             refresh()
         }
     }
 
     fun toggleOverflowPolicy() {
+        if (_uiState.value.isQuorumBusy) return
         val current = _uiState.value.quorumStatus?.policy ?: OverflowPolicyConfig()
         val nextMode = if (current.policy == "outage_only") "threshold_overflow" else "outage_only"
         val updated = current.copy(policy = nextMode)
-        _uiState.update { it.copy(actionStatus = "Updating overflow policy -> $nextMode...") }
+        _uiState.update { it.copy(isQuorumBusy = true, actionStatus = "Updating overflow policy -> $nextMode...") }
         viewModelScope.launch(Dispatchers.IO) {
             val res = networkClient.updateQuorumPolicy(updated)
             _uiState.update { s ->
                 s.copy(
+                    isQuorumBusy = false,
                     actionStatus = res.fold(
                         onSuccess = { "Overflow policy set to ${it.policy}" },
                         onFailure = { "Policy update failed: ${it.message}" },
-                    )
+                    ),
                 )
             }
             refresh()

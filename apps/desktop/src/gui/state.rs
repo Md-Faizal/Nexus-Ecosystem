@@ -285,6 +285,28 @@ pub enum GuiCommand {
         pin: Option<String>,
         session: ChatSession,
     },
+    OpenStoreAppLocation {
+        app_id: String,
+    },
+    LaunchStoreApp {
+        url: String,
+    },
+    FetchStoreAppLogs {
+        app_id: String,
+    },
+    TestStoreAppHealth {
+        spec: nexus_protocol::StoreAppSpec,
+    },
+    VerifyStoreAppDb {
+        app_id: String,
+    },
+    UninstallLocalStoreApp {
+        hub_url: String,
+        pin: Option<String>,
+        app_id: String,
+        node_id: Option<String>,
+        purge_data: bool,
+    },
     RunDaemonAction(DaemonAction),
 }
 
@@ -298,6 +320,20 @@ pub enum GuiEvent {
     StoreAndQuorumUpdated {
         catalog: Result<StoreCatalogResponse, String>,
         quorum: Result<QuorumStatusResponse, String>,
+    },
+    StoreOpProgress {
+        app_id: String,
+        label: String,
+        progress: f32,
+        done: bool,
+    },
+    StoreAppLogsLoaded {
+        app_id: String,
+        logs: String,
+    },
+    StoreAppProbeLoaded {
+        app_id: String,
+        report: String,
     },
     DockerUpdated(Vec<ServiceTelemetry>),
     OllamaUpdated {
@@ -375,6 +411,15 @@ pub struct GuiState {
     // Nexus Store & Quorum Governance
     pub store_apps: Vec<StoreAppView>,
     pub store_category_filter: String,
+    pub store_search_query: String,
+    pub store_selected_app_id: Option<String>,
+    pub store_show_quorum_panel: bool,
+    pub store_show_tech_tools: bool,
+    pub store_confirm_uninstall: Option<String>,
+    pub store_purge_on_uninstall: bool,
+    pub store_active_ops: std::collections::HashMap<String, (String, f32)>,
+    pub store_app_logs: Option<(String, String)>,
+    pub store_probe_result: Option<(String, String)>,
     pub store_target_node_input: String,
     pub store_loading: bool,
     pub store_error: Option<String>,
@@ -905,6 +950,12 @@ async fn handle_command(cmd: GuiCommand, tx: &Sender<GuiEvent>) {
             node_id,
             start_after_install,
         } => {
+            let _ = tx.send(GuiEvent::StoreOpProgress {
+                app_id: app_id.clone(),
+                label: "Deploying package & syncing SQLite...".into(),
+                progress: 0.45,
+                done: false,
+            });
             match ClusterOps::deploy_store_app(
                 &hub_url,
                 pin.as_deref(),
@@ -915,6 +966,12 @@ async fn handle_command(cmd: GuiCommand, tx: &Sender<GuiEvent>) {
             .await
             {
                 Ok(msg) => {
+                    let _ = tx.send(GuiEvent::StoreOpProgress {
+                        app_id: app_id.clone(),
+                        label: "Refreshing Store catalog...".into(),
+                        progress: 0.85,
+                        done: false,
+                    });
                     let _ = tx.send(GuiEvent::Toast {
                         msg,
                         level: LogLevel::Success,
@@ -934,6 +991,12 @@ async fn handle_command(cmd: GuiCommand, tx: &Sender<GuiEvent>) {
                     });
                 }
             }
+            let _ = tx.send(GuiEvent::StoreOpProgress {
+                app_id,
+                label: String::new(),
+                progress: 1.0,
+                done: true,
+            });
         }
 
         GuiCommand::StoreAppAction {
@@ -943,6 +1006,12 @@ async fn handle_command(cmd: GuiCommand, tx: &Sender<GuiEvent>) {
             node_id,
             action,
         } => {
+            let _ = tx.send(GuiEvent::StoreOpProgress {
+                app_id: app_id.clone(),
+                label: format!("Running '{}'...", action),
+                progress: 0.5,
+                done: false,
+            });
             match ClusterOps::dispatch_store_action(
                 &hub_url,
                 pin.as_deref(),
@@ -972,6 +1041,12 @@ async fn handle_command(cmd: GuiCommand, tx: &Sender<GuiEvent>) {
                     });
                 }
             }
+            let _ = tx.send(GuiEvent::StoreOpProgress {
+                app_id,
+                label: String::new(),
+                progress: 1.0,
+                done: true,
+            });
         }
 
         GuiCommand::TriggerQuorumElection {
@@ -1059,6 +1134,197 @@ async fn handle_command(cmd: GuiCommand, tx: &Sender<GuiEvent>) {
                     });
                 }
             }
+        }
+
+        GuiCommand::OpenStoreAppLocation { app_id } => {
+            match crate::modules::store_runner::open_app_location(&app_id) {
+                Ok(path) => {
+                    let _ = tx.send(GuiEvent::Toast {
+                        msg: format!("Opened {}", path.display()),
+                        level: LogLevel::Info,
+                        source: "Store".to_string(),
+                    });
+                }
+                Err(e) => {
+                    let _ = tx.send(GuiEvent::Toast {
+                        msg: e,
+                        level: LogLevel::Error,
+                        source: "Store".to_string(),
+                    });
+                }
+            }
+        }
+
+        GuiCommand::LaunchStoreApp { url } => {
+            if let Err(e) = crate::modules::store_runner::open_external_url(&url) {
+                let _ = tx.send(GuiEvent::Toast {
+                    msg: e,
+                    level: LogLevel::Error,
+                    source: "Store".to_string(),
+                });
+            }
+        }
+
+        GuiCommand::FetchStoreAppLogs { app_id } => {
+            let _ = tx.send(GuiEvent::StoreOpProgress {
+                app_id: app_id.clone(),
+                label: "Fetching container logs...".into(),
+                progress: 0.5,
+                done: false,
+            });
+            let aid = app_id.clone();
+            let logs = tokio::task::spawn_blocking(move || {
+                crate::modules::store_runner::read_app_logs(&aid, 80)
+                    .unwrap_or_else(|e| format!("Error reading logs: {}", e))
+            })
+            .await
+            .unwrap_or_else(|e| e.to_string());
+            let _ = tx.send(GuiEvent::StoreAppLogsLoaded {
+                app_id: app_id.clone(),
+                logs,
+            });
+            let _ = tx.send(GuiEvent::StoreOpProgress {
+                app_id,
+                label: String::new(),
+                progress: 1.0,
+                done: true,
+            });
+        }
+
+        GuiCommand::TestStoreAppHealth { spec } => {
+            let app_id = spec.id.clone();
+            let _ = tx.send(GuiEvent::StoreOpProgress {
+                app_id: app_id.clone(),
+                label: "Probing HTTP/TCP & SQLite...".into(),
+                progress: 0.45,
+                done: false,
+            });
+            let report = crate::modules::store_runner::probe_app_health(&spec).await;
+            let _ = tx.send(GuiEvent::StoreAppProbeLoaded {
+                app_id: app_id.clone(),
+                report,
+            });
+            let _ = tx.send(GuiEvent::StoreOpProgress {
+                app_id,
+                label: String::new(),
+                progress: 1.0,
+                done: true,
+            });
+        }
+
+        GuiCommand::VerifyStoreAppDb { app_id } => {
+            let _ = tx.send(GuiEvent::StoreOpProgress {
+                app_id: app_id.clone(),
+                label: "Running PRAGMA quick_check...".into(),
+                progress: 0.55,
+                done: false,
+            });
+            let aid = app_id.clone();
+            let lines = tokio::task::spawn_blocking(move || {
+                let reps = crate::modules::store_runner::verify_local_app_dbs(&aid);
+                if reps.is_empty() {
+                    "No local .db files found yet for this app.".to_string()
+                } else {
+                    reps.into_iter()
+                        .map(|r| {
+                            format!(
+                                "{} -> {} | {} bytes | {} backups | sha256: {}...",
+                                r.file_name,
+                                if r.quick_check_ok { "OK" } else { "FAILED" },
+                                r.size_bytes,
+                                r.backup_count,
+                                &r.sha256[..r.sha256.len().min(12)]
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                }
+            })
+            .await
+            .unwrap_or_else(|e| e.to_string());
+            let _ = tx.send(GuiEvent::StoreAppProbeLoaded {
+                app_id: app_id.clone(),
+                report: lines,
+            });
+            let _ = tx.send(GuiEvent::StoreOpProgress {
+                app_id,
+                label: String::new(),
+                progress: 1.0,
+                done: true,
+            });
+        }
+
+        GuiCommand::UninstallLocalStoreApp {
+            hub_url,
+            pin,
+            app_id,
+            node_id,
+            purge_data,
+        } => {
+            let _ = tx.send(GuiEvent::StoreOpProgress {
+                app_id: app_id.clone(),
+                label: "Stopping & removing container...".into(),
+                progress: 0.35,
+                done: false,
+            });
+            let _ = ClusterOps::dispatch_store_action(
+                &hub_url,
+                pin.as_deref(),
+                &app_id,
+                node_id.as_deref(),
+                "uninstall",
+            )
+            .await;
+            let _ = tx.send(GuiEvent::StoreOpProgress {
+                app_id: app_id.clone(),
+                label: if purge_data {
+                    "Purging local files & DBs..."
+                } else {
+                    "Removing local registration..."
+                }
+                .into(),
+                progress: 0.7,
+                done: false,
+            });
+            let aid = app_id.clone();
+            let local_res = tokio::task::spawn_blocking(move || {
+                crate::modules::store_runner::uninstall_local_app(&aid, purge_data)
+            })
+            .await;
+            match local_res {
+                Ok(Ok(msg)) => {
+                    let _ = tx.send(GuiEvent::Toast {
+                        msg,
+                        level: LogLevel::Success,
+                        source: "Store".to_string(),
+                    });
+                }
+                Ok(Err(e)) => {
+                    let _ = tx.send(GuiEvent::Toast {
+                        msg: format!("Uninstall error: {}", e),
+                        level: LogLevel::Error,
+                        source: "Store".to_string(),
+                    });
+                }
+                Err(e) => {
+                    let _ = tx.send(GuiEvent::Toast {
+                        msg: e.to_string(),
+                        level: LogLevel::Error,
+                        source: "Store".to_string(),
+                    });
+                }
+            }
+            let (catalog, quorum) = tokio::join!(
+                ClusterOps::fetch_store_catalog(&hub_url, pin.as_deref()),
+                ClusterOps::fetch_quorum_status(&hub_url, pin.as_deref())
+            );
+            let _ = tx.send(GuiEvent::StoreAndQuorumUpdated { catalog, quorum });
+            let _ = tx.send(GuiEvent::StoreOpProgress {
+                app_id,
+                label: String::new(),
+                progress: 1.0,
+                done: true,
+            });
         }
 
         GuiCommand::RunDaemonAction(action) => {
@@ -1214,6 +1480,15 @@ mod tests {
             selected_node_id: None,
             store_apps: vec![],
             store_category_filter: "all".to_string(),
+            store_search_query: String::new(),
+            store_selected_app_id: None,
+            store_show_quorum_panel: false,
+            store_show_tech_tools: false,
+            store_confirm_uninstall: None,
+            store_purge_on_uninstall: false,
+            store_active_ops: std::collections::HashMap::new(),
+            store_app_logs: None,
+            store_probe_result: None,
             store_target_node_input: String::new(),
             store_loading: false,
             store_error: None,

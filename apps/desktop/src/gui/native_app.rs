@@ -132,6 +132,15 @@ impl NodeMonitorApp {
             selected_node_id: None,
             store_apps: Vec::new(),
             store_category_filter: "all".to_string(),
+            store_search_query: String::new(),
+            store_selected_app_id: None,
+            store_show_quorum_panel: false,
+            store_show_tech_tools: false,
+            store_confirm_uninstall: None,
+            store_purge_on_uninstall: false,
+            store_active_ops: std::collections::HashMap::new(),
+            store_app_logs: None,
+            store_probe_result: None,
             store_target_node_input: String::new(),
             store_loading: true,
             store_error: None,
@@ -326,6 +335,24 @@ impl NodeMonitorApp {
                         self.state.overflow_draft = q.policy.clone();
                         self.state.quorum_status = Some(q);
                     }
+                }
+                GuiEvent::StoreOpProgress {
+                    app_id,
+                    label,
+                    progress,
+                    done,
+                } => {
+                    if done {
+                        self.state.store_active_ops.remove(&app_id);
+                    } else {
+                        self.state.store_active_ops.insert(app_id, (label, progress));
+                    }
+                }
+                GuiEvent::StoreAppLogsLoaded { app_id, logs } => {
+                    self.state.store_app_logs = Some((app_id, logs));
+                }
+                GuiEvent::StoreAppProbeLoaded { app_id, report } => {
+                    self.state.store_probe_result = Some((app_id, report));
                 }
                 GuiEvent::DockerUpdated(containers) => {
                     self.state.docker_containers = containers;

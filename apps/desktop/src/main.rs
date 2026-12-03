@@ -286,6 +286,36 @@ enum StoreCommands {
         #[arg(short, long)]
         node: Option<String>,
     },
+    /// Show full Store page details (description, version, changelog, GitHub repo, install path)
+    Info {
+        app_id: String,
+    },
+    /// Open the local installation folder for an app in the OS file explorer
+    Open {
+        app_id: String,
+    },
+    /// Launch the app's web URL in your default browser
+    Launch {
+        app_id: String,
+    },
+    /// Uninstall an installed Store app/game (keeps SQLite DBs unless --purge is passed)
+    Uninstall {
+        app_id: String,
+        #[arg(short, long)]
+        node: Option<String>,
+        #[arg(long)]
+        purge: bool,
+    },
+    /// View recent Docker container logs for a locally installed app
+    Logs {
+        app_id: String,
+        #[arg(long, default_value_t = 60)]
+        tail: usize,
+    },
+    /// Run health, port latency, and SQLite PRAGMA quick_check diagnostics for an app
+    Test {
+        app_id: String,
+    },
     /// Push a CI/CD version rollout across ALL nodes where this app is installed
     Rollout {
         app_id: String,
@@ -1915,12 +1945,78 @@ async fn handle_store_command(
             }
         }
         StoreCommands::Install { app_id, node, no_start } => {
+            println!("[1/3] Contacting Nexus Store Hub...");
             let res = attach_auth(client.post(format!("{}/api/store/apps/{}/deploy", base, app_id)))
                 .json(&serde_json::json!({ "node_id": node, "start_after_install": !no_start }))
                 .send()
                 .await?;
+            println!("[2/3] Parsing deployment dispatch...");
             let data: serde_json::Value = res.json().await?;
-            println!("{}", serde_json::to_string_pretty(&data)?);
+            println!("[3/3] Done:\n{}", serde_json::to_string_pretty(&data)?);
+        }
+        StoreCommands::Info { app_id } => {
+            let res = attach_auth(client.get(format!("{}/api/store/apps", base))).send().await?;
+            let val: serde_json::Value = res.json().await?;
+            let apps = val["apps"].as_array().cloned().unwrap_or_default();
+            if let Some(a) = apps.into_iter().find(|x| x["id"].as_str() == Some(&app_id)) {
+                let local = modules::store_runner::get_local_app_install_info(&app_id);
+                println!("\x1b[1;36m=== {} (v{}) ===\x1b[0m", a["name"].as_str().unwrap_or(&app_id), a["version"].as_str().unwrap_or("?"));
+                println!("Developer:    {}", a["developer"].as_str().unwrap_or("Md Faizal"));
+                println!("Category:     {} | Arch: {}", a["category"].as_str().unwrap_or("app"), a["supported_arches"]);
+                println!("Description:  {}", a["long_description"].as_str().filter(|s| !s.is_empty()).unwrap_or_else(|| a["description"].as_str().unwrap_or("")));
+                println!("Changelog:    {}", a["changelog"].as_str().unwrap_or("-"));
+                if let Some(u) = a["launch_url"].as_str() { println!("Web App:      {}", u); }
+                if let Some(r) = a["repo_url"].as_str() { println!("GitHub Repo:  {}", r); }
+                println!("Local Path:   {} (installed={}, size={} KB)", local.install_dir.display(), local.installed, local.disk_bytes / 1024);
+            } else {
+                println!("App '{}' not found in Nexus Store.", app_id);
+            }
+        }
+        StoreCommands::Open { app_id } => {
+            match modules::store_runner::open_app_location(&app_id) {
+                Ok(p) => println!("Opened file location: {}", p.display()),
+                Err(e) => eprintln!("Failed to open location: {}", e),
+            }
+        }
+        StoreCommands::Launch { app_id } => {
+            let res = attach_auth(client.get(format!("{}/api/store/apps", base))).send().await?;
+            let val: serde_json::Value = res.json().await?;
+            let url = val["apps"]
+                .as_array()
+                .and_then(|arr| arr.iter().find(|x| x["id"].as_str() == Some(&app_id)))
+                .and_then(|a| a["launch_url"].as_str().map(|s| s.to_string()));
+            if let Some(u) = url {
+                modules::store_runner::open_external_url(&u)?;
+                println!("Launched {}", u);
+            } else {
+                println!("No launch URL configured for '{}'.", app_id);
+            }
+        }
+        StoreCommands::Uninstall { app_id, node, purge } => {
+            println!("[1/3] Dispatching uninstall for '{}'...", app_id);
+            let res = attach_auth(client.post(format!("{}/api/store/apps/{}/action", base, app_id)))
+                .json(&serde_json::json!({ "node_id": node, "action": "uninstall" }))
+                .send()
+                .await?;
+            let _ = res.json::<serde_json::Value>().await;
+            println!("[2/3] Cleaning local installation (purge={})...", purge);
+            let local_msg = modules::store_runner::uninstall_local_app(&app_id, purge)?;
+            println!("[3/3] {}", local_msg);
+        }
+        StoreCommands::Logs { app_id, tail } => {
+            println!("{}", modules::store_runner::read_app_logs(&app_id, tail)?);
+        }
+        StoreCommands::Test { app_id } => {
+            println!("[1/2] Fetching Store spec for '{}'...", app_id);
+            let res = attach_auth(client.get(format!("{}/api/store/apps", base))).send().await?;
+            let val: serde_json::Value = res.json().await?;
+            if let Some(raw_app) = val["apps"].as_array().and_then(|arr| arr.iter().find(|x| x["id"].as_str() == Some(&app_id))) {
+                let spec: nexus_protocol::StoreAppSpec = serde_json::from_value(raw_app.clone())?;
+                println!("[2/2] Running HTTP/TCP port probe & SQLite quick_check...");
+                println!("{}", modules::store_runner::probe_app_health(&spec).await);
+            } else {
+                println!("App '{}' not found in Nexus Store.", app_id);
+            }
         }
         StoreCommands::Start { app_id, node } => {
             let res = attach_auth(client.post(format!("{}/api/store/apps/{}/action", base, app_id)))

@@ -21,19 +21,25 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Dashboard
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.MonitorHeart
+import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
@@ -42,11 +48,16 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -60,6 +71,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -89,6 +101,7 @@ private data class AppTileSpec(
     val onClick: () -> Unit,
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ServerAppsScreen(
     onOpenAiChat: () -> Unit,
@@ -99,11 +112,15 @@ fun ServerAppsScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val palette = LocalNexusPalette.current
+    val uriHandler = LocalUriHandler.current
     val listState = rememberLazyListState()
     val localHaze = remember { HazeState() }
     val edgeConfig = LocalNexusEdgeFadeConfig.current.copy(placement = EdgeFadePlacement.BOTH)
     var dummyBanner by remember { mutableStateOf<String?>(null) }
     var showInfraDetail by remember { mutableStateOf(false) }
+    var showQuorumAdvanced by remember { mutableStateOf(false) }
+    var selectedStoreAppId by remember { mutableStateOf<String?>(null) }
+    var confirmUninstallAppId by remember { mutableStateOf<String?>(null) }
 
     if (showInfraDetail) {
         FleetInfraScreen(
@@ -550,15 +567,15 @@ fun ServerAppsScreen(
                     }
                 }
 
-                // 8B. Score-Weighted Quorum & Edge Overflow Governance
+                // 8B. Score-Weighted Quorum & Edge Overflow Governance (Collapsible Advanced)
                 item {
                     val quorum = state.quorumStatus
                     NexusSectionHeader(
-                        title = "Quorum & Failover Policy",
+                        title = "Cluster Quorum",
                         trailing = quorum?.let { "Term ${it.term}" } ?: "Standby",
                     )
                     Spacer(Modifier.height(8.dp))
-                    NexusGlassCard {
+                    NexusGlassCard(onClick = { showQuorumAdvanced = !showQuorumAdvanced }) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -575,49 +592,85 @@ fun ServerAppsScreen(
                                 val policyMode = quorum?.policy?.policy ?: "outage_only"
                                 val cloudState = if (quorum?.allCloudsDark == true) "ALL 3 CLOUDS DARK" else "Cloud Quorum OK"
                                 Text(
-                                    text = "$cloudState • Edge Policy: $policyMode",
+                                    text = "$cloudState • Policy: $policyMode • Tap for Advanced",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = if (quorum?.allCloudsDark == true) palette.dangerAccent else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (state.isQuorumBusy) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp,
+                                    color = FzLimeAccent,
+                                )
+                            }
+                        }
+                        if (showQuorumAdvanced) {
+                            Spacer(Modifier.height(10.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Surface(
-                                    onClick = viewModel::toggleOverflowPolicy,
+                                    onClick = { if (!state.isQuorumBusy) viewModel.toggleOverflowPolicy() },
                                     shape = RoundedCornerShape(999.dp),
                                     color = palette.cardElevated,
                                 ) {
                                     Text(
-                                        text = if ((quorum?.policy?.policy ?: "outage_only") == "outage_only") "Outage" else "Threshold",
+                                        text = if ((quorum?.policy?.policy ?: "outage_only") == "outage_only") "Mode: Outage" else "Mode: Threshold",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = FzLimeAccent,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                                     )
                                 }
                                 Surface(
-                                    onClick = { viewModel.triggerQuorumElection(null) },
+                                    onClick = { if (!state.isQuorumBusy) viewModel.triggerQuorumElection(null) },
                                     shape = RoundedCornerShape(999.dp),
                                     color = palette.cardElevated,
                                 ) {
                                     Text(
-                                        text = "Vote",
+                                        text = "Run Quorum Vote",
                                         style = MaterialTheme.typography.labelSmall,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                                     )
                                 }
                             }
                         }
+                        if (state.isQuorumBusy) {
+                            Spacer(Modifier.height(8.dp))
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)),
+                                color = FzLimeAccent,
+                            )
+                        }
                     }
                 }
 
-                // 8C. Nexus Steam App & Game Store
+                // 8C. Nexus Steam App & Game Storefront
                 item {
+                    val installedCount = state.storeApps.count { it.installations.isNotEmpty() }
                     NexusSectionHeader(
-                        title = "Nexus Store",
+                        title = "Nexus Store & Library",
                         trailing = "${state.storeApps.size} packages",
                     )
                     Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = state.storeSearchQuery,
+                        onValueChange = viewModel::setStoreSearchQuery,
+                        placeholder = { Text("Search apps, tools, tags…") },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(listOf("all" to "All", "core" to "Core-3", "app" to "Apps", "game" to "Games")) { (catKey, label) ->
+                        items(
+                            listOf(
+                                "all" to "All",
+                                "library" to "Library ($installedCount)",
+                                "core" to "Core-3",
+                                "app" to "Apps",
+                                "game" to "Games",
+                            )
+                        ) { (catKey, label) ->
                             val selected = state.storeCategoryFilter == catKey
                             Surface(
                                 onClick = { viewModel.setStoreCategory(catKey) },
@@ -636,13 +689,24 @@ fun ServerAppsScreen(
                     }
                     Spacer(Modifier.height(10.dp))
 
-                    val filteredStore = state.storeApps.filter {
-                        state.storeCategoryFilter == "all" || it.category.equals(state.storeCategoryFilter, ignoreCase = true)
+                    val queryLower = state.storeSearchQuery.trim().lowercase()
+                    val filteredStore = state.storeApps.filter { app ->
+                        val catOk = when (state.storeCategoryFilter) {
+                            "all" -> true
+                            "library" -> app.installations.isNotEmpty()
+                            else -> app.category.equals(state.storeCategoryFilter, ignoreCase = true)
+                        }
+                        if (!catOk) false
+                        else if (queryLower.isEmpty()) true
+                        else {
+                            val hay = "${app.name} ${app.id} ${app.description} ${app.longDescription} ${app.tags.joinToString(" ")}".lowercase()
+                            hay.contains(queryLower)
+                        }
                     }
                     if (filteredStore.isEmpty()) {
                         NexusGlassCard {
                             Text(
-                                text = "Tap Refresh to sync Nexus Store packages from Hub.",
+                                text = if (state.storeApps.isEmpty()) "Tap Refresh to sync Nexus Store packages from Hub." else "No matching packages.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -650,7 +714,17 @@ fun ServerAppsScreen(
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             filteredStore.forEach { app ->
-                                NexusGlassCard {
+                                val isBusy = state.busyAppIds.contains(app.id)
+                                val isInstalled = app.installations.isNotEmpty()
+                                val isRunning = app.installations.any { it.containerStatus == "running" }
+                                val hasUpdate = app.installations.any { it.installedVersion != app.version }
+                                val statusLabel = when {
+                                    hasUpdate -> "Update Available"
+                                    isRunning -> "Running"
+                                    isInstalled -> "Installed"
+                                    else -> "Ready to Install"
+                                }
+                                NexusGlassCard(onClick = { selectedStoreAppId = app.id }) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -665,40 +739,97 @@ fun ServerAppsScreen(
                                                 overflow = TextOverflow.Ellipsis,
                                             )
                                             Text(
-                                                text = "${app.category.uppercase()} • ${app.supportedArches.joinToString()} • ep ${app.latestDbEpoch}" +
+                                                text = "$statusLabel • ${app.developer} • ~${app.diskSizeMb} MB" +
                                                     (app.activeLeaderNode?.let { " • $it" } ?: ""),
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                color = if (isRunning) FzLimeAccent else MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
                                         }
+                                        if (isBusy) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(18.dp),
+                                                strokeWidth = 2.dp,
+                                                color = FzLimeAccent,
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = app.description,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (isBusy) {
+                                        Spacer(Modifier.height(8.dp))
+                                        LinearProgressIndicator(
+                                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)),
+                                            color = FzLimeAccent,
+                                        )
                                     }
                                     Spacer(Modifier.height(8.dp))
                                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        item {
-                                            Surface(
-                                                onClick = { viewModel.deployStoreApp(app.id, null) },
-                                                shape = RoundedCornerShape(999.dp),
-                                                color = FzLimeAccent.copy(alpha = 0.18f),
-                                            ) {
-                                                Text(
-                                                    text = "Install",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = FzLimeAccent,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                                )
+                                        if (!isInstalled || hasUpdate) {
+                                            item {
+                                                Surface(
+                                                    onClick = { if (!isBusy) viewModel.deployStoreApp(app.id, null) },
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    color = FzLimeAccent.copy(alpha = 0.18f),
+                                                ) {
+                                                    Text(
+                                                        text = if (hasUpdate) "Update" else "Install",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = FzLimeAccent,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                    )
+                                                }
                                             }
                                         }
-                                        items(listOf("start" to "Start", "stop" to "Stop", "sync_state" to "Sync DB", "failover" to "Failover")) { (act, lbl) ->
+                                        if (isInstalled && !app.launchUrl.isNullOrBlank()) {
+                                            item {
+                                                Surface(
+                                                    onClick = { uriHandler.openUri(app.launchUrl) },
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    color = FzLimeAccent.copy(alpha = 0.18f),
+                                                ) {
+                                                    Text(
+                                                        text = "Open App",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = FzLimeAccent,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        if (isInstalled) {
+                                            item {
+                                                val act = if (isRunning) "stop" else "start"
+                                                Surface(
+                                                    onClick = { if (!isBusy) viewModel.controlStoreApp(app.id, act, null) },
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    color = palette.cardElevated,
+                                                ) {
+                                                    Text(
+                                                        text = if (isRunning) "Stop" else "Start",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        item {
                                             Surface(
-                                                onClick = { viewModel.controlStoreApp(app.id, act, null) },
+                                                onClick = { selectedStoreAppId = app.id },
                                                 shape = RoundedCornerShape(999.dp),
                                                 color = palette.cardElevated,
                                             ) {
                                                 Text(
-                                                    text = lbl,
+                                                    text = "Details",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                                 )
@@ -737,6 +868,245 @@ fun ServerAppsScreen(
                 .align(Alignment.TopEnd)
                 .padding(top = statusTop + 12.dp, end = 20.dp),
         )
+
+        val detailApp = state.storeApps.firstOrNull { it.id == selectedStoreAppId }
+        if (detailApp != null) {
+            val isBusy = state.busyAppIds.contains(detailApp.id)
+            val isInstalled = detailApp.installations.isNotEmpty()
+            val isRunning = detailApp.installations.any { it.containerStatus == "running" }
+            val hasUpdate = detailApp.installations.any { it.installedVersion != detailApp.version }
+            ModalBottomSheet(
+                onDismissRequest = {
+                    selectedStoreAppId = null
+                    confirmUninstallAppId = null
+                },
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                containerColor = palette.cardSurface,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = detailApp.name,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "v${detailApp.version} • ${detailApp.developer} • ~${detailApp.diskSizeMb} MB • Min ${detailApp.minRamMb} MB RAM",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Surface(
+                            onClick = {
+                                selectedStoreAppId = null
+                                confirmUninstallAppId = null
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                            color = palette.cardElevated,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Close",
+                                modifier = Modifier.padding(8.dp).size(18.dp),
+                            )
+                        }
+                    }
+
+                    if (isBusy) {
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)),
+                            color = FzLimeAccent,
+                        )
+                    }
+
+                    Text(
+                        text = detailApp.longDescription.ifBlank { detailApp.description },
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+
+                    if (detailApp.changelog.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = palette.cardElevated,
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                                Text(
+                                    text = "What's New (v${detailApp.version})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = FzLimeAccent,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = detailApp.changelog,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+
+                    if (detailApp.tags.isNotEmpty()) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(detailApp.tags) { tag ->
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = palette.cardElevated,
+                                ) {
+                                    Text(
+                                        text = "#$tag",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (!isInstalled || hasUpdate) {
+                            item {
+                                Surface(
+                                    onClick = { if (!isBusy) viewModel.deployStoreApp(detailApp.id, null) },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = FzLimeAccent.copy(alpha = 0.2f),
+                                ) {
+                                    Text(
+                                        text = if (hasUpdate) "Update to v${detailApp.version}" else "Install",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = FzLimeAccent,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                    )
+                                }
+                            }
+                        }
+                        if (!detailApp.launchUrl.isNullOrBlank()) {
+                            item {
+                                Surface(
+                                    onClick = { uriHandler.openUri(detailApp.launchUrl) },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = FzLimeAccent.copy(alpha = 0.2f),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp), tint = FzLimeAccent)
+                                        Text("Open Web App", style = MaterialTheme.typography.labelMedium, color = FzLimeAccent, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                        if (!detailApp.repoUrl.isNullOrBlank()) {
+                            item {
+                                Surface(
+                                    onClick = { uriHandler.openUri(detailApp.repoUrl) },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = palette.cardElevated,
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Text("GitHub Repo", style = MaterialTheme.typography.labelMedium)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Tech & Testing Tools
+                    Text(
+                        text = "Tech & Testing Tools",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (isInstalled) {
+                            item {
+                                val act = if (isRunning) "stop" else "start"
+                                Surface(
+                                    onClick = { if (!isBusy) viewModel.controlStoreApp(detailApp.id, act, null) },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = palette.cardElevated,
+                                ) {
+                                    Text(
+                                        text = if (isRunning) "Stop" else "Start",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    )
+                                }
+                            }
+                        }
+                        item {
+                            Surface(
+                                onClick = { if (!isBusy) viewModel.controlStoreApp(detailApp.id, "sync_state", null) },
+                                shape = RoundedCornerShape(999.dp),
+                                color = palette.cardElevated,
+                            ) {
+                                Text("Sync DB Snapshot", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
+                            }
+                        }
+                        item {
+                            Surface(
+                                onClick = { if (!isBusy) viewModel.controlStoreApp(detailApp.id, "failover", null) },
+                                shape = RoundedCornerShape(999.dp),
+                                color = palette.cardElevated,
+                            ) {
+                                Text("Test Failover", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
+                            }
+                        }
+                        if (isInstalled) {
+                            item {
+                                Surface(
+                                    onClick = {
+                                        if (confirmUninstallAppId == detailApp.id) {
+                                            if (!isBusy) {
+                                                viewModel.controlStoreApp(detailApp.id, "uninstall", null)
+                                                confirmUninstallAppId = null
+                                            }
+                                        } else {
+                                            confirmUninstallAppId = detailApp.id
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = palette.dangerAccent.copy(alpha = 0.18f),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(14.dp), tint = palette.dangerAccent)
+                                        Text(
+                                            text = if (confirmUninstallAppId == detailApp.id) "Tap Again to Confirm" else "Uninstall",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = palette.dangerAccent,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                }
+            }
+        }
     }
 }
 

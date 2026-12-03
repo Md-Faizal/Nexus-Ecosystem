@@ -60,6 +60,20 @@ pub struct StoreAppSpec {
     pub version: String,
     #[serde(default)]
     pub is_core_three: bool,
+    #[serde(default)]
+    pub long_description: String,
+    #[serde(default)]
+    pub developer: String,
+    #[serde(default)]
+    pub changelog: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub disk_size_mb: u64,
+    #[serde(default)]
+    pub launch_url: Option<String>,
+    #[serde(default)]
+    pub repo_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
