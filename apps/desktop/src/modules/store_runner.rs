@@ -620,4 +620,91 @@ mod tests {
         assert!(yml.contains("27015:27015/udp"));
         assert!(yml.contains("ghcr.io/fazztronic/cs16-server:latest"));
     }
+
+    #[tokio::test]
+    async fn snapshot_download_rejects_corrupt_sqlite_and_preserves_good_db() {
+        use axum::{http::HeaderMap, routing::get, Router};
+
+        let dir = std::env::temp_dir().join(format!("nexus_snap_test_{}", now_secs()));
+        fs::create_dir_all(&dir).unwrap();
+
+        // Seed initial valid SQLite DB
+        let seed_src = dir.join("seed_good.db");
+        {
+            let c = rusqlite::Connection::open(&seed_src).unwrap();
+            c.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT); INSERT INTO items VALUES (1, 'v2-synced');", []).ok();
+            let _ = c.execute("CREATE TABLE IF NOT EXISTS items (id INTEGER PRIMARY KEY, name TEXT)", []);
+            let _ = c.execute("INSERT INTO items (id, name) VALUES (1, 'v2-synced')", []);
+        }
+        let valid_bytes = fs::read(&seed_src).unwrap();
+
+        let dest = dir.join("app_local.db");
+        {
+            let c = rusqlite::Connection::open(&dest).unwrap();
+            let _ = c.execute("CREATE TABLE IF NOT EXISTS items (id INTEGER PRIMARY KEY, name TEXT)", []);
+            let _ = c.execute("INSERT INTO items (id, name) VALUES (1, 'initial-good')", []);
+        }
+
+        let valid_clone = valid_bytes.clone();
+        let app = Router::new()
+            .route("/bad.db", get(|| async { b"CORRUPT_GARBAGE_BYTES_NOT_SQLITE".to_vec() }))
+            .route(
+                "/good.db",
+                get(move || {
+                    let b = valid_clone.clone();
+                    async move {
+                        let mut hdrs = HeaderMap::new();
+                        hdrs.insert("x-nexus-db-epoch", "42".parse().unwrap());
+                        (hdrs, b)
+                    }
+                }),
+            );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let client = reqwest::Client::new();
+
+        // 1. Corrupted DB payload MUST fail PRAGMA quick_check and preserve existing dest DB
+        let err = download_and_verify_snapshot(
+            &client,
+            &format!("http://{}/bad.db", addr),
+            &dest,
+            None,
+            5,
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("PRAGMA quick_check"));
+
+        let conn_after_bad = rusqlite::Connection::open(&dest).unwrap();
+        let val: String = conn_after_bad
+            .query_row("SELECT name FROM items WHERE id = 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(val, "initial-good");
+        drop(conn_after_bad);
+
+        // 2. Valid SQLite payload MUST succeed, report epoch 42, create backup, and update contents
+        let (ep, sha) = download_and_verify_snapshot(
+            &client,
+            &format!("http://{}/good.db", addr),
+            &dest,
+            None,
+            5,
+        )
+        .await
+        .unwrap();
+        assert_eq!(ep, 42);
+        assert!(!sha.is_empty());
+
+        let conn_after_good = rusqlite::Connection::open(&dest).unwrap();
+        let val2: String = conn_after_good
+            .query_row("SELECT name FROM items WHERE id = 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(val2, "v2-synced");
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

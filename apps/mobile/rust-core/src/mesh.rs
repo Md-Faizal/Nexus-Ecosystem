@@ -192,6 +192,7 @@ mod tests {
             candidate_score: 78.0,
             db_epoch: 12,
             all_clouds_dark: true,
+            overflow_active: false,
         };
         let reply_json = build_mobile_witness_vote_reply(&req, "pixel-9", 10, 3).unwrap();
         let env: MeshEnvelope = serde_json::from_str(&reply_json).unwrap();

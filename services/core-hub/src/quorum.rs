@@ -113,8 +113,7 @@ pub async fn collect_candidates(
         }
     }
 
-    // Check if any cloud session is alive first (without relying purely on heuristics)
-    let any_cloud_online = all_ids.iter().any(|nid| {
+    let any_cloud_ws_online = all_ids.iter().any(|nid| {
         if let Some(sess) = sessions.get(nid) {
             let score_hint = scores.get(nid).map(|s| s.tier.is_cloud()).unwrap_or(false);
             let tier = NodeTier::from_hostname_and_os(&sess.hostname, &sess.os, score_hint);
@@ -123,7 +122,10 @@ pub async fn collect_candidates(
             false
         }
     });
-    let all_clouds_dark = !any_cloud_online;
+    let hub_is_cloud_online = !state.config.node_role.eq_ignore_ascii_case("survivor")
+        && !state.config.node_role.eq_ignore_ascii_case("edge")
+        && NodeTier::from_hostname_and_os(&state.config.node_name, "linux", true).is_cloud();
+    let all_clouds_dark = !(any_cloud_ws_online || hub_is_cloud_online);
 
     let mut candidates = Vec::new();
     for nid in all_ids {
@@ -246,7 +248,9 @@ pub async fn collect_candidates(
     // Always include Hub's local self-node if not yet connected as an external WebSocket agent
     let hub_id = state.config.node_name.clone();
     if !candidates.iter().any(|c| c.node_id == hub_id) {
-        let tier = NodeTier::from_hostname_and_os(&hub_id, "linux", true);
+        let is_cloud_hub = !state.config.node_role.eq_ignore_ascii_case("survivor")
+            && !state.config.node_role.eq_ignore_ascii_case("edge");
+        let tier = NodeTier::from_hostname_and_os(&hub_id, "linux", is_cloud_hub);
         let hub_ep = if let Some(aid) = app_id {
             crate::db::latest_db_epoch_for_app(&state.db, aid).await
         } else {
@@ -319,6 +323,7 @@ pub async fn elect_leader_for_scope(
         candidate_score: chosen.fitness_pct,
         db_epoch: chosen.db_epoch,
         all_clouds_dark,
+        overflow_active,
     };
 
     // Broadcast QuorumVoteRequest to all online mesh sessions (PCs + Cloud + Android witnesses)
@@ -534,5 +539,320 @@ pub fn start_quorum_monitor(state: SharedState) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::AppConfig;
+    use crate::db;
+    use crate::routes::mesh_api::{ActiveSession, FleetHubState};
+    use nexus_protocol::{EdgeOverflowPolicy, MeshEnvelope, MeshMessage};
+    use std::sync::Arc;
+
+    fn temp_test_state(node_name: &str, node_role: &str) -> SharedState {
+        let nanos = now_millis();
+        let base_dir = std::env::temp_dir().join(format!("nexus_failover_emu_{}_{}", node_name, nanos));
+        std::fs::create_dir_all(&base_dir).unwrap();
+        let db_path = base_dir.join("hub.db");
+        let snap_dir = base_dir.join("snapshots");
+        std::fs::create_dir_all(&snap_dir).unwrap();
+
+        let cfg = AppConfig {
+            port: 0,
+            db_path: db_path.clone(),
+            static_dir: base_dir.join("dist"),
+            public_dir: base_dir.join("public"),
+            admin_pin: "2004".into(),
+            jwt_secret: "cluster-shared-jwt-secret-test".into(),
+            mesh_bootstrap_token: "boot-tok".into(),
+            snapshot_dir: snap_dir,
+            smtp_host: "127.0.0.1".into(),
+            smtp_port: 2525,
+            smtp_user: String::new(),
+            smtp_pass: String::new(),
+            smtp_tls: "none".into(),
+            sender_name: "Test".into(),
+            sender_email: "test@faizal.uk".into(),
+            resend_api_key: "re_test_key".into(),
+            node_role: node_role.into(),
+            node_name: node_name.into(),
+        };
+
+        let db = db::open_database(&db_path).unwrap();
+        let jwt_secret = cfg.jwt_secret.as_bytes().to_vec();
+
+        Arc::new(crate::state::AppStateInner {
+            config: cfg,
+            db,
+            fleet: Arc::new(FleetHubState::new()),
+            quorum: Arc::new(QuorumState::new()),
+            jwt_secret,
+        })
+    }
+
+    /// Spawns an emulated live node responder that receives `QuorumVoteRequest` and
+    /// `LeaderLeaseNotice` frames over its WebSocket channel, casting real `evaluate_quorum_vote` votes.
+    async fn spawn_emulated_node(
+        state: &SharedState,
+        node_id: &str,
+        os: &str,
+        tier: NodeTier,
+        fitness_pct: f32,
+        cpu_pct: f32,
+        ram_pct: f32,
+        db_epoch: u64,
+        installed_apps: Vec<String>,
+        survivor_opt_in: bool,
+    ) -> tokio::sync::broadcast::Sender<()> {
+        let (ws_tx, mut ws_rx) = mpsc::channel::<String>(32);
+        let (stop_tx, _) = tokio::sync::broadcast::channel::<()>(1);
+        let mut stop_rx = stop_tx.subscribe();
+
+        let session = ActiveSession {
+            node_id: node_id.into(),
+            hostname: node_id.into(),
+            os: os.into(),
+            os_version: "24.04".into(),
+            arch: if tier == NodeTier::MobileAmbient {
+                "aarch64".into()
+            } else {
+                "x86_64".into()
+            },
+            agent_version: "2.0.0".into(),
+            features: HashMap::from([("survivor".into(), survivor_opt_in)]),
+            last_seen: std::time::Instant::now(),
+            models: vec![],
+            latest_telemetry: Some(serde_json::json!({
+                "cpu": { "usage_pct": cpu_pct },
+                "memory": {
+                    "total_bytes": 8_000_000_000u64,
+                    "used_bytes": ((ram_pct as f64 / 100.0) * 8_000_000_000.0) as u64
+                }
+            })),
+            ws_tx,
+            pending_commands: Arc::new(RwLock::new(HashMap::new())),
+            active_ai_streams: Arc::new(RwLock::new(HashMap::new())),
+            authenticated: true,
+        };
+
+        let report = NodeScoreReportPayload {
+            node_id: node_id.into(),
+            term: 1,
+            fitness_pct,
+            tier,
+            arch: if tier == NodeTier::MobileAmbient {
+                "aarch64".into()
+            } else {
+                "x86_64".into()
+            },
+            installed_apps: installed_apps.clone(),
+            active_leases: vec![],
+            max_db_epoch: db_epoch,
+            all_clouds_dark: false,
+            survivor_opt_in,
+        };
+
+        let st = state.clone();
+        let nid = node_id.to_string();
+        tokio::spawn(async move {
+            let mut local_term = 1u64;
+            loop {
+                tokio::select! {
+                    _ = stop_rx.recv() => break,
+                    maybe_msg = ws_rx.recv() => {
+                        let Some(raw) = maybe_msg else { break; };
+                        if let Ok(env) = serde_json::from_str::<MeshEnvelope>(&raw) {
+                            match env.msg {
+                                MeshMessage::QuorumVoteRequest(req) => {
+                                    let resp = evaluate_quorum_vote(&req, &nid, fitness_pct, db_epoch, local_term);
+                                    if req.term > local_term { local_term = req.term; }
+                                    let pending = st.quorum.pending_votes.read().await;
+                                    if let Some(tx) = pending.get(&resp.election_id) {
+                                        let _ = tx.send(resp).await;
+                                    }
+                                }
+                                MeshMessage::LeaderLeaseNotice(lease) => {
+                                    if lease.term > local_term { local_term = lease.term; }
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+            }
+        });
+
+        let state_ref = state.clone();
+        let nid_owned = node_id.to_string();
+        state_ref.fleet.sessions.write().await.insert(nid_owned.clone(), session);
+        state_ref.quorum.node_scores.write().await.insert(nid_owned.clone(), report);
+        for app in installed_apps {
+            db::upsert_node_installed_app(
+                &state_ref.db,
+                &nid_owned,
+                &nexus_protocol::AppStatusReportPayload {
+                    app_id: app,
+                    installed_version: "2.0.0".into(),
+                    state: "installed".into(),
+                    container_id: None,
+                    db_epoch,
+                    db_sha256: None,
+                    healthy: true,
+                    message: None,
+                },
+            )
+            .await;
+        }
+
+        stop_tx
+    }
+
+    #[tokio::test]
+    async fn emulate_multi_node_failures_overflow_split_brain_and_recovery() {
+        let state = temp_test_state("my-mac", "primary");
+
+        // 1. Connect healthy fleet: 3 Cloud nodes + 1 Home PC (potato-pro) + 1 Android witness (pixel-9)
+        let stop_mymac = spawn_emulated_node(
+            &state, "my-mac", "linux", NodeTier::CloudPrimary, 94.0, 14.0, 38.0, 12,
+            vec!["personal-site-rust".into(), "macos-server".into(), "stalwart-mail".into()], true,
+        ).await;
+        let _stop_cos = spawn_emulated_node(
+            &state, "container-of-souls", "linux", NodeTier::CloudStandby, 89.0, 18.0, 42.0, 12,
+            vec!["personal-site-rust".into(), "macos-server".into(), "stalwart-mail".into()], true,
+        ).await;
+        let _stop_pro = spawn_emulated_node(
+            &state, "prometheus", "linux", NodeTier::CloudQuorum, 83.0, 22.0, 45.0, 7, // lagging epoch!
+            vec!["personal-site-rust".into()], true,
+        ).await;
+        let _stop_potato = spawn_emulated_node(
+            &state, "potato-pro", "windows", NodeTier::EdgeWorkstation, 67.2, 8.0, 24.0, 12,
+            vec!["personal-site-rust".into(), "macos-server".into()], true,
+        ).await;
+        let _stop_phone = spawn_emulated_node(
+            &state, "pixel-9", "android", NodeTier::MobileAmbient, 15.0, 12.0, 50.0, 0,
+            vec![], false,
+        ).await;
+
+        // Scenario A: Healthy baseline -> my-mac (CloudPrimary) wins with majority witness votes
+        let rec_a = elect_leader_for_scope(&state, "cluster_leader", None).await.unwrap();
+        assert_eq!(rec_a.winner_id.as_deref(), Some("my-mac"));
+        assert!(!rec_a.all_clouds_dark);
+        assert!(rec_a.total_voters >= 4, "expected all live peers + phone witness to vote");
+
+        // Scenario B: Simulate my-mac hardware failure (disconnect WebSocket & remove session + move hub view to cos)
+        let _ = stop_mymac.send(());
+        let cos_state = temp_test_state("container-of-souls", "standby");
+        let _c1 = spawn_emulated_node(
+            &cos_state, "container-of-souls", "linux", NodeTier::CloudStandby, 89.0, 18.0, 42.0, 12,
+            vec!["personal-site-rust".into(), "macos-server".into()], true,
+        ).await;
+        let _c2 = spawn_emulated_node(
+            &cos_state, "prometheus", "linux", NodeTier::CloudQuorum, 83.0, 22.0, 45.0, 7,
+            vec!["personal-site-rust".into()], true,
+        ).await;
+        let _c3 = spawn_emulated_node(
+            &cos_state, "potato-pro", "windows", NodeTier::EdgeWorkstation, 67.2, 8.0, 24.0, 12,
+            vec!["personal-site-rust".into(), "macos-server".into()], true,
+        ).await;
+        let _c4 = spawn_emulated_node(
+            &cos_state, "pixel-9", "android", NodeTier::MobileAmbient, 15.0, 12.0, 50.0, 0,
+            vec![], false,
+        ).await;
+
+        let rec_b = elect_leader_for_scope(&cos_state, "cluster_leader", None).await.unwrap();
+        assert_eq!(rec_b.winner_id.as_deref(), Some("container-of-souls"));
+        assert!(!rec_b.all_clouds_dark);
+
+        // Scenario C: Split-brain stale-epoch guard — lagging prometheus (epoch 7) challenges epoch 12 voter
+        let stale_req = QuorumVoteRequestPayload {
+            election_id: "stale_probe".into(),
+            term: 99,
+            scope: "app:personal-site-rust".into(),
+            candidate_id: "prometheus".into(),
+            candidate_tier: NodeTier::CloudQuorum,
+            candidate_score: 99.0,
+            db_epoch: 7,
+            all_clouds_dark: false,
+            overflow_active: false,
+        };
+        let reject_resp = evaluate_quorum_vote(&stale_req, "potato-pro", 67.2, 12, 1);
+        assert!(!reject_resp.granted);
+        assert!(reject_resp.reason.unwrap_or_default().contains("stale_db_epoch"));
+
+        // Scenario D: Cloud CPU/RAM overload under OutageOnly vs ThresholdOverflow
+        {
+            let mut sessions = cos_state.fleet.sessions.write().await;
+            for cid in ["container-of-souls", "prometheus"] {
+                if let Some(s) = sessions.get_mut(cid) {
+                    s.latest_telemetry = Some(serde_json::json!({
+                        "cpu": { "usage_pct": 93.0 },
+                        "memory": { "total_bytes": 1_000_000_000u64, "used_bytes": 910_000_000u64 }
+                    }));
+                }
+            }
+            let mut scores = cos_state.quorum.node_scores.write().await;
+            if let Some(sc) = scores.get_mut("container-of-souls") { sc.fitness_pct = 18.0; }
+            if let Some(sc) = scores.get_mut("prometheus") { sc.fitness_pct = 15.0; }
+        }
+        // Under default OutageOnly policy, potato-pro stays standby (does NOT take Core-3 while cloud is alive)
+        let rec_d1 = elect_leader_for_scope(&cos_state, "cluster_leader", None).await.unwrap();
+        assert_ne!(rec_d1.winner_id.as_deref(), Some("potato-pro"));
+        assert!(!rec_d1.overflow_active);
+
+        // Admin toggles policy to ThresholdOverflow -> potato-pro absorbs peak overflow immediately!
+        db::set_overflow_thresholds(
+            &cos_state.db,
+            &OverflowThresholds {
+                policy: EdgeOverflowPolicy::ThresholdOverflow,
+                cpu_threshold_pct: 85.0,
+                ram_threshold_pct: 85.0,
+                fitness_floor_pct: 45.0,
+            },
+        )
+        .await
+        .unwrap();
+        let rec_d2 = elect_leader_for_scope(&cos_state, "cluster_leader", None).await.unwrap();
+        assert!(rec_d2.overflow_active);
+        assert_eq!(rec_d2.winner_id.as_deref(), Some("potato-pro"));
+
+        // Scenario E: Total 3-Cloud Blackout (all cloud nodes dark under strict OutageOnly)
+        let edge_state = temp_test_state("potato-pro", "survivor");
+        let _e1 = spawn_emulated_node(
+            &edge_state, "potato-pro", "windows", NodeTier::EdgeWorkstation, 95.0, 9.0, 22.0, 12,
+            vec!["personal-site-rust".into(), "macos-server".into(), "stalwart-mail".into()], true,
+        ).await;
+        let _e2 = spawn_emulated_node(
+            &edge_state, "pixel-9", "android", NodeTier::MobileAmbient, 15.0, 10.0, 45.0, 0,
+            vec![], false,
+        ).await;
+        let rec_e = elect_leader_for_scope(&edge_state, "app:macos-server", None).await.unwrap();
+        assert!(rec_e.all_clouds_dark);
+        assert_eq!(rec_e.winner_id.as_deref(), Some("potato-pro"));
+
+        // Scenario F: CI/CD Store Rollout queues offline nodes & dispatches live to online nodes
+        let mut live_rx = {
+            let (tx, rx) = mpsc::channel::<String>(8);
+            let mut sessions = cos_state.fleet.sessions.write().await;
+            if let Some(s) = sessions.get_mut("container-of-souls") {
+                s.ws_tx = tx;
+            }
+            rx
+        };
+        let app = db::get_store_app(&cos_state.db, "macos-server").await.unwrap();
+        let dispatched_cos = crate::routes::store_api::dispatch_install_to_node(&cos_state, &app, "container-of-souls", true)
+            .await
+            .unwrap();
+        assert!(dispatched_cos);
+        let pushed_frame = live_rx.try_recv().expect("online node receives AppInstall immediately");
+        assert!(pushed_frame.contains("JWT_SECRET"), "authed Core-3 node receives JWT continuity secret");
+
+        let dispatched_offline = crate::routes::store_api::dispatch_install_to_node(&cos_state, &app, "offline-gaming-pc", true)
+            .await
+            .unwrap();
+        assert!(!dispatched_offline, "offline node must queue install cleanly instead of failing");
+        let pending = db::list_node_app_states(&cos_state.db).await;
+        assert!(pending.iter().any(|s| s.node_id == "offline-gaming-pc" && s.container_status == "updating"));
+    }
 }
 

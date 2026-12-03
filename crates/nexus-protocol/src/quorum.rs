@@ -185,6 +185,8 @@ pub struct QuorumVoteRequestPayload {
     pub candidate_score: f32,
     pub db_epoch: u64,
     pub all_clouds_dark: bool,
+    #[serde(default)]
+    pub overflow_active: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -267,7 +269,11 @@ pub fn evaluate_quorum_vote(
         };
     }
 
-    if !req.candidate_tier.is_cloud() && !req.all_clouds_dark && req.scope == "cluster_leader" {
+    if !req.candidate_tier.is_cloud()
+        && !req.all_clouds_dark
+        && !req.overflow_active
+        && req.scope == "cluster_leader"
+    {
         return QuorumVoteResponsePayload {
             election_id: req.election_id.clone(),
             term: req.term,
@@ -455,6 +461,7 @@ mod tests {
             candidate_score: 91.0,
             db_epoch: 41,
             all_clouds_dark: false,
+            overflow_active: false,
         };
         let resp = evaluate_quorum_vote(&req, "pro", 80.0, 42, 4);
         assert!(!resp.granted);
