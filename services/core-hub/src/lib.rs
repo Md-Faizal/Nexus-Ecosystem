@@ -95,6 +95,7 @@ pub async fn run_server(config: AppConfig) -> Result<(), Box<dyn std::error::Err
         .route("/oci-allocator/trigger", post(routes::health_api::trigger_oci_check))
         .route("/oci-allocator/send-mail", post(routes::health_api::send_oci_digest))
         .route("/fleet/nodes", get(routes::mesh_api::list_nodes))
+        .route("/fleet/purge-dummy", post(routes::mesh_api::purge_dummy_fleet_data))
         .route("/fleet/telemetry/bedrock", get(routes::health_api::get_bedrock_telemetry))
         .route("/fleet/nodes/:id/command", post(routes::mesh_api::dispatch_command))
         .route("/fleet/nodes/:id/features", post(routes::mesh_api::update_node_features))

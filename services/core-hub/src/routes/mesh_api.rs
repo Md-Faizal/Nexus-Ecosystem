@@ -1685,3 +1685,23 @@ pub async fn download_snapshot(
         bytes,
     ).into_response())
 }
+
+/// Purge synthetic `hammer-%` nodes and `hammer_%@invalid.local` test users created by load tests.
+pub async fn purge_dummy_fleet_data(State(state): State<SharedState>) -> impl IntoResponse {
+    {
+        let mut known = state.fleet.known_nodes.write().await;
+        known.retain(|k, _| !k.starts_with("hammer-"));
+    }
+    let conn = state.db.lock().await;
+    let deleted_nodes = conn
+        .execute("DELETE FROM fleet_nodes_history WHERE node_id LIKE 'hammer-%'", [])
+        .unwrap_or(0);
+    let deleted_users = conn
+        .execute("DELETE FROM users WHERE email LIKE 'hammer_%@invalid.local'", [])
+        .unwrap_or(0);
+    Json(serde_json::json!({
+        "success": true,
+        "deleted_nodes": deleted_nodes,
+        "deleted_users": deleted_users
+    }))
+}
