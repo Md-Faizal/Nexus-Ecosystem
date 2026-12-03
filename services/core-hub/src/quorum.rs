@@ -245,9 +245,10 @@ pub async fn collect_candidates(
         });
     }
 
-    // Always include Hub's local self-node if not yet connected as an external WebSocket agent
+    // Always include Hub's local self-node for cluster_leader quorum awareness,
+    // but for Store app deployments (`app_id.is_some()`), only real connected WebSocket agents can run containers.
     let hub_id = state.config.node_name.clone();
-    if !candidates.iter().any(|c| c.node_id == hub_id) {
+    if app_id.is_none() && !candidates.iter().any(|c| c.node_id == hub_id) {
         let is_cloud_hub = !state.config.node_role.eq_ignore_ascii_case("survivor")
             && !state.config.node_role.eq_ignore_ascii_case("edge");
         let tier = NodeTier::from_hostname_and_os(&hub_id, "linux", is_cloud_hub);

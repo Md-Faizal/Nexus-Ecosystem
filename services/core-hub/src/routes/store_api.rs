@@ -396,14 +396,43 @@ pub async fn control_store_app(
         Some(n) if !n.trim().is_empty() => n,
         _ => {
             let scope = format!("app:{}", app_id);
-            let leases = state.quorum.leases.read().await;
-            if let Some(l) = leases.get(&scope) {
-                l.leader_id.clone()
+            let lease_online = {
+                let leases = state.quorum.leases.read().await;
+                let sessions = state.fleet.sessions.read().await;
+                leases
+                    .get(&scope)
+                    .filter(|l| sessions.contains_key(&l.leader_id))
+                    .map(|l| l.leader_id.clone())
+            };
+            if let Some(nid) = lease_online {
+                nid
             } else {
-                drop(leases);
-                match elect_leader_for_scope(&state, &scope, None).await {
-                    Ok(r) if r.winner_id.is_some() => r.winner_id.unwrap(),
-                    _ => state.config.node_name.clone(),
+                let installed_online = {
+                    let states = crate::db::list_node_app_states(&state.db).await;
+                    let sessions = state.fleet.sessions.read().await;
+                    states
+                        .into_iter()
+                        .find(|s| s.app_id == app_id && sessions.contains_key(&s.node_id))
+                        .map(|s| s.node_id)
+                };
+                if let Some(nid) = installed_online {
+                    nid
+                } else {
+                    match elect_leader_for_scope(&state, &scope, None).await {
+                        Ok(r) if r.winner_id.is_some() => r.winner_id.unwrap(),
+                        Ok(_) => {
+                            return (
+                                StatusCode::SERVICE_UNAVAILABLE,
+                                Json(serde_json::json!({ "success": false, "error": "No online Nexus Agent nodes connected on the mesh" })),
+                            )
+                        }
+                        Err(e) => {
+                            return (
+                                StatusCode::SERVICE_UNAVAILABLE,
+                                Json(serde_json::json!({ "success": false, "error": e })),
+                            )
+                        }
+                    }
                 }
             }
         }
