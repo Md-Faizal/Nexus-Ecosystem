@@ -214,8 +214,8 @@ mod tests {
             msg: MeshMessage::LeaderLeaseNotice(LeaderLeaseNoticePayload {
                 term: 5,
                 scope: "cluster_leader".into(),
-                leader_id: "my-mac".into(),
-                leader_tier: NodeTier::CloudPrimary,
+                leader_id: "peer-node-1".into(),
+                leader_tier: NodeTier::CloudPeer,
                 score: 94.5,
                 db_epoch: 20,
                 lease_ttl_secs: 45,
