@@ -11,8 +11,8 @@ services:
       - ./data:/var/lib/stalwart:ro
       - /etc/letsencrypt:/etc/letsencrypt:ro
       - /etc/localtime:/etc/localtime:ro
+    # Allow Standby Mail to utilize available VM resources on failover
     deploy:
       resources:
-        limits:
-          cpus: '0.4'
-          memory: 256M
+        reservations:
+          memory: 32M

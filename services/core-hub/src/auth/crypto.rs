@@ -5,6 +5,24 @@ use argon2::{
 use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation};
 use rand::Rng;
 use serde::{Deserialize, Serialize};
+use std::sync::{Arc, OnceLock};
+use tokio::sync::Semaphore;
+
+fn argon2_semaphore() -> &'static Arc<Semaphore> {
+    static SEM: OnceLock<Arc<Semaphore>> = OnceLock::new();
+    SEM.get_or_init(|| {
+        let permits = std::env::var("ARGON2_MAX_CONCURRENT")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|&n| n > 0)
+            .unwrap_or_else(|| {
+                std::thread::available_parallelism()
+                    .map(|n| (n.get() * 2).max(2))
+                    .unwrap_or(4)
+            });
+        Arc::new(Semaphore::new(permits))
+    })
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TokenClaims {
@@ -38,6 +56,27 @@ pub fn verify_password(password: &str, password_hash: &str) -> bool {
     Argon2::default()
         .verify_password(password.as_bytes(), &parsed_hash)
         .is_ok()
+}
+
+/// Offload Argon2id password hashing to Tokio's blocking pool with bounded concurrency.
+pub async fn hash_password_async(password: String) -> Result<String, String> {
+    let _permit = argon2_semaphore()
+        .acquire()
+        .await
+        .map_err(|_| "Auth semaphore closed".to_string())?;
+    tokio::task::spawn_blocking(move || hash_password(&password))
+        .await
+        .map_err(|e| format!("Blocking task join error: {}", e))?
+}
+
+/// Offload Argon2id password verification to Tokio's blocking pool with bounded concurrency.
+pub async fn verify_password_async(password: String, password_hash: String) -> bool {
+    let Ok(_permit) = argon2_semaphore().acquire().await else {
+        return false;
+    };
+    tokio::task::spawn_blocking(move || verify_password(&password, &password_hash))
+        .await
+        .unwrap_or(false)
 }
 
 /// Normalize and hash a security question answer

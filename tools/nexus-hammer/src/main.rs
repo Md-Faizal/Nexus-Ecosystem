@@ -28,7 +28,11 @@ struct Args {
     #[arg(long, default_value_t = 500_000)]
     users: u64,
 
-    /// Max concurrent async workers (default 1000)
+    /// Unlimited unique virtual users (no cap)
+    #[arg(long)]
+    unlimited_users: bool,
+
+    /// Max concurrent async workers (no upper cap)
     #[arg(long, default_value_t = 1000)]
     concurrency: usize,
 
@@ -39,6 +43,10 @@ struct Args {
     /// Send large 32-48KB payloads to pressure server RAM/OOM
     #[arg(long)]
     heavy_oom: bool,
+
+    /// Memory Flood mode: skip Argon2id auth and blast 1.5MB payloads + WS connections
+    #[arg(long)]
+    memory_flood: bool,
 
     /// Run headless in CLI mode instead of launching the GUI monitor
     #[arg(long)]
@@ -55,9 +63,11 @@ struct HammerGuiApp {
     stage: String,
     token: String,
     virtual_users: u64,
+    unlimited_users: bool,
     concurrency: usize,
     ignore_breaker: bool,
     heavy_oom: bool,
+    memory_flood: bool,
     snapshot: Arc<Mutex<LiveSnapshot>>,
     cancel_flag: Arc<AtomicBool>,
     last_pdf_path: Option<PathBuf>,
@@ -76,9 +86,11 @@ impl HammerGuiApp {
             stage: args.stage,
             token: args.token.unwrap_or_default(),
             virtual_users: args.users,
+            unlimited_users: args.unlimited_users,
             concurrency: args.concurrency,
             ignore_breaker: args.ignore_breaker,
             heavy_oom: args.heavy_oom,
+            memory_flood: args.memory_flood,
             snapshot: Arc::new(Mutex::new(LiveSnapshot {
                 status_message: "Ready. Configure 5-Lakh users & click HAMMER SYSTEM.".to_string(),
                 virtual_users_target: args.users,
@@ -102,9 +114,11 @@ impl HammerGuiApp {
                 Some(self.token.trim().to_string())
             },
             virtual_users_target: self.virtual_users,
+            unlimited_users: self.unlimited_users,
             max_concurrency: self.concurrency,
             ignore_circuit_breaker: self.ignore_breaker,
             heavy_oom_payloads: self.heavy_oom,
+            memory_flood_only: self.memory_flood,
         };
         let snap = self.snapshot.clone();
         let cancel = self.cancel_flag.clone();
@@ -185,17 +199,23 @@ impl eframe::App for HammerGuiApp {
                 );
             });
 
-            // Config Row 2: 5-Lakh & OOM/Failover controls
+            // Config Row 2: Unlimited Users & OOM/Failover controls
             ui.horizontal(|ui| {
-                ui.label("Virtual Users:");
                 ui.add_enabled(
                     !snap.running,
-                    egui::DragValue::new(&mut self.virtual_users).range(1000..=1_000_000).speed(5000),
+                    egui::Checkbox::new(&mut self.unlimited_users, "Unlimited Users (∞)"),
                 );
+                if !self.unlimited_users {
+                    ui.label("Users:");
+                    ui.add_enabled(
+                        !snap.running,
+                        egui::DragValue::new(&mut self.virtual_users).range(100..=u64::MAX).speed(10000),
+                    );
+                }
                 ui.label("Concurrency:");
                 ui.add_enabled(
                     !snap.running,
-                    egui::DragValue::new(&mut self.concurrency).range(50..=4000).speed(50),
+                    egui::DragValue::new(&mut self.concurrency).range(1..=usize::MAX).speed(100),
                 );
                 ui.add_enabled(
                     !snap.running,
@@ -204,6 +224,10 @@ impl eframe::App for HammerGuiApp {
                 ui.add_enabled(
                     !snap.running,
                     egui::Checkbox::new(&mut self.heavy_oom, "Heavy OOM Payloads"),
+                );
+                ui.add_enabled(
+                    !snap.running,
+                    egui::Checkbox::new(&mut self.memory_flood, "Memory Flood (1.5MB, Skip Auth)"),
                 );
             });
 
@@ -277,7 +301,12 @@ impl eframe::App for HammerGuiApp {
                 ui.group(|ui| {
                     ui.vertical(|ui| {
                         ui.label("Virtual Users");
-                        ui.heading(format!("{} / {}", snap.virtual_users_simulated, snap.virtual_users_target));
+                        let cap_str = if snap.unlimited_users {
+                            "∞".to_string()
+                        } else {
+                            snap.virtual_users_target.to_string()
+                        };
+                        ui.heading(format!("{} / {}", snap.virtual_users_simulated, cap_str));
                     });
                 });
                 ui.group(|ui| {
@@ -386,9 +415,11 @@ fn main() {
             stage_filter: args.stage,
             initial_token: args.token,
             virtual_users_target: args.users,
+            unlimited_users: args.unlimited_users,
             max_concurrency: args.concurrency,
             ignore_circuit_breaker: args.ignore_breaker,
             heavy_oom_payloads: args.heavy_oom,
+            memory_flood_only: args.memory_flood,
         };
         rt.block_on(run_hammer_suite(run_cfg, snap.clone(), cancel));
         let s = snap.lock().unwrap();

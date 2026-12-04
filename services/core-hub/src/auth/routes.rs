@@ -1,7 +1,7 @@
 use crate::auth::crypto::{
     generate_otp_code, generate_pat_token, generate_random_token, hash_password,
-    hash_security_answer, sha256_hash, sign_jwt, verify_password, verify_security_answer,
-    TokenClaims,
+    hash_password_async, hash_security_answer, sha256_hash, sign_jwt, verify_password,
+    verify_password_async, verify_security_answer, TokenClaims,
 };
 use crate::auth::device_flow::{generate_user_code, normalize_user_code};
 use crate::auth::email_flows::{send_magic_link_email, send_otp_email, send_reset_password_email};
@@ -125,7 +125,7 @@ async fn register(
                 Json(json!({ "success": false, "error": "Password must be at least 8 characters long" })),
             );
         }
-        match hash_password(&pass) {
+        match hash_password_async(pass).await {
             Ok(h) => Some(h),
             Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "success": false, "error": e }))),
         }
@@ -253,7 +253,7 @@ async fn login(
     }
 
     let password_hash = match &user.password_hash {
-        Some(h) => h,
+        Some(h) => h.clone(),
         None => {
             return (
                 StatusCode::UNAUTHORIZED,
@@ -264,13 +264,16 @@ async fn login(
             );
         }
     };
+    drop(conn);
 
-    if !verify_password(&payload.password, password_hash) {
+    if !verify_password_async(payload.password.clone(), password_hash).await {
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "success": false, "error": "Invalid username/email or password" })),
         );
     }
+
+    let conn = state.db.lock().await;
 
     let device_id = if let Some(dname) = payload.device_name {
         let dev_id = format!("dev_{}", uuid::Uuid::new_v4().simple());

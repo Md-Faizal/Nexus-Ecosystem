@@ -19,9 +19,11 @@ pub struct HammerRunConfig {
     pub stage_filter: String,
     pub initial_token: Option<String>,
     pub virtual_users_target: u64,
+    pub unlimited_users: bool,
     pub max_concurrency: usize,
     pub ignore_circuit_breaker: bool,
     pub heavy_oom_payloads: bool,
+    pub memory_flood_only: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -81,6 +83,7 @@ pub struct LiveSnapshot {
     pub ws_frames_sent: u64,
     pub virtual_users_simulated: u64,
     pub virtual_users_target: u64,
+    pub unlimited_users: bool,
     pub rps: f64,
     pub err_pct: f64,
     pub status_message: String,
@@ -224,6 +227,87 @@ fn fake_ip_for(user_idx: u64) -> String {
     )
 }
 
+fn next_virtual_uid(metrics: &Metrics, user_target: u64, unlimited: bool) -> u64 {
+    let raw = metrics.virtual_users_counter.fetch_add(1, Ordering::Relaxed);
+    if unlimited {
+        raw
+    } else {
+        raw % user_target.max(1)
+    }
+}
+
+async fn fetch_single_jwt(base: &str, client: &Client) -> Option<String> {
+    let uid = &Uuid::new_v4().simple().to_string()[..8];
+    let email = format!("hammer_mem_{}@invalid.local", uid);
+    let res = client
+        .post(format!("{}/api/auth/register", base.trim_end_matches('/')))
+        .json(&json!({
+            "email": email,
+            "password": "HammerPassword123!",
+            "full_name": "Hammer Memory Probe",
+            "username": format!("hammer_mem_{}", uid)
+        }))
+        .send()
+        .await
+        .ok()?;
+    let body = res.text().await.ok()?;
+    let v: serde_json::Value = serde_json::from_str(&body).ok()?;
+    v.get("token").and_then(|t| t.as_str()).map(|s| s.to_string())
+}
+
+async fn run_memory_flood_worker(
+    id: usize,
+    base: String,
+    client: Client,
+    metrics: Arc<Metrics>,
+    stop: Arc<AtomicBool>,
+    shared_token: Arc<Mutex<Option<String>>>,
+    user_target: u64,
+    unlimited: bool,
+) {
+    // 1.5 MiB payload (fits under Axum's 2 MiB default limit while spiking heap)
+    let huge_blob = Arc::new("M".repeat(1_500_000));
+    let mut seq = 0u64;
+    while !stop.load(Ordering::Relaxed) {
+        seq += 1;
+        let v_uid = next_virtual_uid(&metrics, user_target, unlimited);
+        let fake_ip = fake_ip_for(v_uid + id as u64);
+        let tok_opt = { shared_token.lock().await.clone() };
+
+        let t0 = Instant::now();
+        let req = if let (0, Some(tok)) = (seq % 2, tok_opt) {
+            client
+                .post(format!("{}/api/fleet/chat/messages", base))
+                .header("Authorization", format!("Bearer {}", tok))
+                .header("X-Forwarded-For", &fake_ip)
+                .json(&json!({ "sender": format!("mem_{}", v_uid), "message": *huge_blob }))
+        } else {
+            client
+                .post(format!("{}/api/track-visit", base))
+                .header("X-Forwarded-For", &fake_ip)
+                .json(&json!({ "path": format!("/mem/{}", v_uid), "referrer": *huge_blob }))
+        };
+
+        match req.send().await {
+            Ok(resp) => {
+                let code = resp.status().as_u16();
+                let err = if code >= 500 {
+                    Some(format!("mem_flood -> HTTP {}", code))
+                } else {
+                    None
+                };
+                let _ = resp.bytes().await;
+                metrics.record_http(Some(code), t0.elapsed().as_millis() as u64, err).await;
+            }
+            Err(e) => {
+                metrics
+                    .record_http(None, t0.elapsed().as_millis() as u64, Some(format!("mem_flood net: {}", e)))
+                    .await;
+            }
+        }
+    }
+}
+
 async fn run_auth_worker(
     id: usize,
     base: String,
@@ -232,11 +316,12 @@ async fn run_auth_worker(
     stop: Arc<AtomicBool>,
     shared_token: Arc<Mutex<Option<String>>>,
     user_target: u64,
+    unlimited: bool,
 ) {
     let mut seq = 0u64;
     while !stop.load(Ordering::Relaxed) {
         seq += 1;
-        let v_uid = metrics.virtual_users_counter.fetch_add(1, Ordering::Relaxed) % user_target.max(1);
+        let v_uid = next_virtual_uid(&metrics, user_target, unlimited);
         let fake_ip = fake_ip_for(v_uid + seq);
         let uid = &Uuid::new_v4().simple().to_string()[..8];
         let email = format!("hammer_u{}_{}_{}@invalid.local", v_uid, id, uid);
@@ -333,13 +418,14 @@ async fn run_web_worker(
     metrics: Arc<Metrics>,
     stop: Arc<AtomicBool>,
     user_target: u64,
+    unlimited: bool,
     heavy_oom: bool,
 ) {
     let mut seq = 0u64;
     let big_blob = if heavy_oom { "X".repeat(48 * 1024) } else { "hammer-msg".to_string() };
     while !stop.load(Ordering::Relaxed) {
         seq += 1;
-        let v_uid = metrics.virtual_users_counter.fetch_add(1, Ordering::Relaxed) % user_target.max(1);
+        let v_uid = next_virtual_uid(&metrics, user_target, unlimited);
         let fake_ip = fake_ip_for(v_uid + id as u64);
 
         let endpoints = [
@@ -390,13 +476,14 @@ async fn run_apps_games_worker(
     stop: Arc<AtomicBool>,
     shared_token: Arc<Mutex<Option<String>>>,
     user_target: u64,
+    unlimited: bool,
     heavy_oom: bool,
 ) {
     let mut seq = 0u64;
     let chat_payload = if heavy_oom { "G".repeat(32 * 1024) } else { "GGWP Nexus!".to_string() };
     while !stop.load(Ordering::Relaxed) {
         seq += 1;
-        let v_uid = metrics.virtual_users_counter.fetch_add(1, Ordering::Relaxed) % user_target.max(1);
+        let v_uid = next_virtual_uid(&metrics, user_target, unlimited);
         let fake_ip = fake_ip_for(v_uid + id as u64);
         let tok_opt = { shared_token.lock().await.clone() };
 
@@ -653,9 +740,15 @@ pub async fn run_hammer_suite(
         s.recent_logs.clear();
         s.virtual_users_simulated = 0;
         s.virtual_users_target = run_cfg.virtual_users_target;
+        s.unlimited_users = run_cfg.unlimited_users;
+        let target_label = if run_cfg.unlimited_users {
+            "UNLIMITED".to_string()
+        } else {
+            run_cfg.virtual_users_target.to_string()
+        };
         let msg = format!(
             "Starting Nexus Hammer against {} (Target: {} virtual users, max conc: {})",
-            run_cfg.target, run_cfg.virtual_users_target, run_cfg.max_concurrency
+            run_cfg.target, target_label, run_cfg.max_concurrency
         );
         s.status_message = msg.clone();
         s.recent_logs.push(msg);
@@ -714,57 +807,97 @@ async fn run_single_stage(
 ) -> StageSummary {
     let client = Client::builder()
         .timeout(Duration::from_secs(12))
-        .pool_max_idle_per_host(512)
+        .pool_max_idle_per_host(run_cfg.max_concurrency.max(1024))
         .build()
         .expect("reqwest client");
 
     let metrics = Arc::new(Metrics::default());
     let stop = Arc::new(AtomicBool::new(false));
+    let targets: Vec<String> = run_cfg
+        .target
+        .split(',')
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let targets = if targets.is_empty() {
+        vec!["https://faizal.uk".to_string()]
+    } else {
+        targets
+    };
+
     let shared_token = Arc::new(Mutex::new(run_cfg.initial_token.clone()));
-    let ws_base = to_ws_url(&run_cfg.target);
-    let clean_base = run_cfg.target.trim_end_matches('/').to_string();
+    if run_cfg.memory_flood_only && shared_token.lock().await.is_none() {
+        if let Some(tok) = fetch_single_jwt(&targets[0], &client).await {
+            *shared_token.lock().await = Some(tok);
+        }
+    }
 
     let mut handles = Vec::new();
-    for i in 0..cfg.auth_users {
-        handles.push(tokio::spawn(run_auth_worker(
-            i,
-            clean_base.clone(),
-            client.clone(),
-            metrics.clone(),
-            stop.clone(),
-            shared_token.clone(),
-            run_cfg.virtual_users_target,
-        )));
-    }
-    for i in 0..cfg.web_workers {
-        handles.push(tokio::spawn(run_web_worker(
-            i,
-            clean_base.clone(),
-            client.clone(),
-            metrics.clone(),
-            stop.clone(),
-            run_cfg.virtual_users_target,
-            run_cfg.heavy_oom_payloads,
-        )));
-    }
-    for i in 0..cfg.app_game_workers {
-        handles.push(tokio::spawn(run_apps_games_worker(
-            i,
-            clean_base.clone(),
-            client.clone(),
-            metrics.clone(),
-            stop.clone(),
-            shared_token.clone(),
-            run_cfg.virtual_users_target,
-            run_cfg.heavy_oom_payloads,
-        )));
+    if run_cfg.memory_flood_only {
+        let flood_workers = (cfg.auth_users + cfg.web_workers + cfg.app_game_workers).max(50);
+        for i in 0..flood_workers {
+            let base = targets[i % targets.len()].clone();
+            handles.push(tokio::spawn(run_memory_flood_worker(
+                i,
+                base,
+                client.clone(),
+                metrics.clone(),
+                stop.clone(),
+                shared_token.clone(),
+                run_cfg.virtual_users_target,
+                run_cfg.unlimited_users,
+            )));
+        }
+    } else {
+        for i in 0..cfg.auth_users {
+            let base = targets[i % targets.len()].clone();
+            handles.push(tokio::spawn(run_auth_worker(
+                i,
+                base,
+                client.clone(),
+                metrics.clone(),
+                stop.clone(),
+                shared_token.clone(),
+                run_cfg.virtual_users_target,
+                run_cfg.unlimited_users,
+            )));
+        }
+        for i in 0..cfg.web_workers {
+            let base = targets[i % targets.len()].clone();
+            handles.push(tokio::spawn(run_web_worker(
+                i,
+                base,
+                client.clone(),
+                metrics.clone(),
+                stop.clone(),
+                run_cfg.virtual_users_target,
+                run_cfg.unlimited_users,
+                run_cfg.heavy_oom_payloads,
+            )));
+        }
+        for i in 0..cfg.app_game_workers {
+            let base = targets[i % targets.len()].clone();
+            handles.push(tokio::spawn(run_apps_games_worker(
+                i,
+                base,
+                client.clone(),
+                metrics.clone(),
+                stop.clone(),
+                shared_token.clone(),
+                run_cfg.virtual_users_target,
+                run_cfg.unlimited_users,
+                run_cfg.heavy_oom_payloads,
+            )));
+        }
     }
     for i in 0..cfg.desktop_ws {
+        let base = targets[i % targets.len()].clone();
+        let ws_b = to_ws_url(&base);
         handles.push(tokio::spawn(run_mesh_ws_worker(
             i,
             "linux",
-            ws_base.clone(),
-            clean_base.clone(),
+            ws_b,
+            base,
             client.clone(),
             metrics.clone(),
             stop.clone(),
@@ -773,11 +906,13 @@ async fn run_single_stage(
         )));
     }
     for i in 0..cfg.mobile_ws {
+        let base = targets[i % targets.len()].clone();
+        let ws_b = to_ws_url(&base);
         handles.push(tokio::spawn(run_mesh_ws_worker(
             i,
             "android",
-            ws_base.clone(),
-            clean_base.clone(),
+            ws_b,
+            base,
             client.clone(),
             metrics.clone(),
             stop.clone(),

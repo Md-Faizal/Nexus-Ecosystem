@@ -151,3 +151,144 @@ pub async fn require_admin_middleware(
     )
         .into_response()
 }
+
+/// Per-IP sliding-window rate limiter for auth, PIN, and visitor/contact write endpoints.
+pub async fn rate_limit_middleware(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    req: Request,
+    next: Next,
+) -> Response {
+    use std::collections::HashMap;
+    use std::sync::OnceLock;
+    use std::time::{Duration, Instant};
+    use tokio::sync::Mutex;
+
+    static BUCKETS: OnceLock<Mutex<HashMap<String, (u32, Instant)>>> = OnceLock::new();
+    let path = req.uri().path();
+    let is_limited_route = path.starts_with("/api/auth/")
+        || path == "/api/verify-pin"
+        || path == "/api/track-visit"
+        || path == "/save-message";
+
+    if !is_limited_route {
+        return next.run(req).await;
+    }
+
+    let max_reqs: u32 = std::env::var("RATE_LIMIT_MAX")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(60);
+    let window_secs: u64 = std::env::var("RATE_LIMIT_WINDOW_SECS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(10);
+
+    let ip = extract_client_ip(req.headers(), &addr);
+    let buckets = BUCKETS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut map = buckets.lock().await;
+    let now = Instant::now();
+    if map.len() > 20_000 {
+        map.retain(|_, (_, ts)| now.duration_since(*ts) < Duration::from_secs(window_secs));
+    }
+
+    let entry = map.entry(ip).or_insert((0, now));
+    if now.duration_since(entry.1) >= Duration::from_secs(window_secs) {
+        *entry = (1, now);
+    } else if entry.0 >= max_reqs {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            [("retry-after", window_secs.to_string())],
+            Json(serde_json::json!({
+                "success": false,
+                "error": "Rate limit exceeded. Please retry shortly."
+            })),
+        )
+            .into_response();
+    } else {
+        entry.0 += 1;
+    }
+    drop(map);
+
+    next.run(req).await
+}
+
+/// Transparently forwards mutating DB writes to the dynamically elected Quorum Leader
+/// when this node is acting as a follower in a multi-ingress deployment.
+pub async fn leader_write_forward_middleware(
+    State(state): State<SharedState>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let method = req.method().clone();
+    let is_mutating = method == axum::http::Method::POST
+        || method == axum::http::Method::PUT
+        || method == axum::http::Method::DELETE;
+
+    if !is_mutating || req.headers().contains_key("x-nexus-forwarded") {
+        return next.run(req).await;
+    }
+
+    let path = req.uri().path().to_string();
+    if path.starts_with("/api/mesh/ws")
+        || path.starts_with("/api/quorum/")
+        || path.starts_with("/api/auth/internal/")
+    {
+        return next.run(req).await;
+    }
+
+    let leader_id_opt = {
+        let leases = state.quorum.leases.read().await;
+        leases.get("cluster_leader").map(|l| l.leader_id.clone())
+    };
+
+    if let Some(leader_id) = leader_id_opt {
+        if leader_id != state.config.node_name {
+            if let Some((_, leader_url)) = state
+                .config
+                .peer_endpoints
+                .iter()
+                .find(|(id, _)| id == &leader_id)
+            {
+                let pq = req
+                    .uri()
+                    .path_and_query()
+                    .map(|p| p.as_str())
+                    .unwrap_or(&path);
+                let target_url = format!("{}{}", leader_url.trim_end_matches('/'), pq);
+                let headers_copy = req.headers().clone();
+                if let Ok(body_bytes) = axum::body::to_bytes(req.into_body(), 4 * 1024 * 1024).await {
+                    let client = reqwest::Client::builder()
+                        .timeout(std::time::Duration::from_secs(10))
+                        .build();
+                    if let Ok(cli) = client {
+                        let mut fwd = cli
+                            .request(method, target_url)
+                            .header("x-nexus-forwarded", "1")
+                            .body(body_bytes);
+                        for (k, v) in headers_copy.iter() {
+                            if k != "host" && k != "content-length" {
+                                fwd = fwd.header(k, v);
+                            }
+                        }
+                        if let Ok(resp) = fwd.send().await {
+                            let status = StatusCode::from_u16(resp.status().as_u16())
+                                .unwrap_or(StatusCode::BAD_GATEWAY);
+                            let resp_bytes = resp.bytes().await.unwrap_or_default();
+                            return (status, resp_bytes).into_response();
+                        }
+                    }
+                }
+                return (
+                    StatusCode::BAD_GATEWAY,
+                    Json(serde_json::json!({
+                        "success": false,
+                        "error": "Failed to forward write to elected Quorum Leader"
+                    })),
+                )
+                    .into_response();
+            }
+        }
+    }
+
+    next.run(req).await
+}

@@ -54,6 +54,7 @@ impl QuorumState {
             if let Ok(rows) = stmt.query_map([], |row| {
                 let tier_str: String = row.get(2)?;
                 let tier = match tier_str.as_str() {
+                    "cloud_peer" => NodeTier::CloudPeer,
                     "cloud_primary" => NodeTier::CloudPrimary,
                     "cloud_standby" => NodeTier::CloudStandby,
                     "cloud_quorum" => NodeTier::CloudQuorum,
@@ -245,7 +246,7 @@ pub async fn collect_candidates(
         });
     }
 
-    // Always include Hub's local self-node for cluster_leader quorum awareness,
+    // Always include Hub's local self-node for cluster_leader quorum awareness using real sysinfo metrics,
     // but for Store app deployments (`app_id.is_some()`), only real connected WebSocket agents can run containers.
     let hub_id = state.config.node_name.clone();
     if app_id.is_none() && !candidates.iter().any(|c| c.node_id == hub_id) {
@@ -257,14 +258,30 @@ pub async fn collect_candidates(
         } else {
             0
         };
+        let mut sys = sysinfo::System::new();
+        sys.refresh_cpu_all();
+        sys.refresh_memory();
+        let cpu_usage = sys.global_cpu_usage();
+        let total_mb = (sys.total_memory() / (1024 * 1024)).max(1);
+        let used_mb = sys.used_memory() / (1024 * 1024);
+        let free_mb = total_mb.saturating_sub(used_mb);
+        let ram_used_pct = (used_mb as f32 / total_mb as f32) * 100.0;
+        let fitness = compute_fitness_score(
+            total_mb,
+            used_mb,
+            cpu_usage,
+            is_cloud_hub,
+            all_clouds_dark,
+            true,
+        );
         candidates.push(QuorumCandidate {
             node_id: hub_id,
             tier,
             arch: std::env::consts::ARCH.to_string(),
             online: true,
-            fitness_pct: 92.0,
-            cpu_usage_pct: 12.0,
-            ram_used_pct: 42.0,
+            fitness_pct: fitness.fitness_pct,
+            cpu_usage_pct: cpu_usage,
+            ram_used_pct,
             db_epoch: hub_ep,
             app_installed: true,
             survivor_opt_in: true,
@@ -477,6 +494,7 @@ async fn persist_lease(state: &SharedState, lease: &LeaderLeaseNoticePayload) {
     }
 
     let tier_str = match lease.leader_tier {
+        NodeTier::CloudPeer => "cloud_peer",
         NodeTier::CloudPrimary => "cloud_primary",
         NodeTier::CloudStandby => "cloud_standby",
         NodeTier::CloudQuorum => "cloud_quorum",
@@ -578,6 +596,7 @@ mod tests {
             resend_api_key: "re_test_key".into(),
             node_role: node_role.into(),
             node_name: node_name.into(),
+            peer_endpoints: vec![],
         };
 
         let db = db::open_database(&db_path).unwrap();

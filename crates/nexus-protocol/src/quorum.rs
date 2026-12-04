@@ -4,11 +4,14 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum NodeTier {
-    CloudPrimary,    // e.g. my-mac
-    CloudStandby,    // e.g. container-of-souls (cos)
-    CloudQuorum,     // e.g. prometheus (pro)
+    /// Equal cloud peer tier (no static hostname bias; elected by live fitness & epoch).
+    CloudPeer,
+    /// Legacy wire aliases mapped to equal cloud rank.
+    CloudPrimary,
+    CloudStandby,
+    CloudQuorum,
     #[default]
-    EdgeWorkstation, // e.g. potato-pro, LocalPC2
+    EdgeWorkstation, // e.g. desktop/workstation overflow node
     MobileAmbient,   // e.g. Android witness voter
 }
 
@@ -16,38 +19,33 @@ impl NodeTier {
     pub fn is_cloud(self) -> bool {
         matches!(
             self,
-            NodeTier::CloudPrimary | NodeTier::CloudStandby | NodeTier::CloudQuorum
+            NodeTier::CloudPeer
+                | NodeTier::CloudPrimary
+                | NodeTier::CloudStandby
+                | NodeTier::CloudQuorum
         )
     }
 
-    /// Static preference rank (higher wins ties when db_epoch and fitness match).
+    /// Static preference rank (all cloud peers share equal rank so live fitness & epoch decide).
     pub fn tie_rank(self) -> u8 {
         match self {
-            NodeTier::CloudPrimary => 5,
-            NodeTier::CloudStandby => 4,
-            NodeTier::CloudQuorum => 3,
+            NodeTier::CloudPeer
+            | NodeTier::CloudPrimary
+            | NodeTier::CloudStandby
+            | NodeTier::CloudQuorum => 3,
             NodeTier::EdgeWorkstation => 2,
             NodeTier::MobileAmbient => 1,
         }
     }
 
-    pub fn from_hostname_and_os(hostname: &str, os: &str, is_cloud_hint: bool) -> Self {
-        let h = hostname.trim().to_lowercase();
+    /// Classifies node tier purely by OS and capability hint (zero hostname bias).
+    pub fn from_hostname_and_os(_hostname: &str, os: &str, is_cloud_hint: bool) -> Self {
         let o = os.trim().to_lowercase();
-        if o == "android" || h.contains("phone") || h.contains("pixel") {
+        if o == "android" || o == "ios" {
             return NodeTier::MobileAmbient;
         }
-        if h.contains("my-mac") || h == "hub" {
-            return NodeTier::CloudPrimary;
-        }
-        if h.contains("container-of-souls") || h == "cos" || h.starts_with("cos.") {
-            return NodeTier::CloudStandby;
-        }
-        if h.contains("prometheus") || h == "pro" || h.starts_with("pro.") {
-            return NodeTier::CloudQuorum;
-        }
         if is_cloud_hint {
-            NodeTier::CloudStandby
+            NodeTier::CloudPeer
         } else {
             NodeTier::EdgeWorkstation
         }

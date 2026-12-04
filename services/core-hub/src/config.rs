@@ -21,21 +21,17 @@ pub struct AppConfig {
     pub sender_email: String,
     // ── Resend Cloud ESMTP / API (Port 443 HTTPS bypasses OCI/GCP port 25 block) ─
     pub resend_api_key: String,
-    // ── Cluster Topology & Role ──────────────────────────────────────────────
+    // ── Cluster Topology & Role (dynamic, zero hardcoded hostnames) ──────────
     pub node_role: String,
     pub node_name: String,
+    pub peer_endpoints: Vec<(String, String)>,
 }
 
 impl AppConfig {
     pub fn is_standby(&self) -> bool {
-        let hostname = sysinfo::System::host_name().unwrap_or_default().to_lowercase();
         self.node_role.eq_ignore_ascii_case("standby")
             || self.node_role.eq_ignore_ascii_case("failsafe")
-            || self.node_name.to_lowercase().contains("container-of-souls")
-            || self.node_name.to_lowercase().contains("prometheus")
-            || self.node_name.to_lowercase().contains("pro")
-            || hostname.contains("container-of-souls")
-            || hostname.contains("prometheus")
+            || self.node_role.eq_ignore_ascii_case("follower")
     }
 
     pub fn is_primary(&self) -> bool {
@@ -91,17 +87,30 @@ impl AppConfig {
             }),
         );
 
-        let node_role = std::env::var("NODE_ROLE").unwrap_or_else(|_| "primary".into());
+        let node_role = std::env::var("NODE_ROLE").unwrap_or_else(|_| "peer".into());
         let host_name = sysinfo::System::host_name().unwrap_or_default();
         let node_name = std::env::var("NODE_NAME").unwrap_or_else(|_| {
-            if host_name.contains("container-of-souls") {
-                "container-of-souls".into()
-            } else if host_name.contains("prometheus") {
-                "prometheus".into()
+            let trimmed = host_name.trim();
+            if trimmed.is_empty() {
+                "nexus-node".into()
             } else {
-                "my-mac".into()
+                trimmed.to_string()
             }
         });
+        let peer_endpoints: Vec<(String, String)> = std::env::var("PEER_ENDPOINTS")
+            .unwrap_or_default()
+            .split(',')
+            .filter_map(|entry| {
+                let (k, v) = entry.trim().split_once('=')?;
+                let id = k.trim().to_string();
+                let url = v.trim().trim_end_matches('/').to_string();
+                if id.is_empty() || url.is_empty() {
+                    None
+                } else {
+                    Some((id, url))
+                }
+            })
+            .collect();
 
         Self {
             port,
@@ -136,6 +145,7 @@ impl AppConfig {
                 .unwrap_or_default(),
             node_role,
             node_name,
+            peer_endpoints,
         }
     }
 }

@@ -11,8 +11,15 @@ pub fn open_database(path: &Path) -> Result<DbPool> {
         let _ = std::fs::create_dir_all(parent);
     }
     let conn = Connection::open(path)?;
+    let _ = conn.execute_batch(
+        "PRAGMA journal_mode=WAL;
+         PRAGMA synchronous=NORMAL;
+         PRAGMA busy_timeout=5000;
+         PRAGMA temp_store=MEMORY;
+         PRAGMA cache_size=-16000;",
+    );
     init_schema(&conn)?;
-    info!("Connected to SQLite database at {:?}", path);
+    info!("Connected to SQLite database (WAL) at {:?}", path);
     Ok(Arc::new(Mutex::new(conn)))
 }
 

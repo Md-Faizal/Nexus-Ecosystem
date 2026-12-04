@@ -210,6 +210,11 @@ pub async fn run_server(config: AppConfig) -> Result<(), Box<dyn std::error::Err
         .fallback_service(spa_service)
         .layer(from_fn_with_state(
             state.clone(),
+            middleware::leader_write_forward_middleware,
+        ))
+        .layer(axum::middleware::from_fn(middleware::rate_limit_middleware))
+        .layer(from_fn_with_state(
+            state.clone(),
             middleware::ip_blacklist_middleware,
         ))
         .layer(CorsLayer::permissive())

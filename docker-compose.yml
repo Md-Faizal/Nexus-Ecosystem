@@ -10,19 +10,21 @@ services:
     restart: unless-stopped
     network_mode: host
     environment:
-      - PORT=3002
-      - ADMIN_PIN=2004
-      - RUST_LOG=info
-      - TZ=UTC
-      - NODE_ROLE=${NODE_ROLE:-primary}
-      # ── SMTP via Brevo Relay (port 587 STARTTLS, bypasses OCI port 25 block) ─
-      - SMTP_HOST=smtp-relay.brevo.com
-      - SMTP_PORT=587
-      - SMTP_USER=bb6408001@smtp-brevo.com
-      - SMTP_PASS=xsmtpsib-73f7e08afbd853d9e9d2e8c2049f93badd7e7f2b34e3e9de937eee1a307cace3-cmEy8jEk90T1HM6Z
-      - SMTP_TLS=starttls
-      - SENDER_EMAIL=reports@faizal.uk
-      - SENDER_NAME=Faizal VM Health Monitor
+      - PORT=${PORT:-3002}
+      - ADMIN_PIN=${ADMIN_PIN:?Set ADMIN_PIN in .env}
+      - RUST_LOG=${RUST_LOG:-info}
+      - TZ=${TZ:-UTC}
+      - NODE_ROLE=${NODE_ROLE:-peer}
+      - NODE_NAME=${NODE_NAME:-}
+      - PEER_ENDPOINTS=${PEER_ENDPOINTS:-}
+      # ── SMTP via Brevo/Stalwart Relay (configured via .env) ─────────────────
+      - SMTP_HOST=${SMTP_HOST:-stalwart-mail}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_USER=${SMTP_USER:-}
+      - SMTP_PASS=${SMTP_PASS:-}
+      - SMTP_TLS=${SMTP_TLS:-starttls}
+      - SENDER_EMAIL=${SENDER_EMAIL:-}
+      - SENDER_NAME=${SENDER_NAME:-Nexus Health Monitor}
     volumes:
       # Persistent SQLite database — survives container restarts
       - /home/ubuntu/stack/apps/personal-site/backend/messages.db:/app/messages.db
@@ -32,12 +34,11 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - /home/ubuntu/stack/ops/ipc:/run/stack-service-ipc
       - /usr/local/bin/docker-static:/usr/local/bin/docker:ro
+    # No artificial memory limit cap: allow core-hub to utilize 95%+ of available VM RAM under load
     deploy:
       resources:
-        limits:
-          memory: 96M
         reservations:
-          memory: 16M
+          memory: 32M
     logging:
       driver: "json-file"
       options:
