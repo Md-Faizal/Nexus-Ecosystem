@@ -39,6 +39,41 @@ fn get_accurate_memory() -> (u64, u64, u64, u64) {
     (0, 0, 0, 0)
 }
 
+/// Fast, lock-free L7 health probe with automatic 503 self-fencing when RAM or CPU load saturates.
+pub async fn healthz_probe(State(state): State<SharedState>) -> impl IntoResponse {
+    let (_total, _used, _free, mem_pct) = get_accurate_memory();
+    let load_avg = System::load_average().one;
+    let cores = std::thread::available_parallelism()
+        .map(|n| n.get() as f64)
+        .unwrap_or(1.0);
+
+    let max_ram_pct: u64 = std::env::var("HEALTHZ_MAX_RAM_PCT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(93);
+    let max_load: f64 = std::env::var("HEALTHZ_MAX_LOAD")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(cores * 4.0);
+
+    let overloaded = (mem_pct > 0 && mem_pct >= max_ram_pct) || load_avg >= max_load;
+    let status = if overloaded {
+        StatusCode::SERVICE_UNAVAILABLE
+    } else {
+        StatusCode::OK
+    };
+
+    (
+        status,
+        Json(serde_json::json!({
+            "healthy": !overloaded,
+            "node": state.config.node_name,
+            "ram_used_pct": mem_pct,
+            "load_1m": load_avg
+        })),
+    )
+}
+
 pub async fn get_node_stats() -> impl IntoResponse {
     let mut sys = System::new_with_specifics(
         RefreshKind::new()

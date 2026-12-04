@@ -512,8 +512,8 @@ jobs:
             sudo nginx -t && sudo systemctl reload nginx 2>/dev/null || true
           fi
 
-          # Launch container as equal peer (vote-based Quorum elects leader dynamically)
-          NODE_ROLE=peer docker compose up -d --build --remove-orphans
+          # Launch container as equal peer without building on the VM (binary & dist are bind-mounted)
+          NODE_ROLE=peer docker compose up -d --no-build --force-recreate --remove-orphans
 
           # Health Gate + Automatic Blue/Green Rollback
           sleep 4
@@ -522,7 +522,7 @@ jobs:
             if [ -f "\$TARGET_DIR/personal-site-rust.prev" ]; then
               mv -f "\$TARGET_DIR/personal-site-rust.prev" "\$TARGET_DIR/personal-site-rust"
               chmod +x "\$TARGET_DIR/personal-site-rust"
-              NODE_ROLE=peer docker compose up -d --build --remove-orphans
+              NODE_ROLE=peer docker compose up -d --no-build --force-recreate --remove-orphans
             fi
             exit 1
           fi
@@ -555,7 +555,7 @@ jobs:
                 :"$TARGET_DIR/" 2>/dev/null || true
               rsync -az -e "$PEER_CMD" \
                 "$TARGET_DIR/infra/" :"$TARGET_DIR/infra/" 2>/dev/null || true
-              $PEER_CMD "cd $TARGET_DIR && chmod +x personal-site-rust infra/scripts/*.sh 2>/dev/null || true && bash infra/scripts/seed-cluster-config.sh --merge .env && NODE_ROLE=peer docker compose up -d --build --remove-orphans && sleep 4 && curl -sf http://127.0.0.1:3002/api/maintenance-status" || echo "⚠️ Peer sync/health warning on $PEER_CMD"
+              $PEER_CMD "cd $TARGET_DIR && chmod +x personal-site-rust infra/scripts/*.sh 2>/dev/null || true && bash infra/scripts/seed-cluster-config.sh --merge .env && NODE_ROLE=peer docker compose up -d --no-build --force-recreate --remove-orphans && sleep 4 && curl -sf http://127.0.0.1:3002/api/maintenance-status" || echo "⚠️ Peer sync/health warning on $PEER_CMD"
             fi
           done
           HOPSYNC

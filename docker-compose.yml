@@ -26,6 +26,9 @@ services:
       - SENDER_EMAIL=${SENDER_EMAIL:-}
       - SENDER_NAME=${SENDER_NAME:-Nexus Health Monitor}
     volumes:
+      # Pre-compiled CI binary & SPA assets (zero docker build on VMs)
+      - /home/ubuntu/stack/apps/personal-site/personal-site-rust:/app/personal-site-rust:ro
+      - /home/ubuntu/stack/apps/personal-site/frontend/dist:/app/frontend/dist:ro
       # Persistent SQLite database — survives container restarts
       - /home/ubuntu/stack/apps/personal-site/backend/messages.db:/app/messages.db
       # Dynamic uploads (profile pics, project images)
@@ -34,9 +37,11 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - /home/ubuntu/stack/ops/ipc:/run/stack-service-ipc
       - /usr/local/bin/docker-static:/usr/local/bin/docker:ro
-    # No artificial memory limit cap: allow core-hub to utilize 95%+ of available VM RAM under load
+    # Reserve ~200 MiB for Linux/Nginx/SSH on 952 MiB VMs to prevent swap-thrashing
     deploy:
       resources:
+        limits:
+          memory: 750M
         reservations:
           memory: 32M
     logging:

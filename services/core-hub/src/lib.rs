@@ -152,6 +152,7 @@ pub async fn run_server(config: AppConfig) -> Result<(), Box<dyn std::error::Err
         .route("/profile-pic", get(routes::profile::get_current_profile_pic))
         .route("/profile-pic/:id", get(routes::profile::get_profile_pic_by_id))
         .route("/maintenance-status", get(routes::settings::get_maintenance_status))
+        .route("/healthz", get(routes::health_api::healthz_probe))
         .route("/theme-config", get(routes::settings::get_theme_config))
         .route("/track-visit", post(routes::visitors::track_visit))
         .route("/verify-pin", post(routes::security::verify_pin))
