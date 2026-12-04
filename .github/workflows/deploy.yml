@@ -82,6 +82,25 @@ jobs:
           fi
           echo "✅ Primary node credentials present."
 
+  test-gate:
+    name: "🧪 Test Gate: Workspace Unit Tests"
+    runs-on: ubuntu-latest
+    steps:
+      - name: "📥 Checkout Source Code"
+        uses: actions/checkout@v4
+
+      - name: "🦀 Setup Rust Toolchain"
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: "⚡ Cache Rust Dependencies"
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+
+      - name: "🧪 Run Core Unit Tests"
+        run: cargo test -p nexus-protocol -p personal-site-rust -p nexus-mobile-core
+
   build-frontend:
     name: "🌐 Swarm Worker: Frontend Build & Admin Bundle"
     runs-on: ubuntu-latest
@@ -128,6 +147,7 @@ jobs:
 
   build-site:
     name: "🦀 Swarm Worker: Rust Axum Hub Compilation"
+    needs: [test-gate]
     runs-on: ubuntu-latest
     steps:
       - name: "📥 Checkout Source Code"
@@ -402,19 +422,25 @@ jobs:
           ls -lh ./personal-site-rust
 
 
-      - name: "🔌 Setup SSH & Deploy to Ubuntu VM"
+      - name: "🔌 Setup SSH & Direct Multi-Node Blue/Green Deploy"
         env:
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_USER: ${{ secrets.SSH_USER }}
           SSH_KEY: ${{ secrets.SSH_KEY }}
+          CLUSTER_PEERS: ${{ secrets.CLUSTER_PEERS }}
+          ADMIN_PIN: ${{ secrets.ADMIN_PIN }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          SENDER_EMAIL: ${{ secrets.SENDER_EMAIL }}
+          PEER_ENDPOINTS: ${{ secrets.PEER_ENDPOINTS }}
         run: |
           set -euo pipefail
 
-          # 1. Setup SSH
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
 
-          # Decode Base64 or raw key
           if echo "$SSH_KEY" | grep -q "^LS0t"; then
             echo "$SSH_KEY" | base64 -d > ~/.ssh/deploy_key
           elif echo "$SSH_KEY" | grep -q "BEGIN"; then
@@ -440,147 +466,99 @@ jobs:
           chmod 600 ~/.ssh/config
 
           TARGET_DIR="/home/ubuntu/stack/apps/personal-site"
-          TIMESTAMP=$(date +"%Y%m%d_%H%M%S")
 
-          echo "======================================================"
-          echo "🚀 Tri-Node Swarm Cluster Deployment (my-mac > cos > pro)"
-          echo "   Priority 1 (Active Edge)       : $SSH_USER@$SSH_HOST"
-          echo "   Priority 2 (Failsafe Slot 1)   : cos @ 10.0.0.195"
-          echo "   Priority 3 (Failsafe Slot 2)   : pro @ 35.208.86.56"
-          echo "   Target Dir                     : $TARGET_DIR"
-          echo "   Timestamp                      : $TIMESTAMP"
-          echo "======================================================"
+          deploy_direct_peer() {
+            local PEER="$1"
+            echo "======================================================"
+            echo "🚀 Direct Blue/Green Deploy -> $PEER"
+            echo "======================================================"
+            ssh -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key "$PEER" \
+              "mkdir -p $TARGET_DIR/backend $TARGET_DIR/infra/config $TARGET_DIR/infra/scripts $TARGET_DIR/services/mail /home/ubuntu/stack/ops/ipc $TARGET_DIR/public $TARGET_DIR/frontend/dist && [ -f $TARGET_DIR/personal-site-rust ] && cp -f $TARGET_DIR/personal-site-rust $TARGET_DIR/personal-site-rust.prev || true"
 
-          # Step 1: Pre-flight remote directory structure on Priority 1 (my-mac)
-          echo "🛡️ Step 1: Ensuring remote directory structure & permissions on my-mac..."
-          ssh production "mkdir -p $TARGET_DIR/backend /home/ubuntu/stack/ops/ipc $TARGET_DIR/public $TARGET_DIR/frontend/dist"
+            rsync -avz -e "ssh -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key" \
+              personal-site-rust Dockerfile docker-compose.yml ca-certificates.crt \
+              "$PEER:$TARGET_DIR/"
+            rsync -avz -e "ssh -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key" \
+              infra/scripts/ "$PEER:$TARGET_DIR/infra/scripts/"
+            rsync -avz -e "ssh -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key" \
+              infra/config/ "$PEER:$TARGET_DIR/infra/config/"
+            rsync -avz -e "ssh -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key" \
+              services/mail/docker-compose*.yml "$PEER:$TARGET_DIR/services/mail/"
+            rsync -avz --delete -e "ssh -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key" \
+              frontend/dist/ "$PEER:$TARGET_DIR/frontend/dist/"
+            rsync -avz --delete -e "ssh -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key" \
+              public/ "$PEER:$TARGET_DIR/public/"
 
-          # Step 2: Sync release bundle to my-mac via rsync
-          echo "📦 Step 2: Syncing binary, configs, and web assets to my-mac via rsync..."
-          rsync -avz personal-site-rust Dockerfile docker-compose.yml ca-certificates.crt infra/scripts production:"$TARGET_DIR/"
-          rsync -avz --delete frontend/dist/ production:"$TARGET_DIR/frontend/dist/"
-          rsync -avz --delete public/ production:"$TARGET_DIR/public/"
-
-          # Step 3: Launch container on Priority 1 Node (my-mac) & cascade to cluster
-          echo "🐳 Step 3: Launching Active Edge container on Priority 1 (my-mac)..."
-          ssh production bash -s << 'REMOTESCRIPT'
+            ssh -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key "$PEER" bash -s << REMOTESCRIPT
           set -e
-          TARGET_DIR="/home/ubuntu/stack/apps/personal-site"
-          cd "$TARGET_DIR"
+          TARGET_DIR="$TARGET_DIR"
+          cd "\$TARGET_DIR"
+          chmod +x personal-site-rust infra/scripts/*.sh 2>/dev/null || true
+          chmod -R a+rX "\$TARGET_DIR/public" "\$TARGET_DIR/frontend/dist" 2>/dev/null || true
+          chmod a+rx "\$TARGET_DIR" /home/ubuntu /home/ubuntu/stack /home/ubuntu/stack/apps 2>/dev/null || true
 
-          RUNNER_SOURCE="$TARGET_DIR/scripts/stack-service-runner.sh"
-          RUNNER_DEST="/home/ubuntu/stack/ops/service-runner.sh"
-          if [ -f "$RUNNER_SOURCE" ]; then
-            sudo cp -p "$RUNNER_DEST" "$RUNNER_DEST.bak.$(date +%Y%m%d_%H%M%S)" 2>/dev/null || true
-            sudo install -o root -g root -m 0755 "$RUNNER_SOURCE" "$RUNNER_DEST.tmp"
-            sudo mv "$RUNNER_DEST.tmp" "$RUNNER_DEST"
-            sudo systemctl restart stack-service-runner.service 2>/dev/null || true
-          fi
+          # Pre-seed .env non-destructively (no manual setup required)
+          ADMIN_PIN="${ADMIN_PIN:-}" SMTP_HOST="${SMTP_HOST:-}" SMTP_PORT="${SMTP_PORT:-}" \
+          SMTP_USER="${SMTP_USER:-}" SMTP_PASS="${SMTP_PASS:-}" SENDER_EMAIL="${SENDER_EMAIL:-}" \
+          PEER_ENDPOINTS="${PEER_ENDPOINTS:-}" \
+          bash infra/scripts/seed-cluster-config.sh --merge .env
 
-          # Synchronize OCI Stack Allocator agent and systemd timer
-          echo "🤖 Syncing OCI Stack Allocator agent and systemd units..."
-          mkdir -p /home/ubuntu/stack/ops/scripts
-          if [ -f "$TARGET_DIR/scripts/oci_stack_allocator.py" ]; then
-            cp -f "$TARGET_DIR/scripts/oci_stack_allocator.py" /home/ubuntu/stack/ops/scripts/oci_stack_allocator.py
-            chmod +x /home/ubuntu/stack/ops/scripts/oci_stack_allocator.py
-          fi
-          if [ -f "$TARGET_DIR/scripts/oci-allocator.service" ] && [ -f "$TARGET_DIR/scripts/oci-allocator.timer" ]; then
-            sudo cp -f "$TARGET_DIR/scripts/oci-allocator.service" /etc/systemd/system/oci-allocator.service
-            sudo cp -f "$TARGET_DIR/scripts/oci-allocator.timer" /etc/systemd/system/oci-allocator.timer
-            sudo systemctl daemon-reload 2>/dev/null || true
-            sudo systemctl enable --now oci-allocator.timer 2>/dev/null || true
-            sudo systemctl restart oci-allocator.timer 2>/dev/null || true
-          fi
-
-          # Ensure public web assets are world-readable and directories traversable for Nginx (www-data)
-          chmod -R a+rX "$TARGET_DIR/public" "$TARGET_DIR/frontend/dist" 2>/dev/null || true
-          chmod a+rx "$TARGET_DIR" /home/ubuntu /home/ubuntu/stack /home/ubuntu/stack/apps 2>/dev/null || true
-
-          # Update Nginx virtual host configuration with WebSocket mesh gateway support
-          if [ -f "$TARGET_DIR/scripts/faizal_uk.nginx" ]; then
-            echo "🔧 Updating Nginx configuration for faizal.uk..."
-            sudo cp "$TARGET_DIR/scripts/faizal_uk.nginx" /etc/nginx/sites-available/faizal.uk 2>/dev/null || true
+          # Open-source Nginx dynamic ingress + ensure nexus-peers.inc exists
+          if [ -f "\$TARGET_DIR/infra/config/faizal.uk.conf" ]; then
+            sudo mkdir -p /etc/nginx/conf.d
+            sudo touch /etc/nginx/conf.d/nexus-peers.inc
+            sudo cp "\$TARGET_DIR/infra/config/faizal.uk.conf" /etc/nginx/sites-available/faizal.uk 2>/dev/null || true
             sudo ln -sf /etc/nginx/sites-available/faizal.uk /etc/nginx/sites-enabled/ 2>/dev/null || true
             sudo nginx -t && sudo systemctl reload nginx 2>/dev/null || true
           fi
 
-          # Configure Docker daemon DNS resolvers for Oracle Cloud VCN if needed
-          if [ ! -f /etc/docker/daemon.json ] || ! grep -q "169.254.169.254" /etc/docker/daemon.json 2>/dev/null; then
-            echo "🔧 Configuring Docker daemon DNS for Oracle Cloud VCN..."
-            sudo mkdir -p /etc/docker
-            echo '{"dns": ["169.254.169.254", "1.1.1.1", "8.8.8.8"]}' | sudo tee /etc/docker/daemon.json > /dev/null
-            sudo systemctl reload docker 2>/dev/null || sudo systemctl restart docker 2>/dev/null || true
-          fi
+          # Launch container as equal peer (vote-based Quorum elects leader dynamically)
+          NODE_ROLE=peer docker compose up -d --build --remove-orphans
 
-          # Ensure telemetry SSH tunnels to cos and pro are active
-          systemctl is-active --quiet cos-tunnel.service || sudo systemctl restart cos-tunnel.service 2>/dev/null || true
-          systemctl is-active --quiet gcp-tunnel.service || sudo systemctl restart gcp-tunnel.service 2>/dev/null || true
-
-          # Start container on Priority 1 (Active Edge role) — instant build in <2s with cached layers
-          echo "⚡ Launching Priority 1 (my-mac) personal-site-rust container..."
-          NODE_ROLE=active docker compose up -d --build --remove-orphans
-
-          # Verify container health on Priority 1
+          # Health Gate + Automatic Blue/Green Rollback
           sleep 4
-          docker ps --filter "name=personal-site-rust"
-          curl -sS http://127.0.0.1:3002/api/maintenance-status || exit 1
-          echo "✅ Priority 1 (my-mac) personal-site-rust is healthy and serving active traffic!"
-
-          # Step 4: Propagate release to Priority 2 Node (cos @ 10.0.0.195 via internal Oracle VCN)
-          echo "🛰️ Step 4: Propagating release to Priority 2 Failsafe Slot 1 (cos @ 10.0.0.195)..."
-          if [ -f "/home/ubuntu/.ssh/cockpit-container-of-souls" ]; then
-            scp -o StrictHostKeyChecking=no -i /home/ubuntu/.ssh/cockpit-container-of-souls \
-              "$TARGET_DIR/personal-site-rust" ubuntu@10.0.0.195:"$TARGET_DIR/personal-site-rust.tmp"
-
-            rsync -rlptD --omit-dir-times --no-o --no-g \
-              -e "ssh -i /home/ubuntu/.ssh/cockpit-container-of-souls -o StrictHostKeyChecking=no" \
-              --exclude "mail" \
-              --exclude "backups" \
-              --exclude "target" \
-              --exclude "node_modules" \
-              --exclude ".git" \
-              --exclude "*.db*" \
-              --exclude "*.tar.gz" \
-              --exclude "public/uploads" \
-              --exclude "personal-site-rust*" \
-              "$TARGET_DIR/" ubuntu@10.0.0.195:"$TARGET_DIR/"
-
-            ssh -o StrictHostKeyChecking=no -i /home/ubuntu/.ssh/cockpit-container-of-souls ubuntu@10.0.0.195 "TARGET_DIR=/home/ubuntu/stack/apps/personal-site; cd \$TARGET_DIR && mv -f personal-site-rust.tmp personal-site-rust && chmod +x personal-site-rust && chmod -R a+rX \$TARGET_DIR/public \$TARGET_DIR/frontend/dist 2>/dev/null || true && chmod a+rx \$TARGET_DIR /home/ubuntu /home/ubuntu/stack /home/ubuntu/stack/apps 2>/dev/null || true && mkdir -p backend /home/ubuntu/stack/ops/ipc && touch backend/messages.db && NODE_ROLE=failsafe docker compose up -d --build --remove-orphans && sleep 4 && curl -sS http://127.0.0.1:3002/api/maintenance-status || exit 1"
-            echo "✅ Priority 2 (cos) personal-site-rust container is healthy and standing by!"
-          else
-            echo "⚠️ Standby key /home/ubuntu/.ssh/cockpit-container-of-souls not found; skipping cos sync."
+          if ! curl -sf http://127.0.0.1:3002/api/maintenance-status >/dev/null; then
+            echo "❌ Health check failed on $PEER — rolling back to personal-site-rust.prev..."
+            if [ -f "\$TARGET_DIR/personal-site-rust.prev" ]; then
+              mv -f "\$TARGET_DIR/personal-site-rust.prev" "\$TARGET_DIR/personal-site-rust"
+              chmod +x "\$TARGET_DIR/personal-site-rust"
+              NODE_ROLE=peer docker compose up -d --build --remove-orphans
+            fi
+            exit 1
           fi
-
-          # Step 5: Propagate release to Priority 3 Node (pro @ 35.208.86.56 via prometheus SSH host)
-          echo "🛰️ Step 5: Propagating release to Priority 3 Failsafe Slot 2 (pro @ 35.208.86.56)..."
-          if ssh prometheus "echo PING" >/dev/null 2>&1; then
-            scp "$TARGET_DIR/personal-site-rust" prometheus:"$TARGET_DIR/personal-site-rust.tmp"
-
-            rsync -rlptD --omit-dir-times --no-o --no-g \
-              -e "ssh" \
-              --exclude "mail" \
-              --exclude "backups" \
-              --exclude "target" \
-              --exclude "node_modules" \
-              --exclude ".git" \
-              --exclude "*.db*" \
-              --exclude "*.tar.gz" \
-              --exclude "public/uploads" \
-              --exclude "personal-site-rust*" \
-              "$TARGET_DIR/" prometheus:"$TARGET_DIR/"
-
-            ssh prometheus "TARGET_DIR=/home/ubuntu/stack/apps/personal-site; cd \$TARGET_DIR && mv -f personal-site-rust.tmp personal-site-rust && chmod +x personal-site-rust && chmod -R a+rX \$TARGET_DIR/public \$TARGET_DIR/frontend/dist 2>/dev/null || true && chmod a+rx \$TARGET_DIR /home/ubuntu /home/ubuntu/stack /home/ubuntu/stack/apps 2>/dev/null || true && mkdir -p backend /home/ubuntu/stack/ops/ipc && touch backend/messages.db && NODE_ROLE=failsafe docker compose up -d --build --remove-orphans && sleep 4 && curl -sS http://127.0.0.1:3002/api/maintenance-status || exit 1"
-            echo "✅ Priority 3 (pro) personal-site-rust container is healthy and standing by!"
-          else
-            echo "⚠️ SSH host prometheus not reachable from my-mac; skipping pro sync."
-          fi
-
-          # Step 6: Cascading Hot SQLite Database Sync across cluster: my-mac > cos > pro
-          echo "🔄 Step 6: Triggering cascading SQLite DB sync across cluster (my-mac > cos > pro)..."
-          if [ -x "/home/ubuntu/scripts/cluster-db-sync.sh" ]; then
-            /home/ubuntu/scripts/cluster-db-sync.sh || true
-          fi
+          echo "✅ $PEER is healthy and serving as CloudPeer!"
           REMOTESCRIPT
+          }
+
+          if [ -n "${CLUSTER_PEERS:-}" ]; then
+            IFS=',' read -ra PEER_LIST <<< "$CLUSTER_PEERS"
+            for peer in "${PEER_LIST[@]}"; do
+              peer_trimmed=$(echo "$peer" | xargs)
+              [ -n "$peer_trimmed" ] && deploy_direct_peer "$peer_trimmed"
+            done
+          else
+            deploy_direct_peer "$SSH_USER@$SSH_HOST"
+          fi
+
+          # Fallback sync to internal VCN/tunnel peers if reachable from primary SSH host
+          ssh production bash -s << 'HOPSYNC'
+          set -e
+          TARGET_DIR="/home/ubuntu/stack/apps/personal-site"
+          for PEER_CMD in \
+            "ssh -o StrictHostKeyChecking=no -o ConnectTimeout=5 -i /home/ubuntu/.ssh/cockpit-container-of-souls ubuntu@10.0.0.195" \
+            "ssh -o StrictHostKeyChecking=no -o ConnectTimeout=5 prometheus"; do
+            if $PEER_CMD "echo PING" >/dev/null 2>&1; then
+              echo "🛰️ Syncing peer via $PEER_CMD..."
+              $PEER_CMD "mkdir -p $TARGET_DIR/backend $TARGET_DIR/infra/scripts $TARGET_DIR/infra/config $TARGET_DIR/public $TARGET_DIR/frontend/dist && touch $TARGET_DIR/backend/messages.db && [ -f $TARGET_DIR/personal-site-rust ] && cp -f $TARGET_DIR/personal-site-rust $TARGET_DIR/personal-site-rust.prev || true"
+              rsync -az -e "$PEER_CMD" \
+                "$TARGET_DIR/personal-site-rust" "$TARGET_DIR/Dockerfile" "$TARGET_DIR/docker-compose.yml" "$TARGET_DIR/ca-certificates.crt" \
+                :"$TARGET_DIR/" 2>/dev/null || true
+              rsync -az -e "$PEER_CMD" \
+                "$TARGET_DIR/infra/" :"$TARGET_DIR/infra/" 2>/dev/null || true
+              $PEER_CMD "cd $TARGET_DIR && chmod +x personal-site-rust infra/scripts/*.sh 2>/dev/null || true && bash infra/scripts/seed-cluster-config.sh --merge .env && NODE_ROLE=peer docker compose up -d --build --remove-orphans && sleep 4 && curl -sf http://127.0.0.1:3002/api/maintenance-status" || echo "⚠️ Peer sync/health warning on $PEER_CMD"
+            fi
+          done
+          HOPSYNC
 
       - name: "✅ Smoke Test — faizal.uk"
         if: github.event.inputs.dry_run != 'true'

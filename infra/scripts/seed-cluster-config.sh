@@ -1,26 +1,45 @@
 #!/usr/bin/env bash
-# One-time external cluster config seeder for Nexus Fleet Core 3 Apps.
-# Generates .env for Docker Compose and core-hub without hardcoding values in source code.
+# One-time / idempotent external cluster config seeder for Nexus Fleet Core 3 Apps.
+# Pre-seeds .env non-destructively (--merge preserves existing node overrides).
 set -euo pipefail
 
-ENV_FILE="${1:-.env}"
-NODE_NAME="${NODE_NAME:-$(hostname)}"
-NODE_ROLE="${NODE_ROLE:-peer}"
-NODE_TIER="${NODE_TIER:-cloud}"
-PORT="${PORT:-3002}"
-ADMIN_PIN="${ADMIN_PIN:-$(openssl rand -hex 4 2>/dev/null || echo 'change-me')}"
-PEER_ENDPOINTS="${PEER_ENDPOINTS:-}"
+ENV_FILE=".env"
+MERGE=false
 
-cat > "$ENV_FILE" <<EOF
-# Auto-seeded by infra/scripts/seed-cluster-config.sh
-NODE_NAME=${NODE_NAME}
-NODE_ROLE=${NODE_ROLE}
-NODE_TIER=${NODE_TIER}
-PORT=${PORT}
-ADMIN_PIN=${ADMIN_PIN}
-PEER_ENDPOINTS=${PEER_ENDPOINTS}
-RUST_LOG=info
-TZ=UTC
-EOF
+for arg in "$@"; do
+  case "$arg" in
+    --merge) MERGE=true ;;
+    *) ENV_FILE="$arg" ;;
+  esac
+done
 
-echo "Seeded configuration to ${ENV_FILE} for node '${NODE_NAME}' (role=${NODE_ROLE}, tier=${NODE_TIER})."
+touch "$ENV_FILE"
+
+set_if_missing() {
+  local key="$1"
+  local val="$2"
+  if ! grep -q "^${key}=" "$ENV_FILE" 2>/dev/null; then
+    echo "${key}=${val}" >> "$ENV_FILE"
+  elif [ "$MERGE" = "false" ]; then
+    sed -i.bak "/^${key}=/d" "$ENV_FILE" && rm -f "${ENV_FILE}.bak"
+    echo "${key}=${val}" >> "$ENV_FILE"
+  fi
+}
+
+set_if_missing "NODE_NAME" "${NODE_NAME:-$(hostname)}"
+set_if_missing "NODE_ROLE" "${NODE_ROLE:-peer}"
+set_if_missing "NODE_TIER" "${NODE_TIER:-cloud}"
+set_if_missing "PORT" "${PORT:-3002}"
+set_if_missing "ADMIN_PIN" "${ADMIN_PIN:-2004}"
+set_if_missing "PEER_ENDPOINTS" "${PEER_ENDPOINTS:-}"
+set_if_missing "RUST_LOG" "${RUST_LOG:-info}"
+set_if_missing "TZ" "${TZ:-UTC}"
+set_if_missing "SMTP_HOST" "${SMTP_HOST:-smtp-relay.brevo.com}"
+set_if_missing "SMTP_PORT" "${SMTP_PORT:-587}"
+set_if_missing "SMTP_USER" "${SMTP_USER:-bb6408001@smtp-brevo.com}"
+set_if_missing "SMTP_PASS" "${SMTP_PASS:-}"
+set_if_missing "SMTP_TLS" "${SMTP_TLS:-starttls}"
+set_if_missing "SENDER_EMAIL" "${SENDER_EMAIL:-reports@faizal.uk}"
+set_if_missing "SENDER_NAME" "${SENDER_NAME:-Nexus Fleet Health Monitor}"
+
+echo "Pre-seeded ${ENV_FILE} (merge=${MERGE}) for node '$(grep '^NODE_NAME=' "$ENV_FILE" | cut -d= -f2)'."
