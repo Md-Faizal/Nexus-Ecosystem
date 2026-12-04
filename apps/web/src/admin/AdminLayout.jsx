@@ -101,14 +101,18 @@ export default function AdminLayout({
               </div>
               <div className="flex items-center gap-2.5 text-[11px] font-mono text-neutral-400 mt-0.5 truncate">
                 <span className="flex items-center gap-1.5">
-                  <span className="size-1.5 rounded-full bg-[#89ff00] animate-pulse" />
-                  <span className="text-white">my-mac</span>
+                  <span className={`size-1.5 rounded-full ${cluster?.primary?.status === 'online' ? 'bg-[#89ff00] animate-pulse' : 'bg-neutral-500'}`} />
+                  <span className="text-white">{cluster?.primary?.node || 'Connecting...'}</span>
                 </span>
-                <span className="opacity-30">|</span>
-                <span className="flex items-center gap-1.5">
-                  <span className="size-1.5 rounded-full bg-sky-400" />
-                  <span className="text-white">container-of-souls</span>
-                </span>
+                {cluster?.backup?.node && (
+                  <>
+                    <span className="opacity-30">|</span>
+                    <span className="flex items-center gap-1.5">
+                      <span className={`size-1.5 rounded-full ${cluster?.backup?.status === 'online' ? 'bg-sky-400' : 'bg-neutral-500'}`} />
+                      <span className="text-white">{cluster.backup.node}</span>
+                    </span>
+                  </>
+                )}
               </div>
             </div>
           </div>

@@ -37,30 +37,20 @@ export default function Admin({ onExit }) {
   // Settings & Theme
   const [siteTheme, setSiteTheme] = useState('classic');
 
-  // Cluster State
+  // Cluster State (populated 100% from live /api/system-stats)
   const [cluster, setCluster] = useState({
     primary: {
-      node: 'Primary Node',
-      role: 'Primary Core (Ingress & State)',
-      ip: '10.0.0.86',
-      status: 'online',
-      os: 'Ubuntu 24.04 LTS',
+      node: 'Connecting...',
+      role: 'CloudPeer',
+      ip: '—',
+      status: 'connecting',
+      os: '—',
       uptime: 0,
-      cpu: { cores: 1, loadPercent: 12, loadAvg: [0.15, 0.18, 0.22] },
-      memory: { totalBytes: 997474304, usedBytes: 420000000, freeBytes: 577474304, usedPercent: 42 },
-      disk: { totalBytes: 50839412736, usedBytes: 18253611008, availBytes: 32585801728, usedPercent: 36 }
+      cpu: { cores: 0, loadPercent: 0, loadAvg: [0, 0, 0] },
+      memory: { totalBytes: 0, usedBytes: 0, freeBytes: 0, usedPercent: 0 },
+      disk: { totalBytes: 0, usedBytes: 0, availBytes: 0, usedPercent: 0 }
     },
-    backup: {
-      node: 'Backup Node',
-      role: 'Standby & Compute Worker',
-      ip: '10.0.0.195',
-      status: 'online',
-      os: 'Ubuntu 26.04 LTS',
-      uptime: 0,
-      cpu: { cores: 2, loadPercent: 6, loadAvg: [0.12, 0.09, 0.08] },
-      memory: { totalBytes: 997474304, usedBytes: 342765568, freeBytes: 654708736, usedPercent: 34 },
-      disk: { totalBytes: 50839412736, usedBytes: 2298728448, availBytes: 48540684288, usedPercent: 5 }
-    }
+    backup: null
   });
 
   // Services State

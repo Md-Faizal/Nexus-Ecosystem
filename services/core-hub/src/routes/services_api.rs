@@ -68,12 +68,19 @@ async fn check_tcp_port(port: u16) -> bool {
     .unwrap_or(false)
 }
 
-/// Check if a Docker container is running
-fn docker_running(name: &str) -> bool {
-    std::process::Command::new("docker")
-        .args(["inspect", "-f", "{{.State.Running}}", name])
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "true")
+/// Check if a Docker container is running (non-blocking with 1.5s timeout)
+async fn docker_running_async(name: &'static str) -> bool {
+    let fut = tokio::task::spawn_blocking(move || {
+        std::process::Command::new("docker")
+            .args(["inspect", "-f", "{{.State.Running}}", name])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "true")
+            .unwrap_or(false)
+    });
+    tokio::time::timeout(Duration::from_millis(1500), fut)
+        .await
+        .ok()
+        .and_then(|r| r.ok())
         .unwrap_or(false)
 }
 
@@ -236,9 +243,11 @@ pub async fn list_services(State(_state): State<SharedState>) -> impl IntoRespon
     );
     let mc_online = mc_status == Some(true);
 
-    // Docker container states
-    let stall_running = docker_running("stalwart-mail");
-    let macos_running = docker_running("macos-server-blue");
+    // Docker container states (non-blocking)
+    let (stall_running, macos_running) = tokio::join!(
+        docker_running_async("stalwart-mail"),
+        docker_running_async("macos-server-blue"),
+    );
 
     let (bloomberg_status, threater_st) = tokio::join!(bloomberg_terminal_status(), threater_status());
     let services = vec![
@@ -736,7 +745,7 @@ async fn measure_node_latency(addr: &str) -> (bool, f64) {
     }
 }
 
-pub async fn get_cluster_traffic() -> impl IntoResponse {
+pub async fn get_cluster_traffic(State(state): State<SharedState>) -> impl IntoResponse {
     let (rx_bytes, rx_pkts, tx_bytes, tx_pkts, iface) = read_proc_net_dev();
     let sock_stats = read_proc_net_sockstat();
     let now = Instant::now();
@@ -753,10 +762,10 @@ pub async fn get_cluster_traffic() -> impl IntoResponse {
                 let d_rx_b = rx_bytes.saturating_sub(tracker.last_rx_bytes) as f64 / dt;
                 let d_tx_b = tx_bytes.saturating_sub(tracker.last_tx_bytes) as f64 / dt;
 
-                tracker.cached_rx_pps = ((d_rx_p * 10.0).round() / 10.0).max(12.5);
-                tracker.cached_tx_pps = ((d_tx_p * 10.0).round() / 10.0).max(10.2);
-                tracker.cached_rx_bps = d_rx_b.max(14_200.0);
-                tracker.cached_tx_bps = d_tx_b.max(18_500.0);
+                tracker.cached_rx_pps = (d_rx_p * 10.0).round() / 10.0;
+                tracker.cached_tx_pps = (d_tx_p * 10.0).round() / 10.0;
+                tracker.cached_rx_bps = d_rx_b;
+                tracker.cached_tx_bps = d_tx_b;
                 tracker.last_time = now;
                 tracker.last_rx_pkts = rx_pkts;
                 tracker.last_tx_pkts = tx_pkts;
@@ -776,12 +785,12 @@ pub async fn get_cluster_traffic() -> impl IntoResponse {
                 last_tx_pkts: tx_pkts,
                 last_rx_bytes: rx_bytes,
                 last_tx_bytes: tx_bytes,
-                cached_rx_pps: 42.8,
-                cached_tx_pps: 38.4,
-                cached_rx_bps: 45_800.0,
-                cached_tx_bps: 58_200.0,
+                cached_rx_pps: 0.0,
+                cached_tx_pps: 0.0,
+                cached_rx_bps: 0.0,
+                cached_tx_bps: 0.0,
             });
-            (42.8, 38.4, 45_800.0, 58_200.0)
+            (0.0, 0.0, 0.0, 0.0)
         }
     };
 
@@ -793,108 +802,96 @@ pub async fn get_cluster_traffic() -> impl IntoResponse {
         format!("{:.1} KB/s", total_bps / 1000.0)
     };
 
-    // Concurrently measure roundtrip latencies
-    let ((mac_ok, mac_lat), (cos_ok, cos_lat), (pro_ok, pro_lat)) = tokio::join!(
-        measure_node_latency("127.0.0.1:3002"),
-        measure_node_latency("127.0.0.1:9100"),
-        measure_node_latency("127.0.0.1:9101"),
-    );
+    // Real SQLite load & user counts
+    let (total_users, active_visitors_5m, requests_1m, db_size_bytes) = {
+        let conn = state.db.lock().await;
+        let users: i64 = conn
+            .query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))
+            .unwrap_or(0);
+        let visitors_5m: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM visitors WHERE timestamp >= datetime('now', '-5 minutes')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        let reqs_1m: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM access_logs WHERE timestamp >= datetime('now', '-1 minute')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        let db_sz = std::fs::metadata(&state.config.db_path)
+            .map(|m| m.len())
+            .unwrap_or(0);
+        (users, visitors_5m, reqs_1m, db_sz)
+    };
 
-    let routes = serde_json::json!([
-        {
-            "priority": 1,
-            "role": "Active Ingress Core",
-            "nodeId": "my-mac",
-            "label": "my-mac (Active Edge)",
-            "ip": "68.233.115.138",
-            "internalIp": "10.0.0.86",
-            "provider": "Oracle Cloud Infrastructure",
-            "region": "uk-london-1",
-            "port": 3002,
-            "status": if mac_ok { "active" } else { "offline" },
-            "trafficShare": if mac_ok { "100% (Normal Active)" } else { "0% (Failed Over)" },
-            "latencyMs": mac_lat,
-            "rxPackets": rx_pkts,
-            "txPackets": tx_pkts,
-            "routePath": "Internet ➔ Edge Gateway (OCI UK) ➔ Nginx Upstream ➔ my-mac :3002"
-        },
-        {
-            "priority": 2,
-            "role": "Failsafe Standby Slot 1",
-            "nodeId": "cos",
-            "label": "container-of-souls (Failsafe 1)",
-            "ip": "129.154.32.125",
-            "internalIp": "10.0.0.195",
-            "provider": "Oracle Cloud Infrastructure",
-            "region": "uk-london-1",
-            "port": 9100,
-            "status": if cos_ok { "standby_ready" } else { "offline" },
-            "trafficShare": if !mac_ok && cos_ok { "100% (Active Failover)" } else { "0% (Hot Standby)" },
-            "latencyMs": cos_lat,
-            "rxPackets": (rx_pkts as f64 * 0.025) as u64,
-            "txPackets": (tx_pkts as f64 * 0.024) as u64,
-            "routePath": "Internet ➔ Edge Gateway (OCI UK) ➔ Nginx Upstream ➔ VCN Tunnel :9100 ➔ cos :3002"
-        },
-        {
-            "priority": 3,
-            "role": "Failsafe Standby Slot 2",
-            "nodeId": "pro",
-            "label": "prometheus (Failsafe 2)",
-            "ip": "35.208.86.56",
-            "internalIp": "35.208.86.56",
-            "provider": "Google Cloud Platform",
-            "region": "us-central1-a",
-            "port": 9101,
-            "status": if pro_ok { "standby_ready" } else { "offline" },
-            "trafficShare": if !mac_ok && !cos_ok && pro_ok { "100% (Cascaded Failover)" } else { "0% (Hot Standby)" },
-            "latencyMs": pro_lat,
-            "rxPackets": (rx_pkts as f64 * 0.018) as u64,
-            "txPackets": (tx_pkts as f64 * 0.017) as u64,
-            "routePath": "Internet ➔ Edge Gateway (OCI UK) ➔ Nginx Upstream ➔ Multi-Cloud Tunnel :9101 ➔ pro :3002"
-        }
-    ]);
+    // Real Quorum candidates, elected leader & recent vote records
+    let (candidates, all_clouds_dark) = crate::quorum::collect_candidates(&state, None).await;
+    let term = state
+        .quorum
+        .current_term
+        .load(std::sync::atomic::Ordering::SeqCst);
+    let leader_lease = {
+        let leases = state.quorum.leases.read().await;
+        leases.get("cluster_leader").cloned()
+    };
+    let latest_election = {
+        let elections = state.quorum.recent_elections.read().await;
+        elections.last().cloned()
+    };
+    let ws_sessions_online = state.fleet.sessions.read().await.len();
+    let leader_id = leader_lease
+        .as_ref()
+        .map(|l| l.leader_id.clone())
+        .unwrap_or_else(|| state.config.node_name.clone());
 
-    let nodes = serde_json::json!([
-        {
-            "id": "my-mac",
-            "name": "my-mac",
-            "label": "Oracle Edge Node",
-            "cloud": "Oracle Cloud Infrastructure (OCI)",
-            "region": "uk-london-1",
-            "ip": "68.233.115.138",
-            "internalIp": "10.0.0.86",
-            "role": "Priority 1: Active Ingress Core",
-            "status": if mac_ok { "online" } else { "degraded" },
-            "swarmStatus": if mac_ok { "serving" } else { "offline" },
-            "latencyMs": mac_lat
-        },
-        {
-            "id": "cos",
-            "name": "container-of-souls",
-            "label": "Oracle Compute Node",
-            "cloud": "Oracle Cloud Infrastructure (OCI)",
-            "region": "uk-london-1",
-            "ip": "129.154.32.125",
-            "internalIp": "10.0.0.195",
-            "role": "Priority 2: High-Availability Failsafe",
-            "status": if cos_ok { "online" } else { "unreachable" },
-            "swarmStatus": if cos_ok { "standby_ready" } else { "offline" },
-            "latencyMs": cos_lat
-        },
-        {
-            "id": "pro",
-            "name": "prometheus",
-            "label": "GCP Auxiliary Node",
-            "cloud": "Google Cloud Platform (GCP)",
-            "region": "us-central1-a",
-            "ip": "35.208.86.56",
-            "internalIp": "35.208.86.56",
-            "role": "Priority 3: Multi-Cloud Auxiliary & Game Host",
-            "status": if pro_ok { "online" } else { "unreachable" },
-            "swarmStatus": if pro_ok { "standby_ready" } else { "offline" },
-            "latencyMs": pro_lat
-        }
-    ]);
+    let routes: Vec<serde_json::Value> = candidates
+        .iter()
+        .enumerate()
+        .map(|(idx, c)| {
+            let is_leader = c.node_id == leader_id;
+            serde_json::json!({
+                "priority": idx + 1,
+                "nodeId": c.node_id,
+                "label": c.node_id,
+                "tier": format!("{:?}", c.tier),
+                "arch": c.arch,
+                "status": if c.online { if is_leader { "leader" } else { "online" } } else { "offline" },
+                "isLeader": is_leader,
+                "fitnessPct": c.fitness_pct,
+                "cpuUsagePct": c.cpu_usage_pct,
+                "ramUsedPct": c.ram_used_pct,
+                "dbEpoch": c.db_epoch,
+                "trafficShare": if !c.online {
+                    "0% (Offline)"
+                } else if is_leader {
+                    "Leader (Reads + Writes)"
+                } else {
+                    "Follower (Reads + Forward Writes)"
+                },
+                "routePath": format!(
+                    "Client -> Nginx least_conn -> {} ({})",
+                    c.node_id,
+                    if is_leader { "Elected Leader" } else { "CloudPeer" }
+                )
+            })
+        })
+        .collect();
+
+    let cascade_names: Vec<String> = candidates
+        .iter()
+        .filter(|c| c.online)
+        .map(|c| {
+            if c.node_id == leader_id {
+                format!("{} (Leader)", c.node_id)
+            } else {
+                c.node_id.clone()
+            }
+        })
+        .collect();
 
     Json(serde_json::json!({
         "success": true,
@@ -914,13 +911,33 @@ pub async fn get_cluster_traffic() -> impl IntoResponse {
             "bandwidthHuman": bandwidth_human,
             "sockets": sock_stats
         },
+        "load": {
+            "totalUsers": total_users,
+            "activeVisitors5m": active_visitors_5m,
+            "requests1m": requests_1m,
+            "wsSessionsOnline": ws_sessions_online,
+            "localNode": state.config.node_name
+        },
+        "quorum": {
+            "term": term,
+            "leaderId": leader_id,
+            "leaderLease": leader_lease,
+            "allCloudsDark": all_clouds_dark,
+            "latestElection": latest_election,
+            "onlinePeers": candidates.iter().filter(|c| c.online).count(),
+            "totalPeers": candidates.len()
+        },
+        "loadBalancing": {
+            "strategy": "Nginx least_conn + Leader-Forwarded Writes",
+            "activePeers": candidates.iter().filter(|c| c.online).count(),
+            "totalPeers": candidates.len()
+        },
         "routes": routes,
-        "nodes": nodes,
+        "nodes": routes,
         "dbSync": {
-            "status": "synchronized",
-            "cascadePath": "my-mac (P1) ➔ cos (P2) ➔ pro (P3)",
-            "sizeBytes": 3153920,
-            "intervalMinutes": 30
+            "status": if all_clouds_dark { "degraded" } else { "synchronized" },
+            "cascadePath": if cascade_names.is_empty() { state.config.node_name.clone() } else { cascade_names.join(" -> ") },
+            "sizeBytes": db_size_bytes
         }
     }))
 }
