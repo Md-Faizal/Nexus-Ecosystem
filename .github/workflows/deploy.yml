@@ -539,8 +539,15 @@ jobs:
           NODE_ROLE=peer docker compose up -d --no-build --force-recreate --remove-orphans
 
           # Health Gate + Automatic Blue/Green Rollback
-          sleep 4
-          if ! curl -sf http://127.0.0.1:3002/api/maintenance-status >/dev/null; then
+          HEALTH_OK=0
+          for i in 1 2 3 4 5; do
+            sleep 3
+            if curl -sf http://127.0.0.1:3002/healthz >/dev/null; then
+              HEALTH_OK=1
+              break
+            fi
+          done
+          if [ "\$HEALTH_OK" != "1" ]; then
             echo "❌ Health check failed on $PEER — rolling back to personal-site-rust.prev..."
             if [ -f "\$TARGET_DIR/personal-site-rust.prev" ]; then
               mv -f "\$TARGET_DIR/personal-site-rust.prev" "\$TARGET_DIR/personal-site-rust"
