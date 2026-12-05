@@ -22,6 +22,7 @@ import {
   X,
   Shield,
   Layers,
+  Plus,
 } from 'lucide-react';
 
 export default function FleetMeshSection() {
@@ -35,6 +36,17 @@ export default function FleetMeshSection() {
   const [aiResponses, setAiResponses] = useState([]);
   const [isGenerating, setIsGenerating] = useState(false);
   const [featureModalNode, setFeatureModalNode] = useState(null);
+  const [showProvisionModal, setShowProvisionModal] = useState(false);
+  const [provHost, setProvHost] = useState('');
+  const [provPort, setProvPort] = useState('22');
+  const [provUser, setProvUser] = useState('ubuntu');
+  const [provAuthType, setProvAuthType] = useState('key');
+  const [provSshKey, setProvSshKey] = useState('');
+  const [provPassword, setProvPassword] = useState('');
+  const [provCfToken, setProvCfToken] = useState('');
+  const [provDeployCore, setProvDeployCore] = useState(true);
+  const [provLoading, setProvLoading] = useState(false);
+  const [provResult, setProvResult] = useState(null);
 
   const getAuthHeaders = () => {
     const token = localStorage.getItem('nexus_auth_token') || localStorage.getItem('admin_token') || '';
@@ -71,6 +83,52 @@ export default function FleetMeshSection() {
     navigator.clipboard.writeText(text);
     setCopiedOs(os);
     setTimeout(() => setCopiedOs(null), 2000);
+  };
+
+  const handleProvisionNode = async (e) => {
+    e.preventDefault();
+    if (!provHost.trim()) return;
+    setProvLoading(true);
+    setProvResult(null);
+    try {
+      const res = await fetch('/api/fleet/provision-node', {
+        method: 'POST',
+        headers: {
+          ...getAuthHeaders(),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          host: provHost.trim(),
+          port: parseInt(provPort, 10) || 22,
+          user: provUser.trim() || 'ubuntu',
+          ssh_key: provAuthType === 'key' && provSshKey.trim() ? provSshKey.trim() : null,
+          password: provAuthType === 'password' && provPassword ? provPassword : null,
+          cf_tunnel_token: provCfToken.trim() ? provCfToken.trim() : null,
+          deploy_core: provDeployCore,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.status === 'ok') {
+        setProvResult({
+          ok: true,
+          message: `Node ${provHost.trim()} provisioned! It will join the mesh within seconds.`,
+          stdout: data.stdout || '',
+        });
+        setProvSshKey('');
+        setProvPassword('');
+        setTimeout(fetchNodes, 2500);
+      } else {
+        setProvResult({
+          ok: false,
+          message: data.error || data.stderr || 'Provisioning failed',
+          stdout: data.stderr || data.stdout || '',
+        });
+      }
+    } catch (err) {
+      setProvResult({ ok: false, message: err.message || 'Network error' });
+    } finally {
+      setProvLoading(false);
+    }
   };
 
   const handleDispatchCommand = async (nodeId, action, args = []) => {
@@ -261,13 +319,25 @@ export default function FleetMeshSection() {
           </div>
         </div>
 
-        <button
-          onClick={fetchNodes}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-neutral-300 transition-all cursor-pointer"
-        >
-          <RefreshCw className="w-3.5 h-3.5" />
-          <span>Refresh</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => {
+              setProvResult(null);
+              setShowProvisionModal(true);
+            }}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#89ff00]/15 hover:bg-[#89ff00]/25 border border-[#89ff00]/40 text-xs font-semibold text-[#89ff00] transition-all cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Add Bare-Metal VM</span>
+          </button>
+          <button
+            onClick={fetchNodes}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-neutral-300 transition-all cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Refresh</span>
+          </button>
+        </div>
       </div>
 
       {loading && nodes.length === 0 ? (
@@ -681,6 +751,167 @@ export default function FleetMeshSection() {
                   );
                 })}
               </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ─── 1-CLICK BARE-METAL VM PROVISIONING MODAL ─────────────────────────── */}
+      <AnimatePresence>
+        {showProvisionModal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md"
+          >
+            <motion.div
+              initial={{ scale: 0.95 }}
+              animate={{ scale: 1 }}
+              exit={{ scale: 0.95 }}
+              className="w-full max-w-lg rounded-3xl p-6 bg-[#16171b] border border-white/10 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto"
+            >
+              <div className="flex items-center justify-between pb-3 border-b border-white/10">
+                <div className="flex items-center gap-2">
+                  <Server className="w-4 h-4 text-[#89ff00]" />
+                  <h3 className="font-bold text-white text-sm">
+                    1-Click Add Bare-Metal VM to Nexus Capacity
+                  </h3>
+                </div>
+                <button
+                  onClick={() => setShowProvisionModal(false)}
+                  className="p-1 rounded-lg bg-white/5 text-neutral-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <p className="text-xs text-neutral-400">
+                Connects once over SSH to install Docker, Nginx, Cloudflared, and the Nexus Agent, syncs live cluster state, and optionally starts a Core Hub replica. Credentials are ephemeral and never stored.
+              </p>
+
+              <form onSubmit={handleProvisionNode} className="space-y-3">
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="col-span-2">
+                    <label className="block text-[11px] text-neutral-400 mb-1">Host / IP Address</label>
+                    <input
+                      type="text"
+                      required
+                      value={provHost}
+                      onChange={(e) => setProvHost(e.target.value)}
+                      placeholder="192.168.1.50 or vm.example.com"
+                      className="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-xs text-white focus:border-[#89ff00]/50 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-neutral-400 mb-1">SSH Port</label>
+                    <input
+                      type="number"
+                      value={provPort}
+                      onChange={(e) => setProvPort(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-xs text-white focus:border-[#89ff00]/50 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] text-neutral-400 mb-1">SSH Username</label>
+                  <input
+                    type="text"
+                    required
+                    value={provUser}
+                    onChange={(e) => setProvUser(e.target.value)}
+                    placeholder="ubuntu"
+                    className="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-xs text-white focus:border-[#89ff00]/50 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] text-neutral-400 mb-1">SSH Authentication</label>
+                  <div className="flex gap-2 mb-2">
+                    <button
+                      type="button"
+                      onClick={() => setProvAuthType('key')}
+                      className={`flex-1 py-1.5 rounded-lg text-xs font-medium border cursor-pointer ${provAuthType === 'key' ? 'bg-[#89ff00]/15 border-[#89ff00]/40 text-[#89ff00]' : 'bg-white/5 border-white/10 text-neutral-400'}`}
+                    >
+                      SSH Private Key
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setProvAuthType('password')}
+                      className={`flex-1 py-1.5 rounded-lg text-xs font-medium border cursor-pointer ${provAuthType === 'password' ? 'bg-[#89ff00]/15 border-[#89ff00]/40 text-[#89ff00]' : 'bg-white/5 border-white/10 text-neutral-400'}`}
+                    >
+                      SSH Password
+                    </button>
+                  </div>
+                  {provAuthType === 'key' ? (
+                    <textarea
+                      rows={3}
+                      value={provSshKey}
+                      onChange={(e) => setProvSshKey(e.target.value)}
+                      placeholder="-----BEGIN OPENSSH PRIVATE KEY----- (leave blank if hub SSH key is already authorized)"
+                      className="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-[11px] font-mono text-white focus:border-[#89ff00]/50 focus:outline-none"
+                    />
+                  ) : (
+                    <input
+                      type="password"
+                      value={provPassword}
+                      onChange={(e) => setProvPassword(e.target.value)}
+                      placeholder="SSH password (requires sshpass on hub)"
+                      className="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-xs text-white focus:border-[#89ff00]/50 focus:outline-none"
+                    />
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-[11px] text-neutral-400 mb-1">Cloudflare Tunnel Token (Optional, for HA Edge Ingress)</label>
+                  <input
+                    type="password"
+                    value={provCfToken}
+                    onChange={(e) => setProvCfToken(e.target.value)}
+                    placeholder="eyJhIjoi..."
+                    className="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-xs text-white focus:border-[#89ff00]/50 focus:outline-none"
+                  />
+                </div>
+
+                <label className="flex items-center gap-2 text-xs text-neutral-300 cursor-pointer pt-1">
+                  <input
+                    type="checkbox"
+                    checked={provDeployCore}
+                    onChange={(e) => setProvDeployCore(e.target.checked)}
+                    className="rounded border-white/20 bg-black/40 accent-[#89ff00]"
+                  />
+                  <span>Deploy Core Hub Replica (immediately scales user concurrency)</span>
+                </label>
+
+                {provResult && (
+                  <div className={`p-3 rounded-xl border text-xs ${provResult.ok ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : 'bg-red-500/10 border-red-500/30 text-red-300'}`}>
+                    <div className="font-semibold">{provResult.message}</div>
+                    {provResult.stdout && (
+                      <pre className="mt-2 text-[10px] font-mono whitespace-pre-wrap max-h-32 overflow-y-auto opacity-80">
+                        {provResult.stdout}
+                      </pre>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowProvisionModal(false)}
+                    className="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-xs text-neutral-300 cursor-pointer"
+                  >
+                    Close
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={provLoading}
+                    className="px-4 py-2 rounded-xl bg-[#89ff00] hover:bg-[#9eff2e] text-black font-bold text-xs disabled:opacity-50 cursor-pointer"
+                  >
+                    {provLoading ? 'Provisioning VM...' : 'Provision & Join Mesh'}
+                  </button>
+                </div>
+              </form>
             </motion.div>
           </motion.div>
         )}

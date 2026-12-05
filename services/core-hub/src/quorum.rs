@@ -597,6 +597,7 @@ mod tests {
             node_role: node_role.into(),
             node_name: node_name.into(),
             peer_endpoints: vec![],
+            bootstrap_hub_url: String::new(),
         };
 
         let db = db::open_database(&db_path).unwrap();

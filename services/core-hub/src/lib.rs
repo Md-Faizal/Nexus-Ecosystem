@@ -31,7 +31,42 @@ pub async fn run_server(config: AppConfig) -> Result<(), Box<dyn std::error::Err
     info!("Static SPA path: {:?}", config.static_dir);
     info!("Public path: {:?}", config.public_dir);
 
-    let db = open_database(&config.db_path)?;
+    let mut db = open_database(&config.db_path)?;
+
+    // Startup SQLite snapshot bootstrap for brand-new bare-metal nodes
+    if !config.bootstrap_hub_url.trim().is_empty() {
+        let user_count: i64 = {
+            let conn = db.lock().await;
+            conn.query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0)).unwrap_or(0)
+        };
+        if user_count == 0 {
+            let snap_url = format!(
+                "{}/api/snapshot/messages.db",
+                config.bootstrap_hub_url.trim_end_matches('/')
+            );
+            info!("Local DB has 0 users; pulling bootstrap snapshot from {}", snap_url);
+            if let Ok(cli) = reqwest::Client::builder().timeout(std::time::Duration::from_secs(15)).build() {
+                let mut req = cli.get(&snap_url);
+                if !config.admin_pin.is_empty() {
+                    req = req.header("x-admin-pin", &config.admin_pin);
+                }
+                if let Ok(resp) = req.send().await {
+                    if resp.status().is_success() {
+                        if let Ok(bytes) = resp.bytes().await {
+                            if bytes.starts_with(b"SQLite format 3") {
+                                drop(db);
+                                if std::fs::write(&config.db_path, &bytes).is_ok() {
+                                    info!("Bootstrap SQLite snapshot restored ({} bytes)", bytes.len());
+                                }
+                                db = open_database(&config.db_path)?;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     let jwt_secret = db::resolve_jwt_secret(&db, &config).await;
     let quorum = Arc::new(quorum::QuorumState::new());
     quorum.load_persisted_leases(&db).await;
@@ -96,6 +131,7 @@ pub async fn run_server(config: AppConfig) -> Result<(), Box<dyn std::error::Err
         .route("/oci-allocator/send-mail", post(routes::health_api::send_oci_digest))
         .route("/fleet/nodes", get(routes::mesh_api::list_nodes))
         .route("/fleet/purge-dummy", post(routes::mesh_api::purge_dummy_fleet_data))
+        .route("/fleet/provision-node", post(routes::mesh_api::provision_bare_metal_node))
         .route("/fleet/telemetry/bedrock", get(routes::health_api::get_bedrock_telemetry))
         .route("/fleet/nodes/:id/command", post(routes::mesh_api::dispatch_command))
         .route("/fleet/nodes/:id/features", post(routes::mesh_api::update_node_features))

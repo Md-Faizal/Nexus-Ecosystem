@@ -1202,24 +1202,75 @@ echo "=== Installing Nexus Fleet Agent ($OS-$ARCH_TAG) ==="
 echo "Downloading binary from $BIN_URL..."
 
 if [ "$(id -u)" -eq 0 ]; then
-  # 1. Ensure Docker is installed on blank Linux VMs
+  # 1. Ensure Docker & Nginx are installed on blank Linux VMs
   if ! command -v docker >/dev/null 2>&1 && [ "$OS" = "linux" ]; then
     echo "Installing Docker Engine for Storefront containers..."
     curl -fsSL https://get.docker.com | sh || true
     systemctl enable --now docker 2>/dev/null || true
   fi
+  if ! command -v nginx >/dev/null 2>&1 && [ "$OS" = "linux" ] && command -v apt-get >/dev/null 2>&1; then
+    echo "Installing Nginx reverse proxy..."
+    apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nginx curl >/dev/null || true
+    systemctl enable --now nginx 2>/dev/null || true
+  fi
 
-  # 2. Ensure cloudflared is installed for $0 dynamic ingress/failover
+  # 2. Configure single-port :80 Nginx reverse proxy if not already configured
+  if command -v nginx >/dev/null 2>&1 && [ ! -f /etc/nginx/sites-available/faizal.uk ]; then
+    mkdir -p /etc/nginx/conf.d /etc/nginx/sites-available /etc/nginx/sites-enabled
+    touch /etc/nginx/conf.d/nexus-peers.inc
+    cat << 'NGX' > /etc/nginx/sites-available/faizal.uk
+server {
+    listen 80 default_server;
+    listen [::]:80 default_server;
+    server_name _;
+    location /api/mesh/ws {
+        proxy_pass http://127.0.0.1:3002;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_read_timeout 3600s;
+    }
+    location / {
+        proxy_pass http://127.0.0.1:3002;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+}
+NGX
+    ln -sf /etc/nginx/sites-available/faizal.uk /etc/nginx/sites-enabled/faizal.uk
+    rm -f /etc/nginx/sites-enabled/default
+    nginx -t && systemctl reload nginx 2>/dev/null || true
+  fi
+
+  # 3. Ensure cloudflared is installed & optionally join HA tunnel
   if ! command -v cloudflared >/dev/null 2>&1 && [ "$OS" = "linux" ]; then
     echo "Installing cloudflared ($ARCH_TAG)..."
     curl -fsSL "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${ARCH_TAG}" -o /usr/local/bin/cloudflared && chmod +x /usr/local/bin/cloudflared || true
   fi
-  if [ -n "${CF_TUNNEL_TOKEN:-}" ] && command -v cloudflared >/dev/null 2>&1; then
-    cloudflared service install "$CF_TUNNEL_TOKEN" 2>/dev/null || true
-    systemctl enable --now cloudflared 2>/dev/null || true
+  if [ -n "${CF_TUNNEL_TOKEN:-}" ] && command -v docker >/dev/null 2>&1; then
+    docker rm -f cloudflared 2>/dev/null || true
+    docker run -d --name cloudflared --restart unless-stopped --network host cloudflare/cloudflared:latest tunnel --no-autoupdate run --token "$CF_TUNNEL_TOKEN" || true
   fi
 
-  # 3. Install Nexus Fleet Agent + CLI
+  # 4. Seed .env for Core Hub container if BOOTSTRAP_HUB_URL / JWT_SECRET provided
+  STACK_DIR="/home/ubuntu/stack/apps/personal-site"
+  mkdir -p "$STACK_DIR/backend" "$STACK_DIR/public"
+  if [ ! -f "$STACK_DIR/.env" ]; then
+    cat << ENVF > "$STACK_DIR/.env"
+NODE_NAME=$(hostname)
+NODE_ROLE=peer
+NODE_TIER=cloud
+PORT=3002
+ADMIN_PIN=${ADMIN_PIN:-2004}
+JWT_SECRET=${JWT_SECRET:-}
+BOOTSTRAP_HUB_URL=${BOOTSTRAP_HUB_URL:-$HUB_URL}
+ENVF
+  fi
+
+  # 5. Install Nexus Fleet Agent + CLI
   INSTALL_DIR="/usr/local/bin"
   mkdir -p "$INSTALL_DIR"
   curl -fsSL "$BIN_URL" -o "$INSTALL_DIR/nexus-agent"
@@ -1227,7 +1278,7 @@ if [ "$(id -u)" -eq 0 ]; then
   ln -sf "$INSTALL_DIR/nexus-agent" "$INSTALL_DIR/nexus"
   ln -sf "$INSTALL_DIR/nexus-agent" "$INSTALL_DIR/nx"
   "$INSTALL_DIR/nexus" service install || "$INSTALL_DIR/nexus" run || true
-  echo "Nexus Agent (+ Docker + cloudflared) installed and running!"
+  echo "Nexus Agent (+ Docker + Nginx + cloudflared) installed and running!"
 else
   INSTALL_DIR="$HOME/.local/bin"
   mkdir -p "$INSTALL_DIR"
@@ -1722,4 +1773,153 @@ pub async fn purge_dummy_fleet_data(State(state): State<SharedState>) -> impl In
         "deleted_nodes": deleted_nodes,
         "deleted_users": deleted_users
     }))
+}
+
+#[derive(Deserialize)]
+pub struct ProvisionNodePayload {
+    pub host: String,
+    #[serde(default = "default_ssh_port")]
+    pub port: u16,
+    #[serde(default = "default_ssh_user")]
+    pub user: String,
+    pub ssh_key: Option<String>,
+    pub password: Option<String>,
+    pub cf_tunnel_token: Option<String>,
+    #[serde(default = "default_true")]
+    pub deploy_core: bool,
+}
+
+fn default_ssh_port() -> u16 {
+    22
+}
+fn default_ssh_user() -> String {
+    "ubuntu".into()
+}
+fn default_true() -> bool {
+    true
+}
+
+/// 1-Click Bare-Metal VM Provisioner: connects via ephemeral SSH credentials (never persisted),
+/// runs /install.sh (Docker + Nginx + cloudflared + nexus-agent), and optionally pulls & starts core-hub.
+pub async fn provision_bare_metal_node(
+    State(state): State<SharedState>,
+    Json(payload): Json<ProvisionNodePayload>,
+) -> impl IntoResponse {
+    let host = payload.host.trim().to_string();
+    let user = payload.user.trim().to_string();
+    if host.is_empty() || user.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "success": false, "error": "host and user are required" })),
+        )
+            .into_response();
+    }
+
+    let jwt_hex = hex::encode(&state.jwt_secret);
+    let admin_pin = state.config.admin_pin.clone();
+    let cf_tok = payload.cf_tunnel_token.unwrap_or_default();
+    let deploy_core = payload.deploy_core;
+    let port_str = payload.port.to_string();
+    let target = format!("{}@{}", user, host);
+
+    let remote_cmd = format!(
+        "curl -fsSL https://faizal.uk/install.sh | sudo CF_TUNNEL_TOKEN='{}' JWT_SECRET='{}' ADMIN_PIN='{}' BOOTSTRAP_HUB_URL='https://faizal.uk' bash{}",
+        cf_tok.replace('\'', ""),
+        jwt_hex,
+        admin_pin.replace('\'', ""),
+        if deploy_core {
+            " && sudo docker pull ghcr.io/md-faizal/personal-site-rust:latest && (sudo docker rm -f personal-site-rust 2>/dev/null || true) && sudo docker run -d --name personal-site-rust --restart unless-stopped --network host --env-file /home/ubuntu/stack/apps/personal-site/.env -v /home/ubuntu/stack/apps/personal-site/backend:/app/backend -e DB_PATH=/app/backend/messages.db ghcr.io/md-faizal/personal-site-rust:latest"
+        } else {
+            ""
+        }
+    );
+
+    let ssh_key = payload.ssh_key.clone();
+    let password = payload.password.clone();
+
+    let res = tokio::task::spawn_blocking(move || -> Result<String, String> {
+        let mut key_path: Option<std::path::PathBuf> = None;
+        if let Some(ref k) = ssh_key {
+            if !k.trim().is_empty() {
+                let kp = std::env::temp_dir().join(format!("nexus_prov_{}", uuid::Uuid::new_v4().simple()));
+                std::fs::write(&kp, format!("{}\n", k.trim())).map_err(|e| e.to_string())?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = std::fs::set_permissions(&kp, std::fs::Permissions::from_mode(0o600));
+                }
+                key_path = Some(kp);
+            }
+        }
+
+        let output = if let Some(ref kp) = key_path {
+            std::process::Command::new("ssh")
+                .args([
+                    "-o", "StrictHostKeyChecking=no",
+                    "-o", "ConnectTimeout=15",
+                    "-p", &port_str,
+                    "-i", kp.to_str().unwrap_or(""),
+                    &target,
+                    &remote_cmd,
+                ])
+                .output()
+        } else if let Some(ref pw) = password {
+            std::process::Command::new("sshpass")
+                .args([
+                    "-p", pw,
+                    "ssh",
+                    "-o", "StrictHostKeyChecking=no",
+                    "-o", "ConnectTimeout=15",
+                    "-p", &port_str,
+                    &target,
+                    &remote_cmd,
+                ])
+                .output()
+        } else {
+            std::process::Command::new("ssh")
+                .args([
+                    "-o", "StrictHostKeyChecking=no",
+                    "-o", "BatchMode=yes",
+                    "-o", "ConnectTimeout=15",
+                    "-p", &port_str,
+                    &target,
+                    &remote_cmd,
+                ])
+                .output()
+        };
+
+        if let Some(kp) = key_path {
+            let _ = std::fs::remove_file(kp);
+        }
+
+        match output {
+            Ok(o) if o.status.success() => Ok(String::from_utf8_lossy(&o.stdout).to_string()),
+            Ok(o) => Err(format!(
+                "SSH exit {:?}: {}",
+                o.status.code(),
+                String::from_utf8_lossy(&o.stderr)
+            )),
+            Err(e) => Err(format!("Failed to launch ssh/sshpass: {}", e)),
+        }
+    })
+    .await;
+
+    match res {
+        Ok(Ok(stdout)) => Json(serde_json::json!({
+            "success": true,
+            "message": format!("Node {} provisioned and joined Nexus Fleet!", host),
+            "output": stdout
+        }))
+        .into_response(),
+        Ok(Err(err)) => (
+            StatusCode::BAD_GATEWAY,
+            Json(serde_json::json!({ "success": false, "error": err })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "success": false, "error": e.to_string() })),
+        )
+            .into_response(),
+    }
 }

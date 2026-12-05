@@ -25,6 +25,7 @@ pub struct AppConfig {
     pub node_role: String,
     pub node_name: String,
     pub peer_endpoints: Vec<(String, String)>,
+    pub bootstrap_hub_url: String,
 }
 
 impl AppConfig {
@@ -146,6 +147,7 @@ impl AppConfig {
             node_role,
             node_name,
             peer_endpoints,
+            bootstrap_hub_url: std::env::var("BOOTSTRAP_HUB_URL").unwrap_or_default(),
         }
     }
 }

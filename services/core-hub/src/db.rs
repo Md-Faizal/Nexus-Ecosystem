@@ -867,7 +867,7 @@ fn seed_store_apps(conn: &Connection) -> Result<()> {
             "Personal Site & Nexus Core Hub",
             "Portfolio, Nexus Central Auth IdP, Fleet Control Plane, and Admin Console.",
             "core",
-            "ghcr.io/fazztronic/personal-site-rust:latest",
+            "ghcr.io/md-faizal/personal-site-rust:latest",
             r#"["x86_64"]"#,
             r#"[{"host_port":3002,"container_port":3002,"protocol":"http","public_tunnel":true}]"#,
             r#"["messages.db","cluster_hub.db"]"#,

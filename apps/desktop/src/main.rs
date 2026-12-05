@@ -248,6 +248,27 @@ enum Commands {
         #[command(subcommand)]
         action: QuorumCommands,
     },
+
+    /// 1-Click Bare-Metal VM Provisioning: install Docker, Nginx, Cloudflared, Nexus Agent & Core Hub replica
+    Provision {
+        /// SSH target (e.g. ubuntu@192.168.1.50 or 192.168.1.50)
+        target: String,
+        /// SSH port
+        #[arg(long, default_value_t = 22)]
+        port: u16,
+        /// Optional SSH private key path
+        #[arg(short = 'i', long)]
+        identity_file: Option<String>,
+        /// Optional SSH password (ephemeral, never stored)
+        #[arg(long)]
+        password: Option<String>,
+        /// Optional Cloudflare Tunnel token for HA ingress
+        #[arg(long)]
+        cf_token: Option<String>,
+        /// Skip deploying Core Hub replica (only join as compute/edge agent)
+        #[arg(long)]
+        no_core: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -914,6 +935,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         Some(Commands::Quorum { action }) => {
             handle_quorum_command(&primary_hub, admin_pin.as_deref(), action).await?;
+        }
+
+        Some(Commands::Provision { target, port, identity_file, password, cf_token, no_core }) => {
+            handle_provision_command(
+                &primary_hub,
+                admin_pin.as_deref(),
+                target,
+                port,
+                identity_file,
+                password,
+                cf_token,
+                !no_core,
+            )
+            .await?;
         }
 
         Some(Commands::Service { action }) => match action {
@@ -2126,6 +2161,65 @@ async fn handle_quorum_command(
                 println!("{}", serde_json::to_string_pretty(&res.json::<serde_json::Value>().await?)?);
             }
         }
+    }
+    Ok(())
+}
+
+async fn handle_provision_command(
+    hub_url: &str,
+    admin_pin: Option<&str>,
+    target: String,
+    port: u16,
+    identity_file: Option<String>,
+    password: Option<String>,
+    cf_token: Option<String>,
+    deploy_core: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let base = modules::store_runner::hub_http_base(hub_url);
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(300))
+        .build()?;
+    let mut req = client.post(format!("{}/api/fleet/provision-node", base));
+    if let Some(pin) = admin_pin {
+        if !pin.is_empty() {
+            req = req.header("Authorization", pin);
+        }
+    }
+
+    let (user, host) = if let Some((u, h)) = target.split_once('@') {
+        (u.to_string(), h.to_string())
+    } else {
+        ("ubuntu".to_string(), target)
+    };
+
+    let ssh_key = if let Some(path) = identity_file {
+        Some(std::fs::read_to_string(&path)?)
+    } else {
+        None
+    };
+
+    println!(
+        "Provisioning bare-metal node {}@{} (port {}, deploy_core={})...",
+        user, host, port, deploy_core
+    );
+    let res = req
+        .json(&serde_json::json!({
+            "host": host,
+            "port": port,
+            "user": user,
+            "ssh_key": ssh_key,
+            "password": password,
+            "cf_tunnel_token": cf_token,
+            "deploy_core": deploy_core,
+        }))
+        .send()
+        .await?;
+
+    let status = res.status();
+    let val: serde_json::Value = res.json().await?;
+    println!("{}", serde_json::to_string_pretty(&val)?);
+    if !status.is_success() {
+        return Err(format!("Provisioning failed with HTTP {}", status).into());
     }
     Ok(())
 }
