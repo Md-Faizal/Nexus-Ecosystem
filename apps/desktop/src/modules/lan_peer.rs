@@ -75,7 +75,7 @@ pub async fn start_lan_peer_server(
 
     let app = Router::new()
         .route("/lan/info", get(lan_info))
-        .route("/api/health", get(lan_health))
+        .route("/healthz", get(lan_health))
         .route("/api/stats", get(lan_stats))
         .route("/api/fleet/nodes", get(lan_nodes))
         .route("/api/services", get(lan_services))
@@ -105,7 +105,12 @@ pub async fn start_lan_peer_server(
 }
 
 async fn lan_health() -> Json<serde_json::Value> {
-    Json(serde_json::json!({ "status": "ok", "mode": "local_lan" }))
+    Json(serde_json::json!({
+        "status": "healthy",
+        "healthy": true,
+        "service": "nexus-agent",
+        "mode": "local_lan"
+    }))
 }
 
 async fn lan_info(State(st): State<Arc<LanPeerState>>) -> Json<serde_json::Value> {

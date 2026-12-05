@@ -345,7 +345,7 @@ async fn main() {
             standby_port: 3004,
             active_slot: "blue".into(),
             standby_slot: "green".into(),
-            health_path: "/api/health".into(),
+            health_path: "/healthz".into(),
             nginx_upstream_conf: "/etc/nginx/conf.d/upstream_macos.conf".into(),
             compose_file: "/home/ubuntu/MacOS-Production/docker-compose.yml".into(),
             container_prefix: "macos-server".into(),

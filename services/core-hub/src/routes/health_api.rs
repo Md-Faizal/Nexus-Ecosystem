@@ -66,7 +66,9 @@ pub async fn healthz_probe(State(state): State<SharedState>) -> impl IntoRespons
     (
         status,
         Json(serde_json::json!({
+            "status": if overloaded { "degraded" } else { "healthy" },
             "healthy": !overloaded,
+            "service": "core-hub",
             "node": state.config.node_name,
             "ram_used_pct": mem_pct,
             "load_1m": load_avg
