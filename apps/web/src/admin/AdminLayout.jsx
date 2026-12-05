@@ -31,6 +31,7 @@ export default function AdminLayout({
   onOpenReportPreview,
   inboxCount = 0,
   projectCount = 0,
+  cluster = {},
   children
 }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);

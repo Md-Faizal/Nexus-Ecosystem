@@ -628,6 +628,7 @@ export default function Admin({ onExit }) {
       onOpenReportPreview={handleOpenReportPreview}
       inboxCount={messages.length}
       projectCount={projects.length}
+      cluster={cluster}
     >
       <ToastNotification toast={toast} onClose={() => setToast(null)} />
 
