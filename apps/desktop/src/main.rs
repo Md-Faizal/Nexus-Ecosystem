@@ -1942,6 +1942,23 @@ async fn handle_store_command(
                     ep
                 );
                 println!("    \x1b[90m{}\x1b[0m", name);
+                if let Some(installs) = a["installations"].as_array() {
+                    for inst in installs {
+                        let nid = inst["node_id"].as_str().unwrap_or("unknown");
+                        let iver = inst["installed_version"].as_str().unwrap_or("latest");
+                        let cstatus = inst["container_status"].as_str().unwrap_or("installed");
+                        let iep = inst["last_synced_epoch"].as_u64().unwrap_or(0);
+                        let upd = if iver != ver {
+                            format!(" \x1b[1;33m(UPDATE AVAILABLE -> v{})\x1b[0m", ver)
+                        } else {
+                            " \x1b[32m(up-to-date)\x1b[0m".to_string()
+                        };
+                        println!(
+                            "      ↳ Node: \x1b[1m{:<18}\x1b[0m | v{}{} | status: {} | epoch: {}",
+                            nid, iver, upd, cstatus, iep
+                        );
+                    }
+                }
             }
         }
         StoreCommands::Install { app_id, node, no_start } => {

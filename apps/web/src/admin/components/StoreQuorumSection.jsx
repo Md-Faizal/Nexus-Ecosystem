@@ -513,6 +513,168 @@ export default function StoreQuorumSection({ fetchWithAuth, showToast }) {
         )}
       </div>
 
+      {/* ─── NODE SOFTWARE & VERSION INVENTORY MATRIX ─── */}
+      {(() => {
+        const nodeMap = {};
+        for (const n of nodes || []) {
+          nodeMap[n.node_id] = {
+            node_id: n.node_id,
+            hostname: n.hostname || n.node_id,
+            os: n.os || 'linux',
+            arch: n.arch || 'x86_64',
+            online: n.status === 'online',
+            items: []
+          };
+        }
+        for (const app of apps || []) {
+          for (const inst of app.installations || []) {
+            if (!nodeMap[inst.node_id]) {
+              nodeMap[inst.node_id] = {
+                node_id: inst.node_id,
+                hostname: inst.node_id,
+                os: 'unknown',
+                arch: '—',
+                online: false,
+                items: []
+              };
+            }
+            nodeMap[inst.node_id].items.push({ app, inst });
+          }
+        }
+        const nodeList = Object.values(nodeMap);
+        if (nodeList.length === 0) return null;
+
+        return (
+          <div className="rounded-3xl border border-white/10 bg-[#0d1016]/90 p-5 space-y-3">
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <div className="flex items-center gap-2">
+                <Server className="w-4 h-4 text-[#89ff00]" />
+                <span className="text-sm font-bold text-white">Node Software &amp; Version Inventory</span>
+                <span className="px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-mono text-neutral-300">
+                  {nodeList.length} NODES
+                </span>
+              </div>
+              <span className="text-[11px] font-mono text-neutral-400">
+                Remote per-node app/game versions &amp; lifecycle controls
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+              {nodeList.map((n) => (
+                <div
+                  key={n.node_id}
+                  className="rounded-2xl border border-white/10 bg-white/[0.02] p-3.5 space-y-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`w-2 h-2 rounded-full shrink-0 ${
+                          n.online ? 'bg-[#89ff00] animate-pulse' : 'bg-neutral-600'
+                        }`}
+                      />
+                      <span className="font-mono text-xs font-bold text-white truncate">{n.node_id}</span>
+                      <span className="text-[10px] font-mono text-neutral-400">
+                        ({n.os}/{n.arch})
+                      </span>
+                    </div>
+                    <span className="text-[10px] font-mono text-neutral-400">
+                      {n.items.length} installed
+                    </span>
+                  </div>
+
+                  {n.items.length === 0 ? (
+                    <div className="text-[11px] font-mono text-neutral-500 py-1">
+                      No Storefront apps/games installed on this node yet.
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {n.items.map(({ app, inst }) => {
+                        const outdated = inst.installed_version && inst.installed_version !== app.version;
+                        const isRunning = inst.container_status === 'running';
+                        return (
+                          <div
+                            key={`${n.node_id}-${app.id}`}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-black/35 border border-white/10 px-2.5 py-2"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="text-xs font-bold text-white">{app.name}</span>
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${
+                                    isRunning
+                                      ? 'bg-emerald-500/20 text-emerald-300'
+                                      : 'bg-white/10 text-neutral-400'
+                                  }`}
+                                >
+                                  {inst.container_status}
+                                </span>
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${
+                                    outdated
+                                      ? 'bg-amber-500/20 text-amber-300'
+                                      : 'bg-cyan-500/15 text-cyan-300'
+                                  }`}
+                                >
+                                  v{inst.installed_version || 'latest'}
+                                  {outdated ? ` -> v${app.version}` : ''}
+                                </span>
+                              </div>
+                              <div className="text-[10px] font-mono text-neutral-500">
+                                {app.id} • DB Epoch {inst.last_synced_epoch ?? 0}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1">
+                              {!isRunning ? (
+                                <button
+                                  onClick={() => handleAppAction(app.id, 'start', n.node_id)}
+                                  className="px-2 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 text-[10px] font-mono cursor-pointer"
+                                >
+                                  Start
+                                </button>
+                              ) : (
+                                <button
+                                  onClick={() => handleAppAction(app.id, 'stop', n.node_id)}
+                                  className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-neutral-200 text-[10px] font-mono cursor-pointer"
+                                >
+                                  Stop
+                                </button>
+                              )}
+                              <button
+                                onClick={() => handleAppAction(app.id, 'restart', n.node_id)}
+                                className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-neutral-200 text-[10px] font-mono cursor-pointer"
+                              >
+                                Restart
+                              </button>
+                              <button
+                                onClick={() => handleAppAction(app.id, 'upgrade', n.node_id)}
+                                className={`px-2 py-1 rounded-lg text-[10px] font-mono cursor-pointer ${
+                                  outdated
+                                    ? 'bg-amber-500/25 hover:bg-amber-500/35 text-amber-200 font-bold'
+                                    : 'bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300'
+                                }`}
+                              >
+                                {outdated ? 'Update' : 'Upgrade'}
+                              </button>
+                              <button
+                                onClick={() => handleAppAction(app.id, 'uninstall', n.node_id)}
+                                className="px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 text-[10px] font-mono cursor-pointer"
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
+
       {/* ─── NEXUS STEAM APP STOREFRONT & LIBRARY ─── */}
       <div className="space-y-4">
         <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">

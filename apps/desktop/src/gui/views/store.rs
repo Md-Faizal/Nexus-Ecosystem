@@ -127,7 +127,107 @@ pub fn render(ui: &mut egui::Ui, state: &mut GuiState, tier: LayoutTier) {
     }
 
     ui.add_space(gap);
+    render_node_software_matrix(ui, state);
+
+    ui.add_space(gap);
     render_catalog_section(ui, state, tier);
+}
+
+fn render_node_software_matrix(ui: &mut egui::Ui, state: &mut GuiState) {
+    let mut per_node: std::collections::BTreeMap<String, Vec<(String, String, String, String, String, u64)>> =
+        std::collections::BTreeMap::new();
+    for n in &state.remote_nodes {
+        per_node.entry(n.node_id.clone()).or_default();
+    }
+    for app in &state.store_apps {
+        for inst in &app.installations {
+            per_node.entry(inst.node_id.clone()).or_default().push((
+                app.spec.id.clone(),
+                app.spec.name.clone(),
+                inst.installed_version.clone(),
+                app.spec.version.clone(),
+                inst.container_status.clone(),
+                inst.last_synced_epoch,
+            ));
+        }
+    }
+    if per_node.is_empty() {
+        return;
+    }
+
+    card_frame().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        render_section_header(
+            ui,
+            "NODE SOFTWARE & VERSION MATRIX",
+            &format!("{} NODES", per_node.len()),
+            ACCENT_EMERALD,
+        );
+
+        for (node_id, items) in per_node {
+            ui.group(|ui| {
+                ui.horizontal(|ui| {
+                    ui.strong(&node_id);
+                    ui.label(
+                        egui::RichText::new(format!("({} installed)", items.len()))
+                            .small()
+                            .color(TEXT_3),
+                    );
+                });
+                if items.is_empty() {
+                    ui.label(egui::RichText::new("No Storefront apps/games installed.").small().color(TEXT_3));
+                } else {
+                    for (app_id, app_name, iver, cver, status, epoch) in items {
+                        let outdated = iver != cver;
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(egui::RichText::new(&app_name).strong());
+                            pill_badge(
+                                ui,
+                                &status,
+                                if status == "running" { ACCENT_EMERALD } else { TEXT_3 },
+                            );
+                            pill_badge(
+                                ui,
+                                &if outdated {
+                                    format!("v{} -> v{}", iver, cver)
+                                } else {
+                                    format!("v{}", iver)
+                                },
+                                if outdated { ACCENT_AMBER } else { ACCENT_CYAN },
+                            );
+                            ui.label(egui::RichText::new(format!("epoch {}", epoch)).small().color(TEXT_3));
+
+                            let act_btn = |ui: &mut egui::Ui, label: &str, col: Color32, act: &str| {
+                                if accent_button(ui, label, col).clicked() {
+                                    let _ = state.cmd_tx.send(GuiCommand::StoreAppAction {
+                                        hub_url: state.hub_url_input.clone(),
+                                        pin: state.effective_pin(),
+                                        app_id: app_id.clone(),
+                                        node_id: Some(node_id.clone()),
+                                        action: act.to_string(),
+                                    });
+                                }
+                            };
+                            if status == "running" {
+                                act_btn(ui, "Stop", ACCENT_AMBER, "stop");
+                            } else {
+                                act_btn(ui, "Start", ACCENT_EMERALD, "start");
+                            }
+                            act_btn(ui, "Restart", ACCENT_CYAN, "restart");
+                            act_btn(
+                                ui,
+                                if outdated { "Update" } else { "Upgrade" },
+                                if outdated { ACCENT_AMBER } else { ACCENT_VIOLET },
+                                "upgrade",
+                            );
+                            act_btn(ui, "Remove", Color32::from_rgb(244, 63, 94), "uninstall");
+                        });
+                    }
+                }
+            });
+            ui.add_space(4.0);
+        }
+    });
 }
 
 fn app_status_badge(app: &StoreAppView, local_info: &store_runner::LocalAppInstallInfo) -> (&'static str, Color32, bool, bool) {
