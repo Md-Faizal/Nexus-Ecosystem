@@ -11,6 +11,7 @@ services:
     network_mode: host
     environment:
       - PORT=${PORT:-3002}
+      - DB_PATH=${DB_PATH:-/app/data/messages.db}
       - ADMIN_PIN=${ADMIN_PIN:?Set ADMIN_PIN in .env}
       - JWT_SECRET=${JWT_SECRET:-}
       - RUST_LOG=${RUST_LOG:-info}
@@ -30,8 +31,8 @@ services:
       # Pre-compiled CI binary & SPA assets (zero docker build on VMs)
       - /home/ubuntu/stack/apps/personal-site/personal-site-rust:/app/personal-site-rust:ro
       - /home/ubuntu/stack/apps/personal-site/frontend/dist:/app/frontend/dist:ro
-      # Persistent SQLite database — survives container restarts
-      - /home/ubuntu/stack/apps/personal-site/backend/messages.db:/app/messages.db
+      # Persistent SQLite database directory (keeps .db, -wal, -shm together across container recreates)
+      - /home/ubuntu/stack/apps/personal-site/backend:/app/data
       # Dynamic uploads (profile pics, project images)
       - /home/ubuntu/stack/apps/personal-site/public:/app/public
       # Read-only Docker socket — lets health engine inspect sibling containers
