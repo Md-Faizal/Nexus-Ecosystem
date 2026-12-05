@@ -12,6 +12,7 @@ services:
     environment:
       - PORT=${PORT:-3002}
       - ADMIN_PIN=${ADMIN_PIN:?Set ADMIN_PIN in .env}
+      - JWT_SECRET=${JWT_SECRET:-}
       - RUST_LOG=${RUST_LOG:-info}
       - TZ=${TZ:-UTC}
       - NODE_ROLE=${NODE_ROLE:-peer}
