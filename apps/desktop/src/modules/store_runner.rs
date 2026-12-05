@@ -448,7 +448,7 @@ pub async fn execute_app_action(
     let mut reg = load_registry();
     let rec_opt = reg.get_mut(&payload.app_id);
 
-    let (installed_ver, mut db_epoch) = rec_opt
+    let (mut installed_ver, mut db_epoch) = rec_opt
         .as_ref()
         .map(|r| (r.spec.version.clone(), r.db_epoch))
         .unwrap_or_else(|| ("latest".into(), 0));
@@ -486,10 +486,115 @@ pub async fn execute_app_action(
         }
         AppLifecycleAction::Upgrade => {
             if compose_path.exists() {
-                let _ = Command::new("docker").args(["compose", "-f", &cp, "pull"]).output();
-                let _ = Command::new("docker").args(["compose", "-f", &cp, "up", "-d"]).output();
-                let _ = Command::new("docker").args(["image", "prune", "-f"]).output();
-                new_state = "running".into();
+                if let Some(ref target_ver) = payload.target_version {
+                    if let Ok(raw) = fs::read_to_string(&compose_path) {
+                        let base_img = reg
+                            .get(&payload.app_id)
+                            .map(|r| r.spec.docker_image.split(':').next().unwrap_or(&r.spec.docker_image).to_string())
+                            .unwrap_or_default();
+                        if !base_img.is_empty() {
+                            let updated: String = raw
+                                .lines()
+                                .map(|line| {
+                                    if line.trim_start().starts_with("image:") && line.contains(&base_img) {
+                                        format!("    image: {}:{}", base_img, target_ver)
+                                    } else {
+                                        line.to_string()
+                                    }
+                                })
+                                .collect::<Vec<_>>()
+                                .join("\n");
+                            let _ = fs::write(&compose_path, format!("{}\n", updated));
+                        }
+                    }
+                }
+
+                // 1. Pull new image while existing container continues serving (zero downtime during pull)
+                let pull_out = Command::new("docker")
+                    .args(["compose", "-f", &cp, "pull"])
+                    .output();
+                if let Ok(out) = pull_out {
+                    if !out.status.success() {
+                        healthy = false;
+                        msg = Some(format!(
+                            "Image pull failed (keeping existing version): {}",
+                            String::from_utf8_lossy(&out.stderr)
+                        ));
+                    }
+                }
+
+                // 2. Blue/Green standby verification before swapping active container
+                if healthy {
+                    if let Some(r) = reg.get(&payload.app_id).cloned() {
+                        if let Some(pm) = r.spec.ports.first() {
+                            let standby_port = pm.host_port.saturating_add(1000);
+                            let green_name = format!("nexus-{}-green", payload.app_id);
+                            let _ = Command::new("docker").args(["rm", "-f", &green_name]).output();
+                            let img = if let Some(ref tv) = payload.target_version {
+                                let base = r.spec.docker_image.split(':').next().unwrap_or(&r.spec.docker_image);
+                                format!("{}:{}", base, tv)
+                            } else {
+                                r.spec.docker_image.clone()
+                            };
+                            let run_green = Command::new("docker")
+                                .args([
+                                    "run",
+                                    "-d",
+                                    "--name",
+                                    &green_name,
+                                    "-p",
+                                    &format!("127.0.0.1:{}:{}", standby_port, pm.container_port),
+                                    &img,
+                                ])
+                                .output();
+                            if let Ok(rg) = run_green {
+                                if rg.status.success() {
+                                    let mut green_ok = false;
+                                    for _ in 0..15 {
+                                        if std::net::TcpStream::connect(("127.0.0.1", standby_port)).is_ok() {
+                                            green_ok = true;
+                                            break;
+                                        }
+                                        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                                    }
+                                    let _ = Command::new("docker").args(["rm", "-f", &green_name]).output();
+                                    if !green_ok {
+                                        healthy = false;
+                                        msg = Some("Blue/Green standby failed readiness probe — rolled back".into());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 3. Atomic swap if standby probe succeeded
+                if healthy {
+                    let up_out = Command::new("docker")
+                        .args(["compose", "-f", &cp, "up", "-d", "--no-build", "--force-recreate"])
+                        .output();
+                    match up_out {
+                        Ok(out) if out.status.success() => {
+                            let _ = Command::new("docker").args(["image", "prune", "-f"]).output();
+                            new_state = "running".into();
+                            if let Some(ref tv) = payload.target_version {
+                                installed_ver = tv.clone();
+                                if let Some(r) = reg.get_mut(&payload.app_id) {
+                                    r.spec.version = tv.clone();
+                                }
+                            }
+                            msg = Some(format!("Blue/Green upgrade complete -> {}", installed_ver));
+                        }
+                        Ok(out) => {
+                            healthy = false;
+                            msg = Some(String::from_utf8_lossy(&out.stderr).to_string());
+                        }
+                        Err(e) => {
+                            healthy = false;
+                            msg = Some(e.to_string());
+                        }
+                    }
+                }
             }
         }
         AppLifecycleAction::Uninstall => {

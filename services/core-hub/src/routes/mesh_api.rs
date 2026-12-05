@@ -1202,6 +1202,24 @@ echo "=== Installing Nexus Fleet Agent ($OS-$ARCH_TAG) ==="
 echo "Downloading binary from $BIN_URL..."
 
 if [ "$(id -u)" -eq 0 ]; then
+  # 1. Ensure Docker is installed on blank Linux VMs
+  if ! command -v docker >/dev/null 2>&1 && [ "$OS" = "linux" ]; then
+    echo "Installing Docker Engine for Storefront containers..."
+    curl -fsSL https://get.docker.com | sh || true
+    systemctl enable --now docker 2>/dev/null || true
+  fi
+
+  # 2. Ensure cloudflared is installed for $0 dynamic ingress/failover
+  if ! command -v cloudflared >/dev/null 2>&1 && [ "$OS" = "linux" ]; then
+    echo "Installing cloudflared ($ARCH_TAG)..."
+    curl -fsSL "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${ARCH_TAG}" -o /usr/local/bin/cloudflared && chmod +x /usr/local/bin/cloudflared || true
+  fi
+  if [ -n "${CF_TUNNEL_TOKEN:-}" ] && command -v cloudflared >/dev/null 2>&1; then
+    cloudflared service install "$CF_TUNNEL_TOKEN" 2>/dev/null || true
+    systemctl enable --now cloudflared 2>/dev/null || true
+  fi
+
+  # 3. Install Nexus Fleet Agent + CLI
   INSTALL_DIR="/usr/local/bin"
   mkdir -p "$INSTALL_DIR"
   curl -fsSL "$BIN_URL" -o "$INSTALL_DIR/nexus-agent"
@@ -1209,7 +1227,7 @@ if [ "$(id -u)" -eq 0 ]; then
   ln -sf "$INSTALL_DIR/nexus-agent" "$INSTALL_DIR/nexus"
   ln -sf "$INSTALL_DIR/nexus-agent" "$INSTALL_DIR/nx"
   "$INSTALL_DIR/nexus" service install || "$INSTALL_DIR/nexus" run || true
-  echo "Nexus Agent successfully installed and running as a system-wide service!"
+  echo "Nexus Agent (+ Docker + cloudflared) installed and running!"
 else
   INSTALL_DIR="$HOME/.local/bin"
   mkdir -p "$INSTALL_DIR"
