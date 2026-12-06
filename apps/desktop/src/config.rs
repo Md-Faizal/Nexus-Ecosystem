@@ -183,6 +183,7 @@ impl AgentConfig {
             let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o666));
         }
 
+        self.sync_unified_config();
         Ok(())
     }
 
@@ -190,6 +191,40 @@ impl AgentConfig {
         // Telemetry, AI bridge, GPU monitor, and auto update are default-ON features
         let default_val = matches!(feature, "telemetry" | "gpu" | "ai_bridge" | "auto_update");
         self.features.get(feature).copied().unwrap_or(default_val)
+    }
+
+    pub fn to_unified(&self) -> nexus_config::UnifiedNodeConfig {
+        nexus_config::UnifiedNodeConfig {
+            node_id: self.node_id.clone(),
+            hostname: self.hostname.clone(),
+            role: if self.is_feature_enabled("survivor") { "survivor".into() } else { "peer".into() },
+            tier: if self.is_feature_enabled("cloud") { "cloud".into() } else { "edge".into() },
+            hubs: self.hubs.clone(),
+            token: self.token.clone(),
+            lan_secret: std::env::var("NEXUS_LAN_SECRET").ok(),
+            prefer_tailscale: true,
+            force_mdns_fallback: std::env::var("NEXUS_MDNS_FALLBACK").ok().as_deref() == Some("1"),
+            features: self.features.clone(),
+        }
+    }
+
+    pub fn sync_unified_config(&self) {
+        let path = nexus_config::UnifiedNodeConfig::default_path();
+        let _ = self.to_unified().save_to(&path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn agent_config_converts_to_unified_schema() {
+        let cfg = AgentConfig::default();
+        let unified = cfg.to_unified();
+        assert_eq!(unified.node_id, cfg.node_id);
+        assert_eq!(unified.hostname, cfg.hostname);
+        assert!(unified.prefer_tailscale);
     }
 }
 

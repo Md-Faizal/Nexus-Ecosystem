@@ -1,4 +1,5 @@
 mod config;
+#[cfg(feature = "gui")]
 mod gui;
 mod mesh;
 mod modules;
@@ -769,7 +770,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
 
         Some(Commands::Gui) => {
-            gui::launch_gui();
+            #[cfg(feature = "gui")]
+            {
+                gui::launch_gui();
+            }
+            #[cfg(not(feature = "gui"))]
+            {
+                eprintln!("Nexus GUI is disabled in this headless build. Use `nexus run` or `nexus watchdog run`.");
+            }
         }
 
         Some(Commands::Crashes { clear, json }) => {
