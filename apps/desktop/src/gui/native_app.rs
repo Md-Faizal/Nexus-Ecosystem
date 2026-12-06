@@ -160,6 +160,8 @@ impl NodeMonitorApp {
             prov_result: None,
             prereq_status: crate::modules::store_runner::check_docker_prerequisites(),
             prereq_installing: false,
+            tailscale_status: None,
+            watchdog_snapshots: Vec::new(),
             topology_zoom: 1.0,
             topology_pan: Vec2::ZERO,
             topology_view_mode: crate::gui::state::TopologyViewMode::CanBusHybrid,
@@ -222,6 +224,8 @@ impl NodeMonitorApp {
             pin: state.effective_pin(),
         });
         let _ = cmd_tx.send(GuiCommand::RefreshDocker);
+        let _ = cmd_tx.send(GuiCommand::CheckPrerequisites);
+        let _ = cmd_tx.send(GuiCommand::RefreshMeshAndWatchdog);
         let _ = cmd_tx.send(GuiCommand::RefreshOllama {
             endpoint: ai_endpoint_input,
         });
@@ -466,6 +470,16 @@ impl NodeMonitorApp {
                         Err(err) => self.state.set_toast(err, LogLevel::Error, "Prerequisites"),
                     }
                 }
+                GuiEvent::MeshAndWatchdogUpdated { tailscale, watchdog } => {
+                    self.state.tailscale_status = tailscale;
+                    self.state.watchdog_snapshots = watchdog;
+                }
+                GuiEvent::WatchdogSwitched(res) => {
+                    match res {
+                        Ok(msg) => self.state.set_toast(msg, LogLevel::Success, "Watchdog"),
+                        Err(err) => self.state.set_toast(err, LogLevel::Error, "Watchdog"),
+                    }
+                }
             }
         }
 
@@ -481,6 +495,8 @@ impl NodeMonitorApp {
                 pin: self.state.effective_pin(),
             });
             let _ = self.state.cmd_tx.send(GuiCommand::RefreshDocker);
+            let _ = self.state.cmd_tx.send(GuiCommand::CheckPrerequisites);
+            let _ = self.state.cmd_tx.send(GuiCommand::RefreshMeshAndWatchdog);
         }
 
         // Scheduled auto-update check

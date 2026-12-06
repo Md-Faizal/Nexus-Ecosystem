@@ -281,6 +281,9 @@ enum Commands {
         /// Automatically install or start missing prerequisites (Docker, Compose)
         #[arg(long)]
         fix: bool,
+        /// Output diagnostics as JSON
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -1059,21 +1062,51 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .await?;
         }
 
-        Some(Commands::Doctor { fix }) => {
-            let st = modules::store_runner::check_docker_prerequisites();
-            println!("Nexus Prerequisite Check:");
-            println!("  Docker installed : {}", st.docker_installed);
-            println!("  Docker Compose v2: {}", st.compose_installed);
-            println!("  Docker daemon up : {}", st.daemon_running);
-            println!("  Git installed    : {}", st.git_installed);
-            println!("  SSH installed    : {}", st.ssh_installed);
-            println!("  Summary          : {}", st.summary);
-            if fix && !st.ready() {
+        Some(Commands::Doctor { fix, json }) => {
+            if fix {
                 println!("Installing/starting missing Docker prerequisites...");
                 match modules::store_runner::install_docker_prerequisites() {
                     Ok(msg) => println!("OK: {}", msg),
                     Err(e) => eprintln!("Error: {}", e),
                 }
+            }
+            let st = modules::store_runner::check_docker_prerequisites();
+            let ts = modules::tailscale::query_tailscale_status().await.ok();
+            let wd_cfg = modules::watchdog::WatchdogConfig::load();
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "docker_bin": modules::store_runner::resolve_docker_bin(),
+                        "prerequisites": st,
+                        "tailscale_running": ts.as_ref().map(|s| s.is_running()).unwrap_or(false),
+                        "tailscale_peers": ts.as_ref().map(|s| s.peers.len()).unwrap_or(0),
+                        "watchdog_targets": wd_cfg.targets.len(),
+                    }))
+                    .unwrap_or_default()
+                );
+            } else {
+                println!("Nexus Prerequisite Check:");
+                println!("  Docker binary    : {}", modules::store_runner::resolve_docker_bin());
+                println!("  Docker installed : {}", st.docker_installed);
+                println!("  Docker Compose v2: {}", st.compose_installed);
+                println!("  Docker daemon up : {}", st.daemon_running);
+                println!("  Git installed    : {}", st.git_installed);
+                println!("  SSH installed    : {}", st.ssh_installed);
+                println!("  Summary          : {}", st.summary);
+                println!(
+                    "  Tailscale Mesh   : {}",
+                    match ts {
+                        Some(ref s) if s.is_running() => format!("running ({} peers)", s.peers.len()),
+                        Some(ref s) => s.backend_state.clone(),
+                        None => "unavailable".to_string(),
+                    }
+                );
+                println!(
+                    "  Watchdog Config  : {} ({} targets)",
+                    modules::watchdog::WatchdogConfig::config_path().display(),
+                    wd_cfg.targets.len()
+                );
             }
         }
 

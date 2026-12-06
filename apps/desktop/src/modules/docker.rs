@@ -1,12 +1,11 @@
 use crate::mesh::protocol::ServiceTelemetry;
-use std::process::Command;
 use tracing::debug;
 
 pub struct DockerSupervisor;
 
 impl DockerSupervisor {
     pub fn collect_containers() -> Vec<ServiceTelemetry> {
-        let output = Command::new("docker")
+        let output = crate::modules::store_runner::docker_command()
             .args(["ps", "-a", "--format", "{{.Names}}\t{{.Status}}"])
             .output();
 

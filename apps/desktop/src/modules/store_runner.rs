@@ -391,12 +391,12 @@ pub async fn execute_app_install(
                 prereq.summary
             ));
         } else {
-            let _ = Command::new("docker")
+            let _ = docker_command()
                 .args(["compose", "-f", cp, "pull"])
                 .output();
 
             if payload.start_after_install {
-                match Command::new("docker")
+                match docker_command()
                     .args(["compose", "-f", cp, "up", "-d", "--remove-orphans"])
                     .output()
                 {
@@ -414,7 +414,7 @@ pub async fn execute_app_install(
                     }
                 }
             }
-            let _ = Command::new("docker").args(["image", "prune", "-f"]).output();
+            let _ = docker_command().args(["image", "prune", "-f"]).output();
         }
     }
 
@@ -470,7 +470,7 @@ pub async fn execute_app_action(
     match payload.action {
         AppLifecycleAction::Start | AppLifecycleAction::Install => {
             if compose_path.exists() {
-                if let Ok(out) = Command::new("docker").args(["compose", "-f", &cp, "up", "-d"]).output() {
+                if let Ok(out) = docker_command().args(["compose", "-f", &cp, "up", "-d"]).output() {
                     if out.status.success() {
                         new_state = "running".into();
                     } else {
@@ -483,13 +483,13 @@ pub async fn execute_app_action(
         }
         AppLifecycleAction::Stop => {
             if compose_path.exists() {
-                let _ = Command::new("docker").args(["compose", "-f", &cp, "stop"]).output();
+                let _ = docker_command().args(["compose", "-f", &cp, "stop"]).output();
             }
             new_state = "stopped".into();
         }
         AppLifecycleAction::Restart => {
             if compose_path.exists() {
-                let _ = Command::new("docker").args(["compose", "-f", &cp, "restart"]).output();
+                let _ = docker_command().args(["compose", "-f", &cp, "restart"]).output();
                 new_state = "running".into();
             }
         }
@@ -519,7 +519,7 @@ pub async fn execute_app_action(
                 }
 
                 // 1. Pull new image while existing container continues serving (zero downtime during pull)
-                let pull_out = Command::new("docker")
+                let pull_out = docker_command()
                     .args(["compose", "-f", &cp, "pull"])
                     .output();
                 if let Ok(out) = pull_out {
@@ -538,14 +538,14 @@ pub async fn execute_app_action(
                         if let Some(pm) = r.spec.ports.first() {
                             let standby_port = pm.host_port.saturating_add(1000);
                             let green_name = format!("nexus-{}-green", payload.app_id);
-                            let _ = Command::new("docker").args(["rm", "-f", &green_name]).output();
+                            let _ = docker_command().args(["rm", "-f", &green_name]).output();
                             let img = if let Some(ref tv) = payload.target_version {
                                 let base = r.spec.docker_image.split(':').next().unwrap_or(&r.spec.docker_image);
                                 format!("{}:{}", base, tv)
                             } else {
                                 r.spec.docker_image.clone()
                             };
-                            let run_green = Command::new("docker")
+                            let run_green = docker_command()
                                 .args([
                                     "run",
                                     "-d",
@@ -566,10 +566,10 @@ pub async fn execute_app_action(
                                         }
                                         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
                                     }
-                                    let _ = Command::new("docker").args(["rm", "-f", &green_name]).output();
+                                    let _ = docker_command().args(["rm", "-f", &green_name]).output();
                                     if !green_ok {
                                         healthy = false;
-                                        msg = Some("Blue/Green standby failed readiness probe — rolled back".into());
+                                        msg = Some("Blue/Green standby failed readiness probe â€” rolled back".into());
                                     }
                                 }
                             }
@@ -579,12 +579,12 @@ pub async fn execute_app_action(
 
                 // 3. Atomic swap if standby probe succeeded
                 if healthy {
-                    let up_out = Command::new("docker")
+                    let up_out = docker_command()
                         .args(["compose", "-f", &cp, "up", "-d", "--no-build", "--force-recreate"])
                         .output();
                     match up_out {
                         Ok(out) if out.status.success() => {
-                            let _ = Command::new("docker").args(["image", "prune", "-f"]).output();
+                            let _ = docker_command().args(["image", "prune", "-f"]).output();
                             new_state = "running".into();
                             if let Some(ref tv) = payload.target_version {
                                 installed_ver = tv.clone();
@@ -608,7 +608,7 @@ pub async fn execute_app_action(
         }
         AppLifecycleAction::Uninstall => {
             if compose_path.exists() {
-                let _ = Command::new("docker").args(["compose", "-f", &cp, "down"]).output();
+                let _ = docker_command().args(["compose", "-f", &cp, "down"]).output();
             }
             reg.remove(&payload.app_id);
             let _ = save_registry(&reg);
@@ -777,7 +777,7 @@ pub fn uninstall_local_app(app_id: &str, purge_data: bool) -> Result<String, Str
     let compose_path = app_dir.join("docker-compose.yml");
     if compose_path.exists() {
         let cp = compose_path.to_string_lossy().to_string();
-        let _ = Command::new("docker").args(["compose", "-f", &cp, "down"]).output();
+        let _ = docker_command().args(["compose", "-f", &cp, "down"]).output();
     }
     let mut reg = load_registry();
     reg.remove(app_id);
@@ -792,7 +792,7 @@ pub fn uninstall_local_app(app_id: &str, purge_data: bool) -> Result<String, Str
 pub fn read_app_logs(app_id: &str, tail: usize) -> Result<String, String> {
     let container = format!("nexus-{}", app_id);
     let tail_str = tail.clamp(10, 500).to_string();
-    let out = Command::new("docker")
+    let out = docker_command()
         .args(["logs", "--tail", &tail_str, &container])
         .output()
         .map_err(|e| format!("Failed to invoke docker logs: {}", e))?;
@@ -903,7 +903,7 @@ pub async fn probe_app_health(spec: &StoreAppSpec) -> String {
 
 /// Runs periodic disk hygiene on local workstations and micro-VMs (pruning dangling Docker layers & old backups).
 pub fn run_disk_hygiene_pass() {
-    let _ = Command::new("docker").args(["image", "prune", "-f"]).output();
+    let _ = docker_command().args(["image", "prune", "-f"]).output();
     let root = apps_root_dir();
     if let Ok(app_dirs) = fs::read_dir(&root) {
         for app_dir in app_dirs.flatten() {
@@ -1084,7 +1084,7 @@ mod tests {
     }
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct PrereqStatus {
     pub docker_installed: bool,
     pub compose_installed: bool,
@@ -1100,22 +1100,93 @@ impl PrereqStatus {
     }
 }
 
+/// Resolves the `docker` binary path across PATH and standard platform install directories.
+pub fn resolve_docker_bin() -> String {
+    if Command::new("docker")
+        .arg("--version")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+    {
+        return "docker".to_string();
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let mut candidates = vec![
+            PathBuf::from(r"C:\Program Files\Docker\Docker\resources\bin\docker.exe"),
+            PathBuf::from(r"C:\ProgramData\DockerDesktop\version-bin\docker.exe"),
+        ];
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            candidates.push(PathBuf::from(local).join(r"Programs\Docker\Docker\resources\bin\docker.exe"));
+        }
+        for path in candidates {
+            if path.exists() {
+                return path.to_string_lossy().to_string();
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        for path in [
+            "/usr/local/bin/docker",
+            "/opt/homebrew/bin/docker",
+            "/Applications/Docker.app/Contents/Resources/bin/docker",
+        ] {
+            if Path::new(path).exists() {
+                return path.to_string();
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        for path in ["/usr/bin/docker", "/usr/local/bin/docker"] {
+            if Path::new(path).exists() {
+                return path.to_string();
+            }
+        }
+    }
+
+    "docker".to_string()
+}
+
+/// Builds a `Command` targeting the resolved `docker` binary with its directory on `PATH`.
+pub fn docker_command() -> Command {
+    let bin = resolve_docker_bin();
+    let mut cmd = Command::new(&bin);
+    if let Some(parent) = Path::new(&bin).parent() {
+        if !parent.as_os_str().is_empty() {
+            let sep = if cfg!(windows) { ";" } else { ":" };
+            let current_path = std::env::var("PATH").unwrap_or_default();
+            let new_path = format!("{}{}{}", parent.to_string_lossy(), sep, current_path);
+            cmd.env("PATH", new_path);
+        }
+    }
+    cmd
+}
+
 /// Detects Docker, Docker Compose, Docker daemon health, Git, and SSH on this machine.
 pub fn check_docker_prerequisites() -> PrereqStatus {
-    let docker_installed = Command::new("docker")
+    let docker_installed = docker_command()
         .arg("--version")
         .output()
         .map(|o| o.status.success())
         .unwrap_or(false);
 
-    let compose_installed = Command::new("docker")
-        .args(["compose", "version"])
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
+    let compose_installed = if docker_installed {
+        docker_command()
+            .args(["compose", "version"])
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    } else {
+        false
+    };
 
     let daemon_running = if docker_installed {
-        Command::new("docker")
+        docker_command()
             .args(["info", "--format", "{{.ServerVersion}}"])
             .output()
             .map(|o| o.status.success())
@@ -1165,8 +1236,17 @@ pub fn install_docker_prerequisites() -> Result<String, String> {
 
     #[cfg(target_os = "windows")]
     {
-        if !status.docker_installed {
-            let out = Command::new("winget")
+        let desktop_exe = [
+            PathBuf::from(r"C:\Program Files\Docker\Docker\Docker Desktop.exe"),
+            std::env::var("LOCALAPPDATA")
+                .map(|l| PathBuf::from(l).join(r"Programs\Docker\Docker\Docker Desktop.exe"))
+                .unwrap_or_default(),
+        ]
+        .into_iter()
+        .find(|p| !p.as_os_str().is_empty() && p.exists());
+
+        if !status.docker_installed && desktop_exe.is_none() {
+            let winget_ok = Command::new("winget")
                 .args([
                     "install",
                     "--id",
@@ -1176,19 +1256,48 @@ pub fn install_docker_prerequisites() -> Result<String, String> {
                     "--accept-package-agreements",
                 ])
                 .output()
-                .map_err(|e| format!("Failed to invoke winget: {}", e))?;
-            if out.status.success() {
+                .map(|o| o.status.success())
+                .unwrap_or(false);
+
+            if winget_ok {
                 return Ok("Docker Desktop installed via winget. Launch Docker Desktop to start the engine.".to_string());
             }
+
+            // Fallback: download official Docker Desktop Installer directly
+            let arch_slug = if cfg!(target_arch = "aarch64") { "arm64" } else { "amd64" };
+            let url = format!(
+                "https://desktop.docker.com/win/main/{}/Docker%20Desktop%20Installer.exe",
+                arch_slug
+            );
+            let installer_path = std::env::temp_dir().join("DockerDesktopInstaller.exe");
+            let dl_ok = Command::new("curl.exe")
+                .args(["-fsSL", "-o", installer_path.to_string_lossy().as_ref(), &url])
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false);
+            if !dl_ok {
+                return Err("Failed to install Docker Desktop via winget and direct download.".to_string());
+            }
+            let install_out = Command::new(&installer_path)
+                .args(["install", "--quiet", "--accept-license"])
+                .output()
+                .map_err(|e| format!("Failed to run Docker Desktop installer: {}", e))?;
+            if install_out.status.success() {
+                return Ok("Docker Desktop installed. Launch Docker Desktop to start the engine.".to_string());
+            }
             return Err(format!(
-                "winget install failed: {}",
-                String::from_utf8_lossy(&out.stderr)
+                "Docker Desktop installer exited with code {:?}: {}",
+                install_out.status.code(),
+                String::from_utf8_lossy(&install_out.stderr)
             ));
         } else if !status.daemon_running {
+            let exe_path = desktop_exe
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_else(|| r"C:\Program Files\Docker\Docker\Docker Desktop.exe".to_string());
             let _ = Command::new("cmd")
-                .args(["/C", "start", "", "C:\\Program Files\\Docker\\Docker\\Docker Desktop.exe"])
+                .args(["/C", "start", "", &exe_path])
                 .spawn();
-            return Ok("Launched Docker Desktop. Wait ~20s for the engine to initialize, then click Refresh.".to_string());
+            return Ok("Launched Docker Desktop. Wait ~20s for the engine to initialize, then click Re-check.".to_string());
         }
         Ok("Docker Desktop check completed.".to_string())
     }

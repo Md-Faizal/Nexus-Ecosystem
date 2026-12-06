@@ -1255,6 +1255,24 @@ NGX
     docker run -d --name cloudflared --restart unless-stopped --network host cloudflare/cloudflared:latest tunnel --no-autoupdate run --token "$CF_TUNNEL_TOKEN" || true
   fi
 
+  # 3b. Automatically install & join Tailscale mesh if TAILSCALE_AUTHKEY is provided
+  if [ -n "${TAILSCALE_AUTHKEY:-}" ]; then
+    if ! command -v tailscale >/dev/null 2>&1; then
+      echo "Installing Tailscale..."
+      curl -fsSL https://tailscale.com/install.sh | sh || true
+    fi
+    if command -v systemctl >/dev/null 2>&1; then
+      systemctl enable --now tailscaled 2>/dev/null || true
+    fi
+    if command -v tailscale >/dev/null 2>&1; then
+      TS_ARGS="--authkey=${TAILSCALE_AUTHKEY} --hostname=$(hostname) --accept-dns=true --accept-routes=true"
+      if [ -n "${TAILSCALE_TAGS:-}" ]; then
+        TS_ARGS="$TS_ARGS --advertise-tags=${TAILSCALE_TAGS}"
+      fi
+      tailscale up $TS_ARGS || true
+    fi
+  fi
+
   # 4. Seed .env for Core Hub container if BOOTSTRAP_HUB_URL / JWT_SECRET provided
   STACK_DIR="/home/ubuntu/stack/apps/personal-site"
   mkdir -p "$STACK_DIR/backend" "$STACK_DIR/public"
@@ -1818,13 +1836,17 @@ pub async fn provision_bare_metal_node(
     let jwt_hex = hex::encode(&state.jwt_secret);
     let admin_pin = state.config.admin_pin.clone();
     let cf_tok = payload.cf_tunnel_token.unwrap_or_default();
+    let ts_authkey = std::env::var("TAILSCALE_AUTHKEY").unwrap_or_default();
+    let ts_tags = std::env::var("TAILSCALE_TAGS").unwrap_or_default();
     let deploy_core = payload.deploy_core;
     let port_str = payload.port.to_string();
     let target = format!("{}@{}", user, host);
 
     let remote_cmd = format!(
-        "curl -fsSL https://faizal.uk/install.sh | sudo CF_TUNNEL_TOKEN='{}' JWT_SECRET='{}' ADMIN_PIN='{}' BOOTSTRAP_HUB_URL='https://faizal.uk' bash{}",
+        "curl -fsSL https://faizal.uk/install.sh | sudo CF_TUNNEL_TOKEN='{}' TAILSCALE_AUTHKEY='{}' TAILSCALE_TAGS='{}' JWT_SECRET='{}' ADMIN_PIN='{}' BOOTSTRAP_HUB_URL='https://faizal.uk' bash{}",
         cf_tok.replace('\'', ""),
+        ts_authkey.replace('\'', ""),
+        ts_tags.replace('\'', ""),
         jwt_hex,
         admin_pin.replace('\'', ""),
         if deploy_core {

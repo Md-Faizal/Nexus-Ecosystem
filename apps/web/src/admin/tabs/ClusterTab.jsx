@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { motion } from 'framer-motion';
-import { Server, Cpu, HardDrive, Database, Activity, ExternalLink, ShieldCheck, Zap, Settings2, Check } from 'lucide-react';
+import { Server, Cpu, HardDrive, Database, Activity, ExternalLink, ShieldCheck, Zap, Settings2, Check, Vote, RefreshCw } from 'lucide-react';
 import MetricCard from '../components/MetricCard';
 import VmTelemetryChart from '../components/VmTelemetryChart';
 import OciProvisionerCard from '../components/OciProvisionerCard';
@@ -72,6 +72,56 @@ export default function ClusterTab({ cluster, onOpenReportPreview }) {
     }
   });
   const [editingMonitors, setEditingMonitors] = useState(false);
+  const [quorumData, setQuorumData] = useState(null);
+  const [quorumBusy, setQuorumBusy] = useState(false);
+  const [quorumNotice, setQuorumNotice] = useState('');
+
+  const getAuthHeaders = () => {
+    const token = localStorage.getItem('nexus_auth_token') || localStorage.getItem('admin_token') || '';
+    const authHeader = (token.startsWith('eyJ') || token.startsWith('nex_live_')) ? `Bearer ${token}` : token;
+    return { Authorization: authHeader, 'Content-Type': 'application/json' };
+  };
+
+  const fetchQuorumStatus = useCallback(async () => {
+    try {
+      const res = await fetch('/api/quorum/status', { headers: getAuthHeaders() });
+      if (res.ok) {
+        const data = await res.json();
+        setQuorumData(data);
+      }
+    } catch {
+      // Ignore transient poll errors
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchQuorumStatus();
+    const t = setInterval(fetchQuorumStatus, 5000);
+    return () => clearInterval(t);
+  }, [fetchQuorumStatus]);
+
+  const handleQuorumAction = async (endpoint, label) => {
+    setQuorumBusy(true);
+    setQuorumNotice('');
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ scope: 'cluster_leader' }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setQuorumNotice(`${label}: Leader ${data.leader_id || data.election?.winner_id || 'updated'}`);
+        await fetchQuorumStatus();
+      } else {
+        setQuorumNotice(data.error || `${label} failed`);
+      }
+    } catch (e) {
+      setQuorumNotice(`${label} error: ${e.message}`);
+    } finally {
+      setQuorumBusy(false);
+    }
+  };
 
   const saveMonitorConfig = (nextIds, nextStyles) => {
     setMonitorIds(nextIds);
@@ -125,6 +175,99 @@ export default function ClusterTab({ cluster, onOpenReportPreview }) {
             <span>Cockpit Console</span>
             <ExternalLink className="w-3.5 h-3.5" />
           </a>
+        </div>
+      </div>
+
+      {/* Real-Time Quorum & Failover Control Plane */}
+      <div
+        className="rounded-3xl backdrop-blur-xl"
+        style={{
+          padding: '22px 26px',
+          backgroundColor: 'rgba(18, 19, 22, 0.85)',
+          border: '1px solid rgba(137, 255, 0, 0.18)',
+        }}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <div className="flex items-center gap-2">
+            <Vote className="w-4 h-4 text-[#89ff00]" />
+            <span className="text-xs font-mono font-semibold text-white uppercase tracking-wider">
+              Live Quorum &amp; Failover Control Plane
+            </span>
+            {quorumData?.all_clouds_dark && (
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                ALL CLOUDS DARK — EDGE SURVIVOR
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={fetchQuorumStatus}
+              disabled={quorumBusy}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] font-mono text-neutral-300 cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Sync</span>
+            </button>
+            <button
+              onClick={() => handleQuorumAction('/api/quorum/elect', 'Quorum Election')}
+              disabled={quorumBusy}
+              className="px-3 py-1.5 rounded-lg bg-[#89ff00]/15 hover:bg-[#89ff00]/25 border border-[#89ff00]/30 text-[11px] font-mono font-semibold text-[#89ff00] cursor-pointer"
+            >
+              Run Quorum Election
+            </button>
+            <button
+              onClick={() => handleQuorumAction('/api/quorum/litefs-promote', 'LiteFS + Leader Promote')}
+              disabled={quorumBusy}
+              className="px-3 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-[11px] font-mono font-semibold text-cyan-300 cursor-pointer"
+            >
+              Promote LiteFS + Leader
+            </button>
+          </div>
+        </div>
+
+        {quorumNotice && (
+          <div className="mb-3 px-3 py-2 rounded-xl bg-white/5 border border-white/10 text-xs font-mono text-[#89ff00]">
+            {quorumNotice}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+          {(quorumData?.candidates || []).map((c) => {
+            const isLeader = (quorumData?.leases || []).some((l) => l.scope === 'cluster_leader' && l.leader_id === c.node_id);
+            return (
+              <div
+                key={c.node_id}
+                className={`p-3.5 rounded-2xl border ${
+                  isLeader
+                    ? 'bg-[#89ff00]/[0.06] border-[#89ff00]/35'
+                    : 'bg-white/[0.03] border-white/10'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <span className="text-xs font-bold text-white truncate">{c.node_id}</span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold ${
+                      isLeader
+                        ? 'bg-[#89ff00]/20 text-[#89ff00]'
+                        : c.online
+                        ? 'bg-emerald-500/15 text-emerald-300'
+                        : 'bg-red-500/15 text-red-400'
+                    }`}
+                  >
+                    {isLeader ? 'LEADER' : c.online ? 'ONLINE' : 'OFFLINE'}
+                  </span>
+                </div>
+                <div className="text-[11px] font-mono text-neutral-400">
+                  Fitness: <strong className="text-white">{Number(c.fitness_pct || 0).toFixed(1)}%</strong> &bull; CPU: {Number(c.cpu_usage_pct || 0).toFixed(0)}% &bull; RAM: {Number(c.ram_used_pct || 0).toFixed(0)}%
+                </div>
+              </div>
+            );
+          })}
+          {(!quorumData?.candidates || quorumData.candidates.length === 0) && (
+            <div className="text-xs font-mono text-neutral-400 col-span-full">
+              Waiting for live Quorum candidates from /api/quorum/status...
+            </div>
+          )}
         </div>
       </div>
 
@@ -402,7 +545,7 @@ export default function ClusterTab({ cluster, onOpenReportPreview }) {
                 </span>
               </div>
               <p className="text-xs font-mono text-neutral-400 mt-0.5">
-                IP: <strong className="text-white">{gcp.ip || '35.208.86.56'}</strong> &bull; OS: {gcp.os || 'Ubuntu 26.04 LTS Minimal'} &bull; Role: Minecraft on-demand / e2-micro &bull; Uptime: {formatUptime(gcp.uptime)}
+                IP: <strong className="text-white">{gcp.ip || 'Dynamic / Tailscale'}</strong> &bull; OS: {gcp.os || 'Linux'} &bull; Role: {gcp.role || 'Quorum / Compute Node'} &bull; Uptime: {formatUptime(gcp.uptime)}
               </p>
             </div>
           </div>

@@ -198,6 +198,9 @@ pub fn render(ui: &mut egui::Ui, state: &mut GuiState, tier: LayoutTier) {
         ui.add_space(gap);
         render_docker_card(ui, state);
     }
+
+    ui.add_space(gap);
+    render_tailscale_and_watchdog_section(ui, state, tier);
 }
 
 fn render_fleet_traffic_bar(ui: &mut egui::Ui, state: &GuiState) {
@@ -211,7 +214,16 @@ fn render_fleet_traffic_bar(ui: &mut egui::Ui, state: &GuiState) {
             pill_badge(ui, &format!("FLEET RX: {}", format_rate(rx_rate)), ACCENT_CYAN);
             pill_badge(ui, &format!("FLEET TX: {}", format_rate(tx_rate)), ACCENT_EMERALD);
             pill_badge(ui, &format!("ONLINE NODES: {}", online_nodes), ACCENT_VIOLET);
-            pill_badge(ui, "CAN-BUS 500kbps // NOMINAL", ACCENT_AMBER);
+            if let Some(ref ts) = state.tailscale_status {
+                let ts_on = ts.peers.iter().filter(|p| p.online).count();
+                pill_badge(
+                    ui,
+                    &format!("TAILSCALE: {}/{} ONLINE", ts_on, ts.peers.len()),
+                    if ts.is_running() { ACCENT_EMERALD } else { ACCENT_AMBER },
+                );
+            } else {
+                pill_badge(ui, "TAILSCALE: OFFLINE/LOCAL", ACCENT_AMBER);
+            }
             if let Some(rtt) = state.hub_latency_ms {
                 pill_badge(ui, &format!("HUB SYNC: {}ms", rtt), TEXT_2);
             }
@@ -734,6 +746,165 @@ fn render_docker_card(ui: &mut egui::Ui, state: &mut GuiState) {
                     "Docker",
                 );
             }
+        }
+    });
+}
+
+fn render_tailscale_and_watchdog_section(ui: &mut egui::Ui, state: &mut GuiState, tier: LayoutTier) {
+    if matches!(tier, LayoutTier::Wide) {
+        ui.columns(2, |cols| {
+            render_tailscale_peers_card(&mut cols[0], state);
+            render_watchdog_slots_card(&mut cols[1], state);
+        });
+    } else {
+        render_tailscale_peers_card(ui, state);
+        ui.add_space(16.0);
+        render_watchdog_slots_card(ui, state);
+    }
+}
+
+fn render_tailscale_peers_card(ui: &mut egui::Ui, state: &mut GuiState) {
+    card_frame().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new("04A // TAILSCALE WIREGUARD MESH")
+                    .font(FontId::monospace(10.5))
+                    .color(TEXT_2),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if action_button(ui, "Refresh").clicked() {
+                    let _ = state.cmd_tx.send(GuiCommand::RefreshMeshAndWatchdog);
+                }
+                if let Some(ref ts) = state.tailscale_status {
+                    pill_badge(
+                        ui,
+                        if ts.is_running() { "RUNNING" } else { &ts.backend_state },
+                        if ts.is_running() { ACCENT_EMERALD } else { ACCENT_AMBER },
+                    );
+                } else {
+                    pill_badge(ui, "UNAVAILABLE", TEXT_3);
+                }
+            });
+        });
+        ui.add_space(10.0);
+
+        let Some(ref ts) = state.tailscale_status else {
+            ui.label(
+                egui::RichText::new("Tailscale CLI not detected or daemon stopped. Offline mDNS fallback is active on LAN.")
+                    .font(FontId::proportional(12.0))
+                    .color(TEXT_3),
+            );
+            return;
+        };
+
+        if let Some(ref self_node) = ts.self_node {
+            row_frame().show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(&self_node.hostname).strong().color(TEXT_1));
+                    pill_badge(ui, "THIS NODE", ACCENT_CYAN);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            egui::RichText::new(self_node.preferred_addr().unwrap_or_default())
+                                .font(FontId::monospace(10.5))
+                                .color(TEXT_2),
+                        );
+                    });
+                });
+            });
+            ui.add_space(6.0);
+        }
+
+        for peer in &ts.peers {
+            row_frame().show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    let color = if peer.online { ACCENT_EMERALD } else { Color32::from_rgb(239, 68, 68) };
+                    pill_badge(ui, if peer.online { "ONLINE" } else { "OFFLINE" }, color);
+                    ui.vertical(|ui| {
+                        ui.label(egui::RichText::new(&peer.hostname).strong().color(TEXT_1));
+                        ui.label(
+                            egui::RichText::new(format!("{} • {}", peer.preferred_addr().unwrap_or_default(), peer.os))
+                                .font(FontId::monospace(10.0))
+                                .color(TEXT_3),
+                        );
+                    });
+                });
+            });
+            ui.add_space(4.0);
+        }
+    });
+}
+
+fn render_watchdog_slots_card(ui: &mut egui::Ui, state: &mut GuiState) {
+    card_frame().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new("04B // UNIFIED WATCHDOG BLUE-GREEN SLOTS")
+                    .font(FontId::monospace(10.5))
+                    .color(TEXT_2),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if action_button(ui, "Probe Slots").clicked() {
+                    let _ = state.cmd_tx.send(GuiCommand::RefreshMeshAndWatchdog);
+                }
+                pill_badge(
+                    ui,
+                    &format!("{} TARGETS", state.watchdog_snapshots.len()),
+                    ACCENT_CYAN,
+                );
+            });
+        });
+        ui.add_space(10.0);
+
+        if state.watchdog_snapshots.is_empty() {
+            ui.label(
+                egui::RichText::new("No local Blue/Green targets configured in watchdog.json. Run `nexus watchdog init` to create one.")
+                    .font(FontId::proportional(12.0))
+                    .color(TEXT_3),
+            );
+            return;
+        }
+
+        let mut switch_req: Option<(String, String)> = None;
+        for snap in &state.watchdog_snapshots {
+            row_frame().show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    let active_col = if snap.active_healthy { ACCENT_EMERALD } else { Color32::from_rgb(239, 68, 68) };
+                    pill_badge(ui, &format!("{}:{}", snap.active_slot.to_uppercase(), snap.active_port), active_col);
+                    ui.vertical(|ui| {
+                        ui.label(egui::RichText::new(&snap.name).strong().color(TEXT_1));
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "Standby {} :{} ({}) • Fails: {}{}",
+                                snap.standby_slot,
+                                snap.standby_port,
+                                if snap.standby_healthy { "healthy" } else { "down" },
+                                snap.consecutive_failures,
+                                if snap.circuit_breaker_active { " • BREAKER OPEN" } else { "" }
+                            ))
+                            .font(FontId::monospace(10.0))
+                            .color(TEXT_3),
+                        );
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if action_button(ui, &format!("Switch -> {}", snap.standby_slot)).clicked() {
+                            switch_req = Some((snap.name.clone(), snap.standby_slot.clone()));
+                        }
+                    });
+                });
+            });
+            ui.add_space(6.0);
+        }
+
+        if let Some((target, slot)) = switch_req {
+            let _ = state.cmd_tx.send(GuiCommand::SwitchWatchdogSlot {
+                target,
+                slot: Some(slot),
+            });
         }
     });
 }

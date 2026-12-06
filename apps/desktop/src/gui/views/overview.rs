@@ -324,26 +324,53 @@ fn render_tricore_actions_card(ui: &mut egui::Ui, state: &mut GuiState, tier: La
             },
         );
 
-        let rows = [
-            (
-                "Nexus Fleet Hub & Website",
-                "faizal.uk // Rust Axum Core (Port 3002)",
-                "PRIMARY ACTIVE",
-                true,
-            ),
-            (
-                "Stalwart Mail Stack",
-                "mail.faizal.uk // IMAP, SMTP, JMAP",
-                "HOT STANDBY",
-                false,
-            ),
-            (
-                "macOS Business Environment",
-                "macos.faizal.uk // Docker Blue-Green",
-                "HOT STANDBY",
-                false,
-            ),
-        ];
+        let mut rows: Vec<(String, String, String, bool)> = Vec::new();
+
+        if let Some(ref q) = state.quorum_status {
+            if let Some(leader) = q.leases.get("cluster_leader").or_else(|| q.leases.values().next()) {
+                rows.push((
+                    format!("Quorum Leader: {}", leader.leader_id),
+                    format!(
+                        "Term {} • Score {:.1}% • {}",
+                        leader.term,
+                        leader.score,
+                        if leader.all_clouds_dark { "ALL CLOUDS DARK (EDGE)" } else { "CLOUD QUORUM" }
+                    ),
+                    "LEADER ACTIVE".to_string(),
+                    true,
+                ));
+            }
+        }
+
+        if let Some(ref ts) = state.tailscale_status {
+            let online_peers = ts.peers.iter().filter(|p| p.online).count();
+            rows.push((
+                "Tailscale WireGuard Mesh".to_string(),
+                format!("MagicDNS: {} • {}/{} peers online", ts.magic_dns_suffix, online_peers, ts.peers.len()),
+                if ts.is_running() { "MESH ACTIVE" } else { "STANDBY" }.to_string(),
+                ts.is_running(),
+            ));
+        }
+
+        for svc in state.remote_services.iter().take(3) {
+            let serving = svc.serving_state.as_deref().unwrap_or(&svc.status);
+            let is_active = svc.status.eq_ignore_ascii_case("running") || serving.eq_ignore_ascii_case("active");
+            rows.push((
+                svc.name.clone(),
+                format!("Node: {} • :{} ({})", svc.node, svc.port, svc.svc_type),
+                serving.to_uppercase(),
+                is_active,
+            ));
+        }
+
+        if rows.is_empty() {
+            rows.push((
+                "Local Agent Mode".to_string(),
+                format!("Docker: {}", state.prereq_status.summary),
+                if state.prereq_status.ready() { "READY" } else { "CHECK PREREQS" }.to_string(),
+                state.prereq_status.ready(),
+            ));
+        }
 
         for (title, sub, badge, primary) in rows {
             row_frame().show(ui, |ui| {
@@ -368,7 +395,7 @@ fn render_tricore_actions_card(ui: &mut egui::Ui, state: &mut GuiState, tier: La
                         }
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        pill_badge(ui, badge, dot_color);
+                        pill_badge(ui, &badge, dot_color);
                     });
                 });
             });

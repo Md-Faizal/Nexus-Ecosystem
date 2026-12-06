@@ -321,6 +321,11 @@ pub enum GuiCommand {
     },
     CheckPrerequisites,
     InstallPrerequisites,
+    RefreshMeshAndWatchdog,
+    SwitchWatchdogSlot {
+        target: String,
+        slot: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -368,6 +373,11 @@ pub enum GuiEvent {
     NodeProvisioned(Result<String, String>),
     PrereqChecked(crate::modules::store_runner::PrereqStatus),
     PrereqInstalled(Result<String, String>),
+    MeshAndWatchdogUpdated {
+        tailscale: Option<crate::modules::tailscale::TailscaleStatus>,
+        watchdog: Vec<crate::modules::watchdog::TargetStatusSnapshot>,
+    },
+    WatchdogSwitched(Result<String, String>),
 }
 
 #[derive(Debug, Clone)]
@@ -455,6 +465,8 @@ pub struct GuiState {
     pub prov_result: Option<Result<String, String>>,
     pub prereq_status: crate::modules::store_runner::PrereqStatus,
     pub prereq_installing: bool,
+    pub tailscale_status: Option<crate::modules::tailscale::TailscaleStatus>,
+    pub watchdog_snapshots: Vec<crate::modules::watchdog::TargetStatusSnapshot>,
 
     // Topology & Fleet Mesh Controls
     pub topology_zoom: f32,
@@ -1471,6 +1483,30 @@ async fn handle_command(cmd: GuiCommand, tx: &Sender<GuiEvent>) {
                 .unwrap_or_default();
             let _ = tx.send(GuiEvent::PrereqChecked(st));
         }
+
+        GuiCommand::RefreshMeshAndWatchdog => {
+            let ts = crate::modules::tailscale::query_tailscale_status().await.ok();
+            let cfg = crate::modules::watchdog::WatchdogConfig::load();
+            let engine = crate::modules::watchdog::UnifiedWatchdog::new(cfg);
+            let wd = engine.snapshot().await;
+            let _ = tx.send(GuiEvent::MeshAndWatchdogUpdated {
+                tailscale: ts,
+                watchdog: wd,
+            });
+        }
+
+        GuiCommand::SwitchWatchdogSlot { target, slot } => {
+            let cfg = crate::modules::watchdog::WatchdogConfig::load();
+            let engine = crate::modules::watchdog::UnifiedWatchdog::new(cfg);
+            let res = engine.manual_switch(&target, slot.as_deref()).await;
+            let _ = tx.send(GuiEvent::WatchdogSwitched(res));
+            let wd = engine.snapshot().await;
+            let ts = crate::modules::tailscale::query_tailscale_status().await.ok();
+            let _ = tx.send(GuiEvent::MeshAndWatchdogUpdated {
+                tailscale: ts,
+                watchdog: wd,
+            });
+        }
     }
 }
 
@@ -1606,6 +1642,8 @@ mod tests {
             prov_result: None,
             prereq_status: Default::default(),
             prereq_installing: false,
+            tailscale_status: None,
+            watchdog_snapshots: Vec::new(),
             topology_zoom: 1.0,
             topology_pan: eframe::egui::Vec2::ZERO,
             topology_view_mode: TopologyViewMode::CanBusHybrid,
