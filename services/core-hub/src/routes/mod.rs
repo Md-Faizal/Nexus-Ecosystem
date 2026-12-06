@@ -1,11 +1,8 @@
-pub mod auto_responder_api;
-pub mod contact;
-pub mod health_api;
-pub mod mesh_api;
-pub mod profile;
-pub mod projects;
-pub mod security;
-pub mod services_api;
-pub mod settings;
-pub mod store_api;
-pub mod visitors;
+pub mod admin;
+pub mod control_plane;
+pub mod portfolio;
+
+// Backward-compatible re-exports so existing route paths in lib.rs and tests remain stable
+pub use admin::{auto_responder_api, security, settings};
+pub use control_plane::{health_api, mesh_api, services_api, store_api};
+pub use portfolio::{contact, profile, projects, visitors};

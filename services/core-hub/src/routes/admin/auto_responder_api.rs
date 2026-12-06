@@ -123,9 +123,9 @@ pub async fn load_auto_responder_config(db: &DbPool) -> AutoResponderConfig {
 // ── Template renderer ─────────────────────────────────────────────────────────
 
 const EMBEDDED_HTML_TEMPLATE: &str =
-    include_str!("../../../mail/responder/templates/acknowledgement.html");
+    include_str!("../../../../mail/responder/templates/acknowledgement.html");
 const EMBEDDED_TXT_TEMPLATE: &str =
-    include_str!("../../../mail/responder/templates/acknowledgement.txt");
+    include_str!("../../../../mail/responder/templates/acknowledgement.txt");
 
 pub fn render_email_html(config: &AutoResponderConfig, recipient_email: &str) -> String {
     let base = load_base_html_template();
