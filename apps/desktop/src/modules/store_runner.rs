@@ -383,30 +383,39 @@ pub async fn execute_app_install(
     let mut msg = None;
 
     if let Some(cp) = compose_path.to_str() {
-        let _ = Command::new("docker")
-            .args(["compose", "-f", cp, "pull"])
-            .output();
+        let prereq = check_docker_prerequisites();
+        if !prereq.ready() {
+            final_state = "installed".into();
+            msg = Some(format!(
+                "Docker prerequisites not ready ({}). Run 'nexus doctor --fix' or click 'Install Prerequisites' in Store.",
+                prereq.summary
+            ));
+        } else {
+            let _ = Command::new("docker")
+                .args(["compose", "-f", cp, "pull"])
+                .output();
 
-        if payload.start_after_install {
-            match Command::new("docker")
-                .args(["compose", "-f", cp, "up", "-d", "--remove-orphans"])
-                .output()
-            {
-                Ok(out) if out.status.success() => {
-                    final_state = "running".into();
-                }
-                Ok(out) => {
-                    final_state = "error".into();
-                    healthy = false;
-                    msg = Some(String::from_utf8_lossy(&out.stderr).to_string());
-                }
-                Err(e) => {
-                    final_state = "installed".into();
-                    msg = Some(format!("Docker unavailable locally ({}); staged offline", e));
+            if payload.start_after_install {
+                match Command::new("docker")
+                    .args(["compose", "-f", cp, "up", "-d", "--remove-orphans"])
+                    .output()
+                {
+                    Ok(out) if out.status.success() => {
+                        final_state = "running".into();
+                    }
+                    Ok(out) => {
+                        final_state = "error".into();
+                        healthy = false;
+                        msg = Some(String::from_utf8_lossy(&out.stderr).to_string());
+                    }
+                    Err(e) => {
+                        final_state = "installed".into();
+                        msg = Some(format!("Docker unavailable locally ({}); staged offline", e));
+                    }
                 }
             }
+            let _ = Command::new("docker").args(["image", "prune", "-f"]).output();
         }
-        let _ = Command::new("docker").args(["image", "prune", "-f"]).output();
     }
 
     let mut reg = load_registry();
@@ -1072,5 +1081,158 @@ mod tests {
         let msg_purge = uninstall_local_app(&app_id, true).unwrap();
         assert!(msg_purge.contains("purged"));
         assert!(!app_dir.exists());
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PrereqStatus {
+    pub docker_installed: bool,
+    pub compose_installed: bool,
+    pub daemon_running: bool,
+    pub git_installed: bool,
+    pub ssh_installed: bool,
+    pub summary: String,
+}
+
+impl PrereqStatus {
+    pub fn ready(&self) -> bool {
+        self.docker_installed && self.compose_installed && self.daemon_running
+    }
+}
+
+/// Detects Docker, Docker Compose, Docker daemon health, Git, and SSH on this machine.
+pub fn check_docker_prerequisites() -> PrereqStatus {
+    let docker_installed = Command::new("docker")
+        .arg("--version")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+
+    let compose_installed = Command::new("docker")
+        .args(["compose", "version"])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+
+    let daemon_running = if docker_installed {
+        Command::new("docker")
+            .args(["info", "--format", "{{.ServerVersion}}"])
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    } else {
+        false
+    };
+
+    let git_installed = Command::new("git")
+        .arg("--version")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+
+    let ssh_installed = Command::new("ssh")
+        .arg("-V")
+        .output()
+        .map(|o| o.status.success() || !o.stderr.is_empty())
+        .unwrap_or(false);
+
+    let summary = if docker_installed && compose_installed && daemon_running {
+        "Docker & Compose ready".to_string()
+    } else if !docker_installed {
+        "Docker not installed".to_string()
+    } else if !compose_installed {
+        "Docker Compose v2 missing".to_string()
+    } else {
+        "Docker installed but daemon is not running".to_string()
+    };
+
+    PrereqStatus {
+        docker_installed,
+        compose_installed,
+        daemon_running,
+        git_installed,
+        ssh_installed,
+        summary,
+    }
+}
+
+/// Installs Docker / Docker Compose (or starts Docker Desktop / systemd service) on Windows, Linux, or macOS.
+pub fn install_docker_prerequisites() -> Result<String, String> {
+    let status = check_docker_prerequisites();
+    if status.ready() {
+        return Ok("All Docker prerequisites are already installed and running.".to_string());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        if !status.docker_installed {
+            let out = Command::new("winget")
+                .args([
+                    "install",
+                    "--id",
+                    "Docker.DockerDesktop",
+                    "-e",
+                    "--accept-source-agreements",
+                    "--accept-package-agreements",
+                ])
+                .output()
+                .map_err(|e| format!("Failed to invoke winget: {}", e))?;
+            if out.status.success() {
+                return Ok("Docker Desktop installed via winget. Launch Docker Desktop to start the engine.".to_string());
+            }
+            return Err(format!(
+                "winget install failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            ));
+        } else if !status.daemon_running {
+            let _ = Command::new("cmd")
+                .args(["/C", "start", "", "C:\\Program Files\\Docker\\Docker\\Docker Desktop.exe"])
+                .spawn();
+            return Ok("Launched Docker Desktop. Wait ~20s for the engine to initialize, then click Refresh.".to_string());
+        }
+        Ok("Docker Desktop check completed.".to_string())
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        if !status.docker_installed {
+            let out = Command::new("sh")
+                .args(["-c", "curl -fsSL https://get.docker.com | sudo sh && sudo systemctl enable --now docker"])
+                .output()
+                .map_err(|e| format!("Failed to run Docker installer: {}", e))?;
+            if out.status.success() {
+                return Ok("Docker & Compose installed and started via systemd.".to_string());
+            }
+            return Err(String::from_utf8_lossy(&out.stderr).to_string());
+        } else if !status.daemon_running {
+            let out = Command::new("sudo")
+                .args(["systemctl", "enable", "--now", "docker"])
+                .output()
+                .map_err(|e| e.to_string())?;
+            if out.status.success() {
+                return Ok("Docker daemon started via systemd.".to_string());
+            }
+            return Err(String::from_utf8_lossy(&out.stderr).to_string());
+        }
+        Ok("Linux Docker prerequisites ready.".to_string())
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        if !status.docker_installed {
+            let out = Command::new("brew")
+                .args(["install", "--cask", "docker"])
+                .output()
+                .map_err(|e| format!("Failed to run brew: {}", e))?;
+            if out.status.success() {
+                let _ = Command::new("open").args(["-a", "Docker"]).spawn();
+                return Ok("Docker Desktop installed via Homebrew and launched.".to_string());
+            }
+            return Err(String::from_utf8_lossy(&out.stderr).to_string());
+        } else if !status.daemon_running {
+            let _ = Command::new("open").args(["-a", "Docker"]).spawn();
+            return Ok("Launched Docker Desktop. Wait ~20s for the engine to initialize.".to_string());
+        }
+        Ok("macOS Docker prerequisites ready.".to_string())
     }
 }

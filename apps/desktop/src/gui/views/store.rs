@@ -127,6 +127,36 @@ pub fn render(ui: &mut egui::Ui, state: &mut GuiState, tier: LayoutTier) {
             ui.add_space(8.0);
             pill_badge(ui, &format!("SYNC NOTE: {}", err), ACCENT_AMBER);
         }
+
+        if !state.prereq_status.ready() {
+            ui.add_space(8.0);
+            tile_frame().show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    pill_badge(ui, "PREREQUISITE CHECK", ACCENT_AMBER);
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{} — local Docker apps/games require Docker & Compose.",
+                            state.prereq_status.summary
+                        ))
+                        .font(FontId::proportional(12.0))
+                        .color(TEXT_1),
+                    );
+                    let btn_lbl = if state.prereq_installing {
+                        "Installing Docker…"
+                    } else {
+                        "Install / Start Docker"
+                    };
+                    if !state.prereq_installing && primary_button(ui, btn_lbl).clicked() {
+                        state.prereq_installing = true;
+                        let _ = state.cmd_tx.send(GuiCommand::InstallPrerequisites);
+                    }
+                    if action_button(ui, "Re-check").clicked() {
+                        let _ = state.cmd_tx.send(GuiCommand::CheckPrerequisites);
+                    }
+                });
+            });
+        }
     });
 
     if state.store_show_quorum_panel {

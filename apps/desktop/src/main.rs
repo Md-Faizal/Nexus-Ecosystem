@@ -269,6 +269,13 @@ enum Commands {
         #[arg(long)]
         no_core: bool,
     },
+
+    /// Detect (and optionally auto-install) Docker, Docker Compose, Git, and SSH prerequisites
+    Doctor {
+        /// Automatically install or start missing prerequisites (Docker, Compose)
+        #[arg(long)]
+        fix: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -949,6 +956,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 !no_core,
             )
             .await?;
+        }
+
+        Some(Commands::Doctor { fix }) => {
+            let st = modules::store_runner::check_docker_prerequisites();
+            println!("Nexus Prerequisite Check:");
+            println!("  Docker installed : {}", st.docker_installed);
+            println!("  Docker Compose v2: {}", st.compose_installed);
+            println!("  Docker daemon up : {}", st.daemon_running);
+            println!("  Git installed    : {}", st.git_installed);
+            println!("  SSH installed    : {}", st.ssh_installed);
+            println!("  Summary          : {}", st.summary);
+            if fix && !st.ready() {
+                println!("Installing/starting missing Docker prerequisites...");
+                match modules::store_runner::install_docker_prerequisites() {
+                    Ok(msg) => println!("OK: {}", msg),
+                    Err(e) => eprintln!("Error: {}", e),
+                }
+            }
         }
 
         Some(Commands::Service { action }) => match action {

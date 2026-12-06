@@ -158,6 +158,8 @@ impl NodeMonitorApp {
             prov_deploy_core: true,
             prov_busy: false,
             prov_result: None,
+            prereq_status: crate::modules::store_runner::check_docker_prerequisites(),
+            prereq_installing: false,
             topology_zoom: 1.0,
             topology_pan: Vec2::ZERO,
             topology_view_mode: crate::gui::state::TopologyViewMode::CanBusHybrid,
@@ -453,6 +455,16 @@ impl NodeMonitorApp {
                         }
                     }
                     self.state.prov_result = Some(res);
+                }
+                GuiEvent::PrereqChecked(st) => {
+                    self.state.prereq_status = st;
+                }
+                GuiEvent::PrereqInstalled(res) => {
+                    self.state.prereq_installing = false;
+                    match res {
+                        Ok(msg) => self.state.set_toast(msg, LogLevel::Success, "Prerequisites"),
+                        Err(err) => self.state.set_toast(err, LogLevel::Error, "Prerequisites"),
+                    }
                 }
             }
         }

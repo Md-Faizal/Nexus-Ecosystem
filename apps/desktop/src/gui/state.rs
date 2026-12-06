@@ -319,6 +319,8 @@ pub enum GuiCommand {
         cf_token: Option<String>,
         deploy_core: bool,
     },
+    CheckPrerequisites,
+    InstallPrerequisites,
 }
 
 #[derive(Debug, Clone)]
@@ -364,6 +366,8 @@ pub enum GuiEvent {
         source: String,
     },
     NodeProvisioned(Result<String, String>),
+    PrereqChecked(crate::modules::store_runner::PrereqStatus),
+    PrereqInstalled(Result<String, String>),
 }
 
 #[derive(Debug, Clone)]
@@ -449,6 +453,8 @@ pub struct GuiState {
     pub prov_deploy_core: bool,
     pub prov_busy: bool,
     pub prov_result: Option<Result<String, String>>,
+    pub prereq_status: crate::modules::store_runner::PrereqStatus,
+    pub prereq_installing: bool,
 
     // Topology & Fleet Mesh Controls
     pub topology_zoom: f32,
@@ -1447,6 +1453,24 @@ async fn handle_command(cmd: GuiCommand, tx: &Sender<GuiEvent>) {
             .await;
             let _ = tx.send(GuiEvent::NodeProvisioned(res));
         }
+
+        GuiCommand::CheckPrerequisites => {
+            let st = tokio::task::spawn_blocking(crate::modules::store_runner::check_docker_prerequisites)
+                .await
+                .unwrap_or_default();
+            let _ = tx.send(GuiEvent::PrereqChecked(st));
+        }
+
+        GuiCommand::InstallPrerequisites => {
+            let res = tokio::task::spawn_blocking(crate::modules::store_runner::install_docker_prerequisites)
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()));
+            let _ = tx.send(GuiEvent::PrereqInstalled(res));
+            let st = tokio::task::spawn_blocking(crate::modules::store_runner::check_docker_prerequisites)
+                .await
+                .unwrap_or_default();
+            let _ = tx.send(GuiEvent::PrereqChecked(st));
+        }
     }
 }
 
@@ -1580,6 +1604,8 @@ mod tests {
             prov_deploy_core: true,
             prov_busy: false,
             prov_result: None,
+            prereq_status: Default::default(),
+            prereq_installing: false,
             topology_zoom: 1.0,
             topology_pan: eframe::egui::Vec2::ZERO,
             topology_view_mode: TopologyViewMode::CanBusHybrid,
