@@ -542,7 +542,7 @@ jobs:
           HEALTH_OK=0
           for i in 1 2 3 4 5; do
             sleep 3
-            if curl -sf http://127.0.0.1:3002/healthz >/dev/null; then
+            if curl -sf http://127.0.0.1:3002/health >/dev/null; then
               HEALTH_OK=1
               break
             fi

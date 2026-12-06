@@ -101,9 +101,9 @@ check_slot() {
     local slot="$1"
     local port
     port="$(get_port_for_slot "$slot")"
-    local healthz_url="http://127.0.0.1:${port}/healthz"
+    local health_url="http://127.0.0.1:${port}/health"
 
-    if check_health_endpoint "$healthz_url"; then
+    if check_health_endpoint "$health_url"; then
         return 0
     fi
 

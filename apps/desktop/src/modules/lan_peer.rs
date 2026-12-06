@@ -75,7 +75,7 @@ pub async fn start_lan_peer_server(
 
     let app = Router::new()
         .route("/lan/info", get(lan_info))
-        .route("/healthz", get(lan_health))
+        .route("/health", get(lan_health))
         .route("/api/stats", get(lan_stats))
         .route("/api/fleet/nodes", get(lan_nodes))
         .route("/api/services", get(lan_services))

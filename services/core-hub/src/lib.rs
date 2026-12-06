@@ -223,7 +223,7 @@ pub async fn run_server(config: AppConfig) -> Result<(), Box<dyn std::error::Err
         .route("/install.sh", get(routes::mesh_api::serve_install_sh))
         .route("/install.ps1", get(routes::mesh_api::serve_install_ps1))
         .route("/save-message", post(routes::contact::save_message))
-        .route("/healthz", get(routes::health_api::healthz_probe))
+        .route("/health", get(routes::health_api::healthz_probe))
         .route("/stats", get(routes::health_api::get_node_stats))
         .nest("/api", api_routes)
         .nest_service("/uploads", ServeDir::new(&uploads_dir))
