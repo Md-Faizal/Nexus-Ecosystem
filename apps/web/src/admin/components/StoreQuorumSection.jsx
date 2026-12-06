@@ -19,6 +19,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Server,
   ShieldCheck,
   Sliders,
   Square,
@@ -516,7 +517,7 @@ export default function StoreQuorumSection({ fetchWithAuth, showToast }) {
       {/* ─── NODE SOFTWARE & VERSION INVENTORY MATRIX ─── */}
       {(() => {
         const nodeMap = {};
-        for (const n of nodes || []) {
+        for (const n of fleetNodes || []) {
           nodeMap[n.node_id] = {
             node_id: n.node_id,
             hostname: n.hostname || n.node_id,
