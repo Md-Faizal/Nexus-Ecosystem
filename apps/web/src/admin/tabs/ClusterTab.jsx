@@ -1,6 +1,6 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { motion } from 'framer-motion';
-import { Server, Cpu, HardDrive, Database, Activity, ExternalLink, ShieldCheck, Zap } from 'lucide-react';
+import { Server, Cpu, HardDrive, Database, Activity, ExternalLink, ShieldCheck, Zap, Settings2, Check } from 'lucide-react';
 import MetricCard from '../components/MetricCard';
 import VmTelemetryChart from '../components/VmTelemetryChart';
 import OciProvisionerCard from '../components/OciProvisionerCard';
@@ -40,6 +40,45 @@ export default function ClusterTab({ cluster, onOpenReportPreview }) {
   const gcpMemUsed = gcp.memory?.usedPercent ?? 0;
   const gcpDiskUsed = gcp.disk?.usedPercent ?? 0;
   const gcpOnline = (gcp.status || 'offline').toLowerCase() === 'online';
+
+  const DEFAULT_MONITORS = [
+    { key: 'core', name: 'Nexus Core & Portfolio', url: 'https://faizal.uk/health', defaultId: '36vor', defaultStyle: 'v1' },
+    { key: 'macos', name: 'macOS Business Suite', url: 'https://mac.faizal.uk/health', defaultId: '36vor', defaultStyle: 'v2' },
+    { key: 'mail', name: 'Stalwart Mail (Web/JMAP)', url: 'https://mail.faizal.uk/health', defaultId: '36vor', defaultStyle: 'v3' },
+  ];
+
+  const [monitorIds, setMonitorIds] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('nexus_betterstack_monitors') || '{}');
+      return {
+        core: saved.core || '36vor',
+        macos: saved.macos || '36vor',
+        mail: saved.mail || '36vor',
+      };
+    } catch {
+      return { core: '36vor', macos: '36vor', mail: '36vor' };
+    }
+  });
+  const [badgeStyles, setBadgeStyles] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('nexus_betterstack_styles') || '{}');
+      return {
+        core: saved.core || 'v1',
+        macos: saved.macos || 'v2',
+        mail: saved.mail || 'v3',
+      };
+    } catch {
+      return { core: 'v1', macos: 'v2', mail: 'v3' };
+    }
+  });
+  const [editingMonitors, setEditingMonitors] = useState(false);
+
+  const saveMonitorConfig = (nextIds, nextStyles) => {
+    setMonitorIds(nextIds);
+    setBadgeStyles(nextStyles);
+    localStorage.setItem('nexus_betterstack_monitors', JSON.stringify(nextIds));
+    localStorage.setItem('nexus_betterstack_styles', JSON.stringify(nextStyles));
+  };
 
   return (
     <div className="space-y-8" style={{ display: 'flex', flexDirection: 'column', gap: '32px' }}>
@@ -86,6 +125,93 @@ export default function ClusterTab({ cluster, onOpenReportPreview }) {
             <span>Cockpit Console</span>
             <ExternalLink className="w-3.5 h-3.5" />
           </a>
+        </div>
+      </div>
+
+      {/* Better Stack Live Uptime Monitors */}
+      <div
+        className="rounded-3xl backdrop-blur-xl"
+        style={{
+          padding: '22px 26px',
+          backgroundColor: 'rgba(18, 19, 22, 0.85)',
+          border: '1px solid rgba(255, 255, 255, 0.09)',
+        }}
+      >
+        <div className="flex items-center justify-between gap-3 mb-4">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-[#89ff00]" />
+            <span className="text-xs font-mono font-semibold text-white uppercase tracking-wider">
+              Better Stack Uptime Monitors
+            </span>
+          </div>
+          <button
+            onClick={() => setEditingMonitors((v) => !v)}
+            className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] font-mono text-neutral-300 cursor-pointer transition-colors"
+          >
+            {editingMonitors ? <Check className="w-3.5 h-3.5 text-[#89ff00]" /> : <Settings2 className="w-3.5 h-3.5" />}
+            <span>{editingMonitors ? 'Done' : 'Configure IDs'}</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          {DEFAULT_MONITORS.map((m) => {
+            const id = monitorIds[m.key] || m.defaultId;
+            const style = badgeStyles[m.key] || m.defaultStyle;
+            const badgeSrc = `https://incidents.betterstack.com/status-badges/${style}/monitor/${encodeURIComponent(id)}.svg`;
+            return (
+              <div
+                key={m.key}
+                className="p-3.5 rounded-2xl bg-white/[0.03] border border-white/10 flex flex-col justify-between gap-3"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-semibold text-white">{m.name}</div>
+                    <a
+                      href={m.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[11px] font-mono text-neutral-400 hover:text-[#89ff00] transition-colors break-all"
+                    >
+                      {m.url}
+                    </a>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <a
+                    href="https://incidents.betterstack.com/?utm_source=status_badge"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-block"
+                  >
+                    <img src={badgeSrc} alt={`${m.name} Better Stack Badge`} className="h-6 w-auto" />
+                  </a>
+                  <span className="text-[10px] font-mono text-neutral-500 uppercase">{style} · {id}</span>
+                </div>
+
+                {editingMonitors && (
+                  <div className="pt-2 border-t border-white/10 flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={id}
+                      onChange={(e) => saveMonitorConfig({ ...monitorIds, [m.key]: e.target.value.trim() }, badgeStyles)}
+                      placeholder="Monitor ID (e.g. 36vor)"
+                      className="flex-1 min-w-0 px-2 py-1 rounded-lg bg-black/50 border border-white/15 text-[11px] font-mono text-white focus:border-[#89ff00]/60 focus:outline-none"
+                    />
+                    <select
+                      value={style}
+                      onChange={(e) => saveMonitorConfig(monitorIds, { ...badgeStyles, [m.key]: e.target.value })}
+                      className="px-2 py-1 rounded-lg bg-black/50 border border-white/15 text-[11px] font-mono text-white focus:outline-none"
+                    >
+                      <option value="v1">v1</option>
+                      <option value="v2">v2</option>
+                      <option value="v3">v3</option>
+                    </select>
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       </div>
 
