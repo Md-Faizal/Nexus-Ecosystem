@@ -73,7 +73,7 @@ pub async fn list_store_catalog(State(state): State<SharedState>) -> impl IntoRe
     }))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 pub struct DeployAppPayload {
     pub node_id: Option<String>,
     #[serde(default = "default_true")]
@@ -86,6 +86,7 @@ fn default_true() -> bool {
 
 pub async fn deploy_store_app(
     State(state): State<SharedState>,
+    headers: HeaderMap,
     Path(app_id): Path<String>,
     Json(payload): Json<DeployAppPayload>,
 ) -> impl IntoResponse {
@@ -124,21 +125,58 @@ pub async fn deploy_store_app(
     };
 
     match dispatch_install_to_node(&state, &app, &target_node, payload.start_after_install).await {
-        Ok(dispatched_live) => (
+        Ok(true) => (
             StatusCode::OK,
             Json(serde_json::json!({
                 "success": true,
                 "app_id": app.id,
                 "node_id": target_node,
                 "version": app.version,
-                "dispatched_live": dispatched_live,
-                "message": if dispatched_live {
-                    format!("Dispatched {} v{} install to {}", app.id, app.version, target_node)
-                } else {
-                    format!("Node {} is offline; queued {} v{} for install on reconnect", target_node, app.id, app.version)
-                }
+                "dispatched_live": true,
+                "message": format!("Dispatched {} v{} install to {}", app.id, app.version, target_node)
             })),
         ),
+        Ok(false) => {
+            if headers.get("x-nexus-forwarded").is_none() && !state.config.peer_endpoints.is_empty() {
+                if let Ok(cli) = reqwest::Client::builder()
+                    .timeout(std::time::Duration::from_secs(8))
+                    .build()
+                {
+                    for (_, peer_url) in &state.config.peer_endpoints {
+                        let url = format!("{}/api/store/apps/{}/deploy", peer_url.trim_end_matches('/'), app_id);
+                        let mut req = cli.post(&url).header("x-nexus-forwarded", "1").json(&serde_json::json!({
+                            "node_id": target_node,
+                            "start_after_install": payload.start_after_install
+                        }));
+                        for h in ["authorization", "x-admin-pin"] {
+                            if let Some(v) = headers.get(h) {
+                                req = req.header(h, v);
+                            }
+                        }
+                        if let Ok(resp) = req.send().await {
+                            if resp.status().is_success() {
+                                if let Ok(val) = resp.json::<serde_json::Value>().await {
+                                    if val["dispatched_live"].as_bool() == Some(true) {
+                                        return (StatusCode::OK, Json(val));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            (
+                StatusCode::OK,
+                Json(serde_json::json!({
+                    "success": true,
+                    "app_id": app.id,
+                    "node_id": target_node,
+                    "version": app.version,
+                    "dispatched_live": false,
+                    "message": format!("Node {} is offline; queued {} v{} for install on reconnect", target_node, app.id, app.version)
+                })),
+            )
+        }
         Err(e) => (
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({ "success": false, "error": e })),
