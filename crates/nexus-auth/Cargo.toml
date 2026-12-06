@@ -1,0 +1,15 @@
+[package]
+name = "nexus-auth"
+version = "0.1.0"
+edition = "2021"
+description = "Nexus Central Auth cryptographic primitives: Argon2id, JWT, OTP, PATs, and RFC 8628 device codes"
+
+[dependencies]
+argon2 = "0.5"
+chrono = { version = "0.4", features = ["serde"] }
+hex = "0.4"
+jsonwebtoken = "9.3"
+rand = "0.8"
+serde = { version = "1.0", features = ["derive"] }
+sha2 = "0.10"
+tokio = { version = "1", features = ["sync", "rt"] }

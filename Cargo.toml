@@ -3,7 +3,10 @@ resolver = "2"
 members = [
     "apps/desktop",
     "apps/mobile/rust-core",
+    "crates/nexus-auth",
+    "crates/nexus-config",
     "crates/nexus-protocol",
+    "crates/nexus-theme",
     "services/core-hub",
     "services/watchdog",
 ]

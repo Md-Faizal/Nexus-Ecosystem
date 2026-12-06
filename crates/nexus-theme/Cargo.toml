@@ -1,0 +1,7 @@
+[package]
+name = "nexus-theme"
+version = "0.1.0"
+edition = "2021"
+description = "Shared Nexus Obsidian color, spacing, and breakpoint tokens aligned with Android DESIGN_LANGUAGE.md"
+
+[dependencies]

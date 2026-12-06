@@ -1,5 +1,6 @@
 @import url('https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&family=Inter:wght@300;400;500;600;700;800&family=Orbitron:wght@500;600;700;800;900&family=Rajdhani:wght@500;600;700&family=Share+Tech+Mono&display=swap');
 @import "tailwindcss";
+@import "../shared/tokens.css";
 
 @source "../../admin.html";
 @source "./**/*.{jsx,js,html}";
@@ -21,8 +22,8 @@
 html, body {
   margin: 0;
   padding: 0;
-  background-color: #000000;
-  color: #f8fafc;
+  background-color: var(--nexus-bg-void);
+  color: var(--nexus-text-primary);
   font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   overflow-x: hidden;
   min-height: 100vh;
@@ -30,21 +31,17 @@ html, body {
 
 /* Card and Container Standards */
 .admin-card {
-  background-color: rgba(18, 19, 22, 0.85);
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  border-radius: 24px;
+  background-color: var(--nexus-bg-card);
+  border: 1px solid var(--nexus-border-subtle);
+  border-radius: var(--nexus-radius-xl);
   padding: 28px;
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
 }
 
 .admin-card-compact {
-  background-color: rgba(18, 19, 22, 0.85);
-  border: 1px solid rgba(255, 255, 255, 0.09);
+  background-color: var(--nexus-bg-card);
+  border: 1px solid var(--nexus-border-subtle);
   border-radius: 20px;
   padding: 20px;
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
 }
 
 .admin-input {

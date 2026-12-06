@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+﻿import React, { useState, useEffect, useCallback } from 'react';
 import { motion } from 'framer-motion';
 import { Server, Cpu, HardDrive, Database, Activity, ExternalLink, ShieldCheck, Zap, Settings2, Check, Vote, RefreshCw } from 'lucide-react';
 import MetricCard from '../components/MetricCard';
@@ -145,8 +145,8 @@ export default function ClusterTab({ cluster, onOpenReportPreview }) {
       >
         <div>
           <div className="flex items-center gap-2 mb-1.5">
-            <span className="w-2 h-2 rounded-full bg-[#89ff00] animate-pulse" />
-            <span className="text-xs font-mono font-semibold text-[#89ff00] tracking-widest uppercase">
+            <span className="w-2 h-2 rounded-full bg-[#55ff00] animate-pulse" />
+            <span className="text-xs font-mono font-semibold text-[#55ff00] tracking-widest uppercase">
               High-Availability Cluster Telemetry
             </span>
           </div>
@@ -163,14 +163,14 @@ export default function ClusterTab({ cluster, onOpenReportPreview }) {
             onClick={onOpenReportPreview}
             className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-mono font-semibold text-white transition-all cursor-pointer"
           >
-            <Zap className="w-4 h-4 text-[#89ff00]" />
+            <Zap className="w-4 h-4 text-[#55ff00]" />
             <span>24h Report</span>
           </button>
           <a
             href="https://cockpit.faizal.uk"
             target="_blank"
             rel="noopener noreferrer"
-            className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#89ff00]/10 hover:bg-[#89ff00]/20 border border-[#89ff00]/30 text-xs font-mono font-semibold text-[#89ff00] transition-all"
+            className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#55ff00]/10 hover:bg-[#55ff00]/20 border border-[#55ff00]/30 text-xs font-mono font-semibold text-[#55ff00] transition-all"
           >
             <span>Cockpit Console</span>
             <ExternalLink className="w-3.5 h-3.5" />
@@ -184,18 +184,18 @@ export default function ClusterTab({ cluster, onOpenReportPreview }) {
         style={{
           padding: '22px 26px',
           backgroundColor: 'rgba(18, 19, 22, 0.85)',
-          border: '1px solid rgba(137, 255, 0, 0.18)',
+          border: '1px solid rgba(85, 255, 0, 0.18)',
         }}
       >
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
           <div className="flex items-center gap-2">
-            <Vote className="w-4 h-4 text-[#89ff00]" />
+            <Vote className="w-4 h-4 text-[#55ff00]" />
             <span className="text-xs font-mono font-semibold text-white uppercase tracking-wider">
               Live Quorum &amp; Failover Control Plane
             </span>
             {quorumData?.all_clouds_dark && (
               <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                ALL CLOUDS DARK — EDGE SURVIVOR
+                ALL CLOUDS DARK â€” EDGE SURVIVOR
               </span>
             )}
           </div>
@@ -211,7 +211,7 @@ export default function ClusterTab({ cluster, onOpenReportPreview }) {
             <button
               onClick={() => handleQuorumAction('/api/quorum/elect', 'Quorum Election')}
               disabled={quorumBusy}
-              className="px-3 py-1.5 rounded-lg bg-[#89ff00]/15 hover:bg-[#89ff00]/25 border border-[#89ff00]/30 text-[11px] font-mono font-semibold text-[#89ff00] cursor-pointer"
+              className="px-3 py-1.5 rounded-lg bg-[#55ff00]/15 hover:bg-[#55ff00]/25 border border-[#55ff00]/30 text-[11px] font-mono font-semibold text-[#55ff00] cursor-pointer"
             >
               Run Quorum Election
             </button>
@@ -226,7 +226,7 @@ export default function ClusterTab({ cluster, onOpenReportPreview }) {
         </div>
 
         {quorumNotice && (
-          <div className="mb-3 px-3 py-2 rounded-xl bg-white/5 border border-white/10 text-xs font-mono text-[#89ff00]">
+          <div className="mb-3 px-3 py-2 rounded-xl bg-white/5 border border-white/10 text-xs font-mono text-[#55ff00]">
             {quorumNotice}
           </div>
         )}
@@ -239,7 +239,7 @@ export default function ClusterTab({ cluster, onOpenReportPreview }) {
                 key={c.node_id}
                 className={`p-3.5 rounded-2xl border ${
                   isLeader
-                    ? 'bg-[#89ff00]/[0.06] border-[#89ff00]/35'
+                    ? 'bg-[#55ff00]/[0.06] border-[#55ff00]/35'
                     : 'bg-white/[0.03] border-white/10'
                 }`}
               >
@@ -248,7 +248,7 @@ export default function ClusterTab({ cluster, onOpenReportPreview }) {
                   <span
                     className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold ${
                       isLeader
-                        ? 'bg-[#89ff00]/20 text-[#89ff00]'
+                        ? 'bg-[#55ff00]/20 text-[#55ff00]'
                         : c.online
                         ? 'bg-emerald-500/15 text-emerald-300'
                         : 'bg-red-500/15 text-red-400'
@@ -282,7 +282,7 @@ export default function ClusterTab({ cluster, onOpenReportPreview }) {
       >
         <div className="flex items-center justify-between gap-3 mb-4">
           <div className="flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 text-[#89ff00]" />
+            <ShieldCheck className="w-4 h-4 text-[#55ff00]" />
             <span className="text-xs font-mono font-semibold text-white uppercase tracking-wider">
               Better Stack Uptime Monitors
             </span>
@@ -291,7 +291,7 @@ export default function ClusterTab({ cluster, onOpenReportPreview }) {
             onClick={() => setEditingMonitors((v) => !v)}
             className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] font-mono text-neutral-300 cursor-pointer transition-colors"
           >
-            {editingMonitors ? <Check className="w-3.5 h-3.5 text-[#89ff00]" /> : <Settings2 className="w-3.5 h-3.5" />}
+            {editingMonitors ? <Check className="w-3.5 h-3.5 text-[#55ff00]" /> : <Settings2 className="w-3.5 h-3.5" />}
             <span>{editingMonitors ? 'Done' : 'Configure IDs'}</span>
           </button>
         </div>
@@ -313,7 +313,7 @@ export default function ClusterTab({ cluster, onOpenReportPreview }) {
                       href={m.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="text-[11px] font-mono text-neutral-400 hover:text-[#89ff00] transition-colors break-all"
+                      className="text-[11px] font-mono text-neutral-400 hover:text-[#55ff00] transition-colors break-all"
                     >
                       {m.url}
                     </a>
@@ -329,7 +329,7 @@ export default function ClusterTab({ cluster, onOpenReportPreview }) {
                   >
                     <img src={badgeSrc} alt={`${m.name} Better Stack Badge`} className="h-6 w-auto" />
                   </a>
-                  <span className="text-[10px] font-mono text-neutral-500 uppercase">{style} · {id}</span>
+                  <span className="text-[10px] font-mono text-neutral-500 uppercase">{style} Â· {id}</span>
                 </div>
 
                 {editingMonitors && (
@@ -339,7 +339,7 @@ export default function ClusterTab({ cluster, onOpenReportPreview }) {
                       value={id}
                       onChange={(e) => saveMonitorConfig({ ...monitorIds, [m.key]: e.target.value.trim() }, badgeStyles)}
                       placeholder="Monitor ID (e.g. 36vor)"
-                      className="flex-1 min-w-0 px-2 py-1 rounded-lg bg-black/50 border border-white/15 text-[11px] font-mono text-white focus:border-[#89ff00]/60 focus:outline-none"
+                      className="flex-1 min-w-0 px-2 py-1 rounded-lg bg-black/50 border border-white/15 text-[11px] font-mono text-white focus:border-[#55ff00]/60 focus:outline-none"
                     />
                     <select
                       value={style}
@@ -368,7 +368,7 @@ export default function ClusterTab({ cluster, onOpenReportPreview }) {
       <section className="space-y-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="p-2 rounded-xl bg-[#89ff00]/10 border border-[#89ff00]/20 text-[#89ff00]">
+            <div className="p-2 rounded-xl bg-[#55ff00]/10 border border-[#55ff00]/20 text-[#55ff00]">
               <Server className="w-5 h-5" />
             </div>
             <div>
@@ -376,7 +376,7 @@ export default function ClusterTab({ cluster, onOpenReportPreview }) {
                 <h3 className="text-base sm:text-lg font-bold text-white leading-tight">
                   Node 01 // Primary Node // {primary.node || 'Primary Core'}
                 </h3>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#89ff00]/15 text-[#89ff00] border border-[#89ff00]/30">
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#55ff00]/15 text-[#55ff00] border border-[#55ff00]/30">
                   ONLINE
                 </span>
               </div>

@@ -1,4 +1,5 @@
 @import url('https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&family=Inter:wght@300;400;500;600;700&family=Share+Tech+Mono&display=swap');
+@import "../shared/tokens.css";
 
 /* Melodrama Variable Font (All Weights 300-700 in ONE Ultra-Fast 40KB Modern WOFF2) */
 @font-face {
@@ -20,9 +21,9 @@
 }
 
 [data-theme='dark'] {
-  --bg-primary: #0a0a0a;
-  --bg-secondary: #121212;
-  --text-primary: #f8fafc;
+  --bg-primary: var(--nexus-bg-void);
+  --bg-secondary: var(--nexus-bg-card);
+  --text-primary: var(--nexus-text-primary);
   --text-muted: #94a3b8;
   --border-color: #27272a;
   --accent-color: #ffffff;

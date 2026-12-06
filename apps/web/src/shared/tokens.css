@@ -1,0 +1,27 @@
+/* Nexus Obsidian Design Tokens — Canonical Reference: apps/mobile/DESIGN_LANGUAGE.md */
+:root {
+  --nexus-bg-void: #000000;
+  --nexus-bg-rail: #07070A;
+  --nexus-bg-card: #121316;
+  --nexus-bg-elevated: #1A1C20;
+  --nexus-bg-glass: rgba(20, 21, 25, 0.72);
+
+  --nexus-border-subtle: rgba(255, 255, 255, 0.08);
+  --nexus-border-strong: rgba(255, 255, 255, 0.16);
+
+  --nexus-text-primary: #F8FAFC;
+  --nexus-text-secondary: #A1A1AF;
+  --nexus-text-muted: #5C5C6A;
+
+  --nexus-brand-lime: #55FF00;
+  --nexus-success: #22C55E;
+  --nexus-info: #38BDF8;
+  --nexus-warning: #F59E0B;
+  --nexus-danger: #EF4444;
+  --nexus-ai: #A78BFA;
+
+  --nexus-radius-sm: 8px;
+  --nexus-radius-md: 12px;
+  --nexus-radius-lg: 16px;
+  --nexus-radius-xl: 24px;
+}

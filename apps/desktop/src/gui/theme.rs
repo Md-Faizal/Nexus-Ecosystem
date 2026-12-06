@@ -1,28 +1,33 @@
 use eframe::egui;
 use egui::{Color32, FontId, Frame, Margin, Rounding, Sense, Stroke, Vec2};
 
-// ─── Obsidian Flight Deck 2.0 Color Tokens ───
-pub const BG_VOID: Color32 = Color32::from_rgb(0, 0, 0);
-pub const BG_RAIL: Color32 = Color32::from_rgb(7, 7, 10);
-pub const BG_CARD: Color32 = Color32::from_rgb(11, 11, 15);
-pub const BG_TILE: Color32 = Color32::from_rgb(16, 16, 22);
-pub const BG_ROW: Color32 = Color32::from_rgb(14, 14, 19);
-pub const BG_ELEVATED: Color32 = Color32::from_rgb(20, 20, 27);
-pub const BG_SHEET: Color32 = Color32::from_rgb(9, 9, 12);
+const fn to_color32(c: nexus_theme::Rgb) -> Color32 {
+    Color32::from_rgb(c.0, c.1, c.2)
+}
 
-pub const BORDER_SUBTLE: Color32 = Color32::from_rgb(26, 26, 33);
-pub const BORDER_STRONG: Color32 = Color32::from_rgb(48, 48, 58);
+// ─── Nexus Obsidian Tokens (Canonical Reference: apps/mobile/DESIGN_LANGUAGE.md) ───
+pub const BG_VOID: Color32 = to_color32(nexus_theme::BG_VOID);
+pub const BG_RAIL: Color32 = to_color32(nexus_theme::BG_RAIL);
+pub const BG_CARD: Color32 = to_color32(nexus_theme::BG_CARD);
+pub const BG_TILE: Color32 = to_color32(nexus_theme::BG_TILE);
+pub const BG_ROW: Color32 = to_color32(nexus_theme::BG_ROW);
+pub const BG_ELEVATED: Color32 = to_color32(nexus_theme::BG_ELEVATED);
+pub const BG_SHEET: Color32 = to_color32(nexus_theme::BG_SHEET);
 
-pub const TEXT_1: Color32 = Color32::from_rgb(250, 250, 252);
-pub const TEXT_2: Color32 = Color32::from_rgb(161, 161, 175);
-pub const TEXT_3: Color32 = Color32::from_rgb(92, 92, 106);
+pub const BORDER_SUBTLE: Color32 = to_color32(nexus_theme::BORDER_SUBTLE);
+pub const BORDER_STRONG: Color32 = to_color32(nexus_theme::BORDER_STRONG);
 
-// ─── Surgical Semantic Accents ───
-pub const ACCENT_EMERALD: Color32 = Color32::from_rgb(16, 185, 129);
-pub const ACCENT_CYAN: Color32 = Color32::from_rgb(56, 189, 248);
-pub const ACCENT_VIOLET: Color32 = Color32::from_rgb(167, 139, 250);
-pub const ACCENT_AMBER: Color32 = Color32::from_rgb(245, 158, 11);
-pub const ACCENT_CRIMSON: Color32 = Color32::from_rgb(239, 68, 68);
+pub const TEXT_1: Color32 = to_color32(nexus_theme::TEXT_1);
+pub const TEXT_2: Color32 = to_color32(nexus_theme::TEXT_2);
+pub const TEXT_3: Color32 = to_color32(nexus_theme::TEXT_3);
+
+// ─── Surgical Semantic Accents + FZ Brand Lime ───
+pub const BRAND_LIME: Color32 = to_color32(nexus_theme::BRAND_LIME);
+pub const ACCENT_EMERALD: Color32 = to_color32(nexus_theme::ACCENT_EMERALD);
+pub const ACCENT_CYAN: Color32 = to_color32(nexus_theme::ACCENT_CYAN);
+pub const ACCENT_VIOLET: Color32 = to_color32(nexus_theme::ACCENT_VIOLET);
+pub const ACCENT_AMBER: Color32 = to_color32(nexus_theme::ACCENT_AMBER);
+pub const ACCENT_CRIMSON: Color32 = to_color32(nexus_theme::ACCENT_CRIMSON);
 
 /// Responsive layout breakpoints computed from available content width.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
