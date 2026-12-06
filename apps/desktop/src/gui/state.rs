@@ -308,6 +308,17 @@ pub enum GuiCommand {
         purge_data: bool,
     },
     RunDaemonAction(DaemonAction),
+    ProvisionNode {
+        hub_url: String,
+        pin: Option<String>,
+        host: String,
+        port: u16,
+        user: String,
+        ssh_key: Option<String>,
+        password: Option<String>,
+        cf_token: Option<String>,
+        deploy_core: bool,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -352,6 +363,7 @@ pub enum GuiEvent {
         level: LogLevel,
         source: String,
     },
+    NodeProvisioned(Result<String, String>),
 }
 
 #[derive(Debug, Clone)]
@@ -425,6 +437,18 @@ pub struct GuiState {
     pub store_error: Option<String>,
     pub quorum_status: Option<QuorumStatusResponse>,
     pub overflow_draft: nexus_protocol::OverflowThresholds,
+
+    // 1-Click Bare-Metal VM Provisioning
+    pub prov_show_panel: bool,
+    pub prov_host: String,
+    pub prov_port: String,
+    pub prov_user: String,
+    pub prov_password: String,
+    pub prov_ssh_key: String,
+    pub prov_cf_token: String,
+    pub prov_deploy_core: bool,
+    pub prov_busy: bool,
+    pub prov_result: Option<Result<String, String>>,
 
     // Topology & Fleet Mesh Controls
     pub topology_zoom: f32,
@@ -1371,6 +1395,58 @@ async fn handle_command(cmd: GuiCommand, tx: &Sender<GuiEvent>) {
                 }
             }
         }
+
+        GuiCommand::ProvisionNode {
+            hub_url,
+            pin,
+            host,
+            port,
+            user,
+            ssh_key,
+            password,
+            cf_token,
+            deploy_core,
+        } => {
+            let base = crate::modules::store_runner::hub_http_base(&hub_url);
+            let res: Result<String, String> = async {
+                let client = reqwest::Client::builder()
+                    .timeout(std::time::Duration::from_secs(300))
+                    .build()
+                    .map_err(|e| e.to_string())?;
+                let mut req = client.post(format!("{}/api/fleet/provision-node", base));
+                if let Some(p) = pin.as_deref() {
+                    if !p.is_empty() {
+                        req = req.header("Authorization", p);
+                    }
+                }
+                let resp = req
+                    .json(&serde_json::json!({
+                        "host": host,
+                        "port": port,
+                        "user": user,
+                        "ssh_key": ssh_key,
+                        "password": password,
+                        "cf_tunnel_token": cf_token,
+                        "deploy_core": deploy_core,
+                    }))
+                    .send()
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let status = resp.status();
+                let val: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+                if status.is_success() && val["status"].as_str() == Some("ok") {
+                    Ok(format!("Node {} provisioned and joining mesh!", host))
+                } else {
+                    Err(val["error"]
+                        .as_str()
+                        .or_else(|| val["stderr"].as_str())
+                        .unwrap_or("Provisioning failed")
+                        .to_string())
+                }
+            }
+            .await;
+            let _ = tx.send(GuiEvent::NodeProvisioned(res));
+        }
     }
 }
 
@@ -1494,6 +1570,16 @@ mod tests {
             store_error: None,
             quorum_status: None,
             overflow_draft: nexus_protocol::OverflowThresholds::default(),
+            prov_show_panel: false,
+            prov_host: String::new(),
+            prov_port: "22".to_string(),
+            prov_user: "ubuntu".to_string(),
+            prov_password: String::new(),
+            prov_ssh_key: String::new(),
+            prov_cf_token: String::new(),
+            prov_deploy_core: true,
+            prov_busy: false,
+            prov_result: None,
             topology_zoom: 1.0,
             topology_pan: eframe::egui::Vec2::ZERO,
             topology_view_mode: TopologyViewMode::CanBusHybrid,

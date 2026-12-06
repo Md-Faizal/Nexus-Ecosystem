@@ -146,6 +146,16 @@ impl NodeMonitorApp {
             store_error: None,
             quorum_status: None,
             overflow_draft: nexus_protocol::OverflowThresholds::default(),
+            prov_show_panel: false,
+            prov_host: String::new(),
+            prov_port: "22".to_string(),
+            prov_user: "ubuntu".to_string(),
+            prov_password: String::new(),
+            prov_ssh_key: String::new(),
+            prov_cf_token: String::new(),
+            prov_deploy_core: true,
+            prov_busy: false,
+            prov_result: None,
             topology_zoom: 1.0,
             topology_pan: Vec2::ZERO,
             topology_view_mode: crate::gui::state::TopologyViewMode::CanBusHybrid,
@@ -427,6 +437,20 @@ impl NodeMonitorApp {
                 }
                 GuiEvent::Toast { msg, level, source } => {
                     self.state.set_toast(msg, level, &source);
+                }
+                GuiEvent::NodeProvisioned(res) => {
+                    self.state.prov_busy = false;
+                    match &res {
+                        Ok(msg) => {
+                            self.state.prov_password.clear();
+                            self.state.prov_ssh_key.clear();
+                            self.state.set_toast(msg.clone(), LogLevel::Success, "Provisioner");
+                        }
+                        Err(err) => {
+                            self.state.set_toast(err.clone(), LogLevel::Error, "Provisioner");
+                        }
+                    }
+                    self.state.prov_result = Some(res);
                 }
             }
         }

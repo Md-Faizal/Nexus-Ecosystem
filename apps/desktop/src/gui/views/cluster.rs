@@ -37,8 +37,69 @@ pub fn render(ui: &mut egui::Ui, state: &mut GuiState, tier: LayoutTier) {
                 if let Some(ms) = state.hub_latency_ms {
                     pill_badge(ui, &format!("RTT {}ms", ms), ACCENT_EMERALD);
                 }
+                let prov_lbl = if state.prov_show_panel { "Close VM Setup" } else { "+ Add Bare-Metal VM" };
+                if action_button(ui, prov_lbl).clicked() {
+                    state.prov_show_panel = !state.prov_show_panel;
+                }
             });
         });
+
+        if state.prov_show_panel {
+            ui.add_space(10.0);
+            row_frame().show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(
+                    egui::RichText::new("1-CLICK BARE-METAL VM PROVISIONER (SSH -> DOCKER + NGINX + CLOUDFLARED + NEXUS AGENT)")
+                        .font(FontId::monospace(10.5))
+                        .color(ACCENT_EMERALD),
+                );
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Host/IP:");
+                    ui.add(egui::TextEdit::singleline(&mut state.prov_host).desired_width(170.0).hint_text("192.168.1.50"));
+                    ui.label("Port:");
+                    ui.add(egui::TextEdit::singleline(&mut state.prov_port).desired_width(48.0));
+                    ui.label("User:");
+                    ui.add(egui::TextEdit::singleline(&mut state.prov_user).desired_width(90.0));
+                    ui.checkbox(&mut state.prov_deploy_core, "Deploy Core Hub Replica");
+                });
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("SSH Password (optional):");
+                    ui.add(egui::TextEdit::singleline(&mut state.prov_password).password(true).desired_width(150.0));
+                    ui.label("CF Tunnel Token (optional):");
+                    ui.add(egui::TextEdit::singleline(&mut state.prov_cf_token).password(true).desired_width(170.0));
+                });
+                ui.add_space(4.0);
+                ui.label("SSH Private Key (optional, leave blank if hub key is authorized):");
+                ui.add(egui::TextEdit::multiline(&mut state.prov_ssh_key).desired_rows(2).desired_width(ui.available_width()));
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    let btn_lbl = if state.prov_busy { "Provisioning…" } else { "Provision & Join Mesh" };
+                    if primary_button(ui, btn_lbl).clicked() && !state.prov_busy && !state.prov_host.trim().is_empty() {
+                        state.prov_busy = true;
+                        state.prov_result = None;
+                        let _ = state.cmd_tx.send(GuiCommand::ProvisionNode {
+                            hub_url: state.hub_url_input.clone(),
+                            pin: state.effective_pin(),
+                            host: state.prov_host.trim().to_string(),
+                            port: state.prov_port.trim().parse().unwrap_or(22),
+                            user: if state.prov_user.trim().is_empty() { "ubuntu".to_string() } else { state.prov_user.trim().to_string() },
+                            ssh_key: if state.prov_ssh_key.trim().is_empty() { None } else { Some(state.prov_ssh_key.trim().to_string()) },
+                            password: if state.prov_password.is_empty() { None } else { Some(state.prov_password.clone()) },
+                            cf_token: if state.prov_cf_token.trim().is_empty() { None } else { Some(state.prov_cf_token.trim().to_string()) },
+                            deploy_core: state.prov_deploy_core,
+                        });
+                    }
+                    if let Some(ref res) = state.prov_result {
+                        match res {
+                            Ok(m) => pill_badge(ui, m, ACCENT_EMERALD),
+                            Err(e) => pill_badge(ui, e, Color32::from_rgb(239, 68, 68)),
+                        }
+                    }
+                });
+            });
+        }
 
         ui.add_space(8.0);
 
