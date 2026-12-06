@@ -8,7 +8,7 @@
 > 3. **No Hardcoding:** Node names, IPs, ports, and secrets always come from configuration or dynamic discovery.
 > 4. **Clean, Descriptive, Real-Time UIs:** Every surface uses real-time data, minimal chrome, responsive layouts, and shared design tokens.
 >
-> **Status:** Phase 1 Complete (Unified Design Tokens) — Ready for Phase 2  
+> **Status:** Phase 4 Active (`apps/desktop` Headless Agent / GUI Split + `nexus-config` Wired)  
 > **Initiated:** 2026-12-06  
 > **Primary Tracking File:** `docs/NEXUS_ECOSYSTEM_REFACTOR_AND_THEME_DIARY.md`
 
@@ -131,10 +131,10 @@ We will execute one phase at a time, testing and verifying after each phase:
   * `services/control-plane` (Fleet WS, Quorum, LiteFS promotion, Store, VM provisioner, health reports)
 - [ ] Keep HTTP path compatibility (`/api/*`, `/oauth/*`, `/admin/*`) via Nginx or router composition so existing clients never break.
 
-### Phase 4: Separate `apps/desktop` into `apps/nexus-agent` (Daemon/CLI) & `apps/nexus-desktop` (GUI)
-- [ ] Extract `modules/` (Docker, Watchdog, Tailscale, mDNS fallback, LAN peer, Survivor, Store runner, Tunnel) into `apps/nexus-agent` (or shared library crate).
-- [ ] Keep `apps/nexus-desktop` as a thin, fast `egui` UI that talks to the local `nexus-agent` + `control-plane` API.
-- [ ] Consolidate `~/.nexus/watchdog.json`, `~/.nexus/survivor.json`, and `config.json` into a single `crates/nexus-config` schema.
+### Phase 4: Separate `apps/desktop` into Headless Agent & Optional Desktop GUI
+- [x] Gate `gui` behind an optional Cargo feature (`default = ["hub", "gui"]`, `gui = ["dep:eframe"]`) so cloud servers can build pure headless `nexus` binaries (`--no-default-features --features hub`).
+- [x] Wire `crates/nexus-config` (`UnifiedNodeConfig`) into `AgentConfig::to_unified()` / `sync_unified_config()`.
+- [ ] Physically split `apps/nexus-agent` and `apps/nexus-desktop` once CI workflows are updated.
 
 ### Phase 5: Clean & Minimal UI Polish Pass
 - [ ] Audit every tab in `admin-web` (`ClusterTab`, `ServicesTab`, `SecurityTab`, `ReportsTab`, `AiStudioTab`, `SettingsTab`) for real-time data, consistent spacing, mobile responsiveness, and zero hardcoded node names/IPs.
@@ -158,3 +158,4 @@ We will execute one phase at a time, testing and verifying after each phase:
 | **2026-12-06** | Phase 0 | Created this engineering diary (`docs/NEXUS_ECOSYSTEM_REFACTOR_AND_THEME_DIARY.md`) with target monorepo structure, unified `Nexus Obsidian` design tokens, and 6-phase execution plan. |
 | **2026-12-06** | Phase 1 | Created `packages/design-tokens/tokens.json`, `apps/web/src/shared/tokens.css`, and `crates/nexus-theme`; aligned `apps/desktop/src/gui/theme.rs`, `admin.css`, `portfolio/index.css`, and `ClusterTab.jsx` to Android's `Nexus Obsidian` palette (`#000000`, `#121316`, `#55FF00`). |
 | **2026-12-06** | Phase 2–3 | Moved 10 scratch files from `apps/web/` to `archive/web-3d-scratch/`; extracted `crates/nexus-auth` and `crates/nexus-config`; split `services/core-hub/src/routes/` into `portfolio/`, `control_plane/`, and `admin/` submodules. |
+| **2026-12-06** | Phase 4 | Split `apps/desktop` into optional `gui` Cargo feature (`--no-default-features --features hub` builds headless) and wired `crates/nexus-config` into `AgentConfig`. |
