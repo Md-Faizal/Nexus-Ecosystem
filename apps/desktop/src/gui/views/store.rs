@@ -58,21 +58,24 @@ pub fn render(ui: &mut egui::Ui, state: &mut GuiState, tier: LayoutTier) {
 
             let target_lbl = if state.store_target_node_input.is_empty() {
                 "Target: Auto (Quorum)".to_string()
+            } else if state.store_target_node_input == state.config.node_id {
+                format!("Target: {} (This PC)", state.config.hostname)
             } else {
-                format!("Target: {}", state.store_target_node_input)
+                let host = state
+                    .remote_nodes
+                    .iter()
+                    .find(|n| n.node_id == state.store_target_node_input)
+                    .map(|n| n.hostname.as_str())
+                    .unwrap_or(&state.store_target_node_input);
+                format!("Target: {}", host)
             };
             egui::ComboBox::from_id_salt("store_target_node_combo")
                 .selected_text(target_lbl)
                 .show_ui(ui, |ui| {
                     ui.selectable_value(
                         &mut state.store_target_node_input,
-                        String::new(),
-                        "Auto (Quorum Winner)",
-                    );
-                    ui.selectable_value(
-                        &mut state.store_target_node_input,
                         state.config.node_id.clone(),
-                        format!("{} (This PC)", state.config.hostname),
+                        format!("{} (This PC • {})", state.config.hostname, store_runner::normalize_arch(std::env::consts::ARCH)),
                     );
                     for n in &state.remote_nodes {
                         if n.node_id != state.config.node_id {
@@ -83,6 +86,11 @@ pub fn render(ui: &mut egui::Ui, state: &mut GuiState, tier: LayoutTier) {
                             );
                         }
                     }
+                    ui.selectable_value(
+                        &mut state.store_target_node_input,
+                        String::new(),
+                        "Auto (Quorum Winner)",
+                    );
                 });
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -509,6 +517,100 @@ fn render_app_detail_page(
             ui.add_space(10.0);
             ui.add(egui::ProgressBar::new(pct).animate(true).text(op_lbl));
         }
+
+        // ─── Google Play-Style Target Device Selector & Compatibility Matrix ───
+        ui.add_space(12.0);
+        tile_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("INSTALL ON DEVICE")
+                        .font(FontId::monospace(10.5))
+                        .color(ACCENT_CYAN),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let auto_sel = state.store_target_node_input.is_empty();
+                    let btn_lbl = if auto_sel { "✓ Auto (Quorum)" } else { "Auto (Quorum)" };
+                    if action_button(ui, btn_lbl).clicked() {
+                        state.store_target_node_input.clear();
+                    }
+                });
+            });
+            ui.add_space(6.0);
+
+            let local_arch = store_runner::normalize_arch(std::env::consts::ARCH);
+            let local_compat = app.spec.supported_arches.is_empty()
+                || app.spec.supported_arches.iter().any(|a| store_runner::normalize_arch(a) == local_arch);
+            let local_inst = app.installations.iter().find(|i| i.node_id == state.config.node_id);
+            let local_selected = state.store_target_node_input == state.config.node_id;
+
+            ui.horizontal_wrapped(|ui| {
+                let lbl = if local_selected {
+                    format!("● {} (This PC)", state.config.hostname)
+                } else {
+                    format!("○ {} (This PC)", state.config.hostname)
+                };
+                if (if local_selected { primary_button(ui, &lbl) } else { action_button(ui, &lbl) }).clicked() {
+                    state.store_target_node_input = state.config.node_id.clone();
+                }
+                pill_badge(
+                    ui,
+                    if local_compat { "COMPATIBLE" } else { "INCOMPATIBLE ARCH" },
+                    if local_compat { ACCENT_EMERALD } else { ACCENT_CRIMSON },
+                );
+                if let Some(inst) = local_inst {
+                    pill_badge(ui, &format!("INSTALLED ({:?} v{})", inst.container_status, inst.installed_version), ACCENT_CYAN);
+                } else if local_info.installed {
+                    pill_badge(ui, "INSTALLED LOCALLY", ACCENT_CYAN);
+                } else {
+                    pill_badge(ui, "NOT INSTALLED", TEXT_3);
+                }
+            });
+
+            for n in &state.remote_nodes {
+                if n.node_id == state.config.node_id {
+                    continue;
+                }
+                ui.add_space(4.0);
+                let n_arch = store_runner::normalize_arch(&n.arch);
+                let compat = app.spec.supported_arches.is_empty()
+                    || app.spec.supported_arches.iter().any(|a| store_runner::normalize_arch(a) == n_arch);
+                let inst = app.installations.iter().find(|i| i.node_id == n.node_id);
+                let selected = state.store_target_node_input == n.node_id;
+                let online = n.status.eq_ignore_ascii_case("online");
+
+                ui.horizontal_wrapped(|ui| {
+                    let lbl = if selected {
+                        format!("● {}", n.hostname)
+                    } else {
+                        format!("○ {}", n.hostname)
+                    };
+                    if (if selected { primary_button(ui, &lbl) } else { action_button(ui, &lbl) }).clicked() {
+                        state.store_target_node_input = n.node_id.clone();
+                    }
+                    pill_badge(
+                        ui,
+                        if online { "ONLINE" } else { "OFFLINE" },
+                        if online { ACCENT_EMERALD } else { TEXT_3 },
+                    );
+                    let compat_lbl = if compat {
+                        format!("COMPATIBLE ({})", n_arch)
+                    } else {
+                        format!("INCOMPATIBLE ({})", n_arch)
+                    };
+                    pill_badge(
+                        ui,
+                        &compat_lbl,
+                        if compat { ACCENT_EMERALD } else { ACCENT_CRIMSON },
+                    );
+                    if let Some(i) = inst {
+                        pill_badge(ui, &format!("INSTALLED ({:?} v{})", i.container_status, i.installed_version), ACCENT_CYAN);
+                    } else {
+                        pill_badge(ui, "NOT INSTALLED", TEXT_3);
+                    }
+                });
+            }
+        });
 
         ui.add_space(12.0);
         ui.horizontal_wrapped(|ui| {

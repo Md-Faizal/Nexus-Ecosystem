@@ -103,6 +103,8 @@ impl NodeMonitorApp {
         let crashes = crate::modules::crash::list_recent_crashes(50);
         let admin_pin_input = config.token.clone().unwrap_or_default();
 
+        let default_target_node = config.node_id.clone();
+
         let mut state = GuiState {
             config,
             route: GuiRoute::Overview,
@@ -141,7 +143,7 @@ impl NodeMonitorApp {
             store_active_ops: std::collections::HashMap::new(),
             store_app_logs: None,
             store_probe_result: None,
-            store_target_node_input: String::new(),
+            store_target_node_input: default_target_node,
             store_loading: true,
             store_error: None,
             quorum_status: None,
