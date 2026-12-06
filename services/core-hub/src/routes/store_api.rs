@@ -386,6 +386,7 @@ pub struct StoreActionRequest {
 
 pub async fn control_store_app(
     State(state): State<SharedState>,
+    headers: HeaderMap,
     Path(app_id): Path<String>,
     Json(payload): Json<StoreActionRequest>,
 ) -> impl IntoResponse {
@@ -506,6 +507,36 @@ pub async fn control_store_app(
                     "action": action_lower,
                 })),
             );
+        }
+    }
+    drop(sessions);
+
+    if headers.get("x-nexus-forwarded").is_none() && !state.config.peer_endpoints.is_empty() {
+        if let Ok(cli) = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(8))
+            .build()
+        {
+            for (_, peer_url) in &state.config.peer_endpoints {
+                let url = format!("{}/api/store/apps/{}/action", peer_url.trim_end_matches('/'), app_id);
+                let mut req = cli.post(&url).header("x-nexus-forwarded", "1").json(&serde_json::json!({
+                    "node_id": target_node,
+                    "action": action_lower,
+                }));
+                for h in ["authorization", "x-admin-pin"] {
+                    if let Some(v) = headers.get(h) {
+                        req = req.header(h, v);
+                    }
+                }
+                if let Ok(resp) = req.send().await {
+                    if resp.status().is_success() {
+                        if let Ok(val) = resp.json::<serde_json::Value>().await {
+                            if val["success"].as_bool() == Some(true) {
+                                return (StatusCode::OK, Json(val));
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
