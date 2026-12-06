@@ -18,7 +18,9 @@ pub mod store_runner;
 pub mod telemetry;
 pub mod tray;
 pub mod tunnel;
+pub mod watchdog;
 pub mod survivor;
+pub mod tailscale;
 pub mod mdns_discovery;
 pub mod offline_queue;
 

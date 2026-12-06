@@ -1,0 +1,30 @@
+# LiteFS Configuration for Nexus Fleet Cloud Nodes
+# Uses Nexus-driven static lease (no Consul) so DB primary handoff and
+# Quorum/Watchdog app handoff always occur atomically as one unified brain.
+#
+# Inject environment variables per node (via .env / systemd):
+#   LITEFS_FUSE_DIR         (e.g. /var/lib/litefs)
+#   LITEFS_DATA_DIR         (e.g. /var/lib/litefs-internal)
+#   LITEFS_ADVERTISE_URL    (e.g. http://<tailscale-ip>:20202)
+#   LITEFS_CANDIDATE        (true on cloud nodes, false on read-only witnesses)
+
+fuse:
+  dir: "${LITEFS_FUSE_DIR:-/var/lib/litefs}"
+
+data:
+  dir: "${LITEFS_DATA_DIR:-/var/lib/litefs-internal}"
+
+exit-on-error: false
+
+proxy:
+  addr: ":8081"
+  target: "127.0.0.1:3002"
+  db: "cluster_hub.db"
+
+http:
+  addr: ":20202"
+
+lease:
+  type: "static"
+  candidate: ${LITEFS_CANDIDATE:-true}
+  advertise-url: "${LITEFS_ADVERTISE_URL}"

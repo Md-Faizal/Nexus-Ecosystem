@@ -249,6 +249,12 @@ enum Commands {
         action: QuorumCommands,
     },
 
+    /// Unified Rust Blue/Green & Cluster Quorum Watchdog (replaces shell healthwatch scripts)
+    Watchdog {
+        #[command(subcommand)]
+        action: WatchdogCommands,
+    },
+
     /// 1-Click Bare-Metal VM Provisioning: install Docker, Nginx, Cloudflared, Nexus Agent & Core Hub replica
     Provision {
         /// SSH target (e.g. ubuntu@192.168.1.50 or 192.168.1.50)
@@ -351,6 +357,27 @@ enum StoreCommands {
         #[arg(long)]
         image: Option<String>,
     },
+}
+
+#[derive(Subcommand)]
+enum WatchdogCommands {
+    /// Start the unified Blue/Green & cluster leader watchdog daemon
+    Run,
+    /// Probe and print current Blue/Green slot health for all configured targets
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Manually switch a target between blue and green slots (after health verification)
+    Switch {
+        /// Target app name in watchdog.json
+        target: String,
+        /// Optional explicit slot ('blue' or 'green'); toggles if omitted
+        #[arg(long)]
+        slot: Option<String>,
+    },
+    /// Write a starter watchdog.json config file if one does not exist
+    Init,
 }
 
 #[derive(Subcommand)]
@@ -913,25 +940,47 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
 
         Some(Commands::Discover { timeout, json }) => {
-            println!("🛰️ Scanning local Wi-Fi / LAN for Nexus peer nodes (timeout: {}s)...", timeout);
-            let peers = modules::mdns_discovery::MdnsDiscoveryManager::scan_local_lan(timeout).await;
-            if json {
-                println!("{}", serde_json::to_string_pretty(&peers).unwrap_or_default());
-            } else if peers.is_empty() {
-                println!("No other Nexus peer nodes discovered on this local subnet.");
-                println!("Hint: Ensure other workstations have 'nexus' running on the same Wi-Fi / LAN.");
-            } else {
-                println!("\x1b[1;36m============================================================\x1b[0m");
-                println!("\x1b[1;37m   DISCOVERED LOCAL NEXUS PEERS ({})\x1b[0m", peers.len());
-                println!("\x1b[1;36m============================================================\x1b[0m");
-                for p in peers {
-                    println!("   • Node:     \x1b[1;32m{}\x1b[0m", p.node_id);
-                    println!("     Host:     {}", p.hostname);
-                    println!("     IPs:      {}", p.ip_addresses.join(", "));
-                    println!("     Port:     {}", p.port);
-                    println!("     Role:     {}", p.role);
-                    println!("     Version:  {}", p.version);
-                    println!();
+            let ts_res = modules::tailscale::query_tailscale_status().await;
+            match ts_res {
+                Ok(ts) if ts.is_running() => {
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&ts).unwrap_or_default());
+                    } else {
+                        println!("\x1b[1;36m============================================================\x1b[0m");
+                        println!("\x1b[1;37m   TAILSCALE MESH PEERS ({}) — MagicDNS: {}\x1b[0m", ts.peers.len(), ts.magic_dns_suffix);
+                        println!("\x1b[1;36m============================================================\x1b[0m");
+                        for p in ts.peers {
+                            let status_badge = if p.online { "\x1b[1;32monline\x1b[0m" } else { "\x1b[1;31moffline\x1b[0m" };
+                            println!("   • Host:     \x1b[1;32m{}\x1b[0m ({})", p.hostname, status_badge);
+                            println!("     MagicDNS: {}", p.dns_name);
+                            println!("     IPs:      {}", p.tailscale_ips.join(", "));
+                            println!("     OS:       {}", p.os);
+                            println!();
+                        }
+                    }
+                }
+                _ => {
+                    println!("🛰️ Tailscale unavailable — falling back to offline mDNS LAN scan (timeout: {}s)...", timeout);
+                    let peers = modules::mdns_discovery::MdnsDiscoveryManager::scan_local_lan(timeout).await;
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&peers).unwrap_or_default());
+                    } else if peers.is_empty() {
+                        println!("No other Nexus peer nodes discovered on this local subnet.");
+                        println!("Hint: Join Tailscale (`tailscale up`) or ensure other workstations have 'nexus' running on the same Wi-Fi / LAN.");
+                    } else {
+                        println!("\x1b[1;36m============================================================\x1b[0m");
+                        println!("\x1b[1;37m   DISCOVERED LOCAL NEXUS PEERS ({})\x1b[0m", peers.len());
+                        println!("\x1b[1;36m============================================================\x1b[0m");
+                        for p in peers {
+                            println!("   • Node:     \x1b[1;32m{}\x1b[0m", p.node_id);
+                            println!("     Host:     {}", p.hostname);
+                            println!("     IPs:      {}", p.ip_addresses.join(", "));
+                            println!("     Port:     {}", p.port);
+                            println!("     Role:     {}", p.role);
+                            println!("     Version:  {}", p.version);
+                            println!();
+                        }
+                    }
                 }
             }
         }
@@ -942,6 +991,58 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         Some(Commands::Quorum { action }) => {
             handle_quorum_command(&primary_hub, admin_pin.as_deref(), action).await?;
+        }
+
+        Some(Commands::Watchdog { action }) => {
+            let cfg = modules::watchdog::WatchdogConfig::load();
+            match action {
+                WatchdogCommands::Run => {
+                    let engine = modules::watchdog::UnifiedWatchdog::new(cfg);
+                    engine.run().await;
+                }
+                WatchdogCommands::Status { json } => {
+                    let engine = modules::watchdog::UnifiedWatchdog::new(cfg);
+                    let snaps = engine.snapshot().await;
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&snaps).unwrap_or_default());
+                    } else if snaps.is_empty() {
+                        println!("No watchdog targets configured in {:?}. Run `nexus watchdog init` to create a template.", modules::watchdog::WatchdogConfig::config_path());
+                    } else {
+                        for s in snaps {
+                            println!(
+                                "• {} | active={} (:{} {}) | standby={} (:{} {}) | fails={} | breaker={}",
+                                s.name,
+                                s.active_slot,
+                                s.active_port,
+                                if s.active_healthy { "OK" } else { "DOWN" },
+                                s.standby_slot,
+                                s.standby_port,
+                                if s.standby_healthy { "OK" } else { "DOWN" },
+                                s.consecutive_failures,
+                                s.circuit_breaker_active
+                            );
+                        }
+                    }
+                }
+                WatchdogCommands::Switch { target, slot } => {
+                    let engine = modules::watchdog::UnifiedWatchdog::new(cfg);
+                    match engine.manual_switch(&target, slot.as_deref()).await {
+                        Ok(msg) => println!("✓ {}", msg),
+                        Err(e) => eprintln!("✗ {}", e),
+                    }
+                }
+                WatchdogCommands::Init => {
+                    let path = modules::watchdog::WatchdogConfig::config_path();
+                    if path.exists() {
+                        println!("Watchdog config already exists at {:?}", path);
+                    } else {
+                        let saved = modules::watchdog::WatchdogConfig::default()
+                            .save()
+                            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+                        println!("✓ Created starter watchdog config at {:?}", saved);
+                    }
+                }
+            }
         }
 
         Some(Commands::Provision { target, port, identity_file, password, cf_token, no_core }) => {
@@ -1654,29 +1755,40 @@ async fn handle_run_command(config: config::AgentConfig, foreground: bool, silen
     // Launch non-blocking Windows Taskbar Notification Area (System Tray) icon
     modules::tray::start_system_tray(config.node_id.clone());
 
-    // Activate mDNS LAN broadcast & discovery for Nexus Mobile / LAN peers on port 7474
-    let _mdns_guard = match modules::mdns_discovery::MdnsDiscoveryManager::new() {
-        Ok(mdns) => {
-            let is_cloud = modules::fitness::FitnessScore::detect_is_cloud();
-            let role = if is_cloud { "hub" } else if config.node_id.contains("mac") { "desktop" } else { "agent" };
-            let installed: Vec<String> = modules::store_runner::load_registry().keys().cloned().collect();
-            let ai_ready = !modules::ai_bridge::AiBridge::new(&config.ai_endpoint).check_models().await.models.is_empty();
-            let _ = mdns.register_self_rich(
-                &config.node_id,
-                role,
-                modules::lan_peer::DEFAULT_LAN_PORT,
-                env!("CARGO_PKG_VERSION"),
-                85.0,
-                &installed,
-                ai_ready,
-            );
-            let _ = mdns.start_discovery();
-            Some(mdns)
+    // Prefer Tailscale mesh discovery; activate mDNS only as an offline LAN fallback (or when NEXUS_MDNS_FALLBACK=1)
+    let tailscale_active = modules::tailscale::query_tailscale_status()
+        .await
+        .map(|s| s.is_running())
+        .unwrap_or(false);
+    let force_mdns_fallback = std::env::var("NEXUS_MDNS_FALLBACK").ok().as_deref() == Some("1");
+
+    let _mdns_guard = if !tailscale_active || force_mdns_fallback {
+        match modules::mdns_discovery::MdnsDiscoveryManager::new() {
+            Ok(mdns) => {
+                let is_cloud = modules::fitness::FitnessScore::detect_is_cloud();
+                let role = if is_cloud { "hub" } else if config.node_id.contains("mac") { "desktop" } else { "agent" };
+                let installed: Vec<String> = modules::store_runner::load_registry().keys().cloned().collect();
+                let ai_ready = !modules::ai_bridge::AiBridge::new(&config.ai_endpoint).check_models().await.models.is_empty();
+                let _ = mdns.register_self_rich(
+                    &config.node_id,
+                    role,
+                    modules::lan_peer::DEFAULT_LAN_PORT,
+                    env!("CARGO_PKG_VERSION"),
+                    85.0,
+                    &installed,
+                    ai_ready,
+                );
+                let _ = mdns.start_discovery();
+                Some(mdns)
+            }
+            Err(e) => {
+                tracing::warn!("mDNS fallback daemon unavailable: {}", e);
+                None
+            }
         }
-        Err(e) => {
-            tracing::warn!("mDNS daemon unavailable: {}", e);
-            None
-        }
+    } else {
+        tracing::info!("Tailscale mesh active — using MagicDNS/WireGuard; mDNS fallback standby.");
+        None
     };
 
     // Launch embedded LAN Peer HTTP/WS server (port 7474) for Android <-> PC mDNS bridge

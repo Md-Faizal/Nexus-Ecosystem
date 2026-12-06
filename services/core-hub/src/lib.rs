@@ -161,6 +161,7 @@ pub async fn run_server(config: AppConfig) -> Result<(), Box<dyn std::error::Err
         )
         .route("/quorum/status", get(routes::store_api::get_quorum_status))
         .route("/quorum/elect", post(routes::store_api::trigger_quorum_election))
+        .route("/quorum/litefs-promote", post(routes::store_api::litefs_promote))
         .route(
             "/quorum/policy",
             get(routes::store_api::get_quorum_policy).post(routes::store_api::update_quorum_policy),

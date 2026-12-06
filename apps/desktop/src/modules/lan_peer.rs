@@ -1,5 +1,5 @@
 use crate::config::AgentConfig;
-use crate::modules::{ai_bridge::AiBridge, chat_storage::ChatStorage, mdns_discovery::MdnsDiscoveryManager, quorum, store_runner, survivor};
+use crate::modules::{ai_bridge::AiBridge, chat_storage::ChatStorage, mdns_discovery::MdnsDiscoveryManager, quorum, store_runner, survivor, tailscale};
 use axum::{
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
@@ -43,18 +43,47 @@ pub struct LanPeerState {
     pub msg_counter: Arc<std::sync::atomic::AtomicU64>,
 }
 
-fn check_lan_auth(headers: &HeaderMap, config: &AgentConfig) -> bool {
-    let Some(expected) = config.token.as_deref().filter(|t| !t.trim().is_empty()) else {
-        return true; // Local LAN open if agent not yet paired with a token
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+/// Fail-closed authentication for LAN/Tailscale peer endpoints.
+/// Requires an explicit configured node token (`config.token`) or `NEXUS_LAN_SECRET`.
+pub fn check_lan_auth(headers: &HeaderMap, config: &AgentConfig) -> bool {
+    let expected = config
+        .token
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            std::env::var("NEXUS_LAN_SECRET")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        });
+
+    let Some(expected_tok) = expected else {
+        // Fail-closed: never allow unauthenticated access when no secret is configured
+        return false;
     };
+
     let supplied = headers
         .get("authorization")
         .and_then(|v| v.to_str().ok())
         .map(|s| s.trim().strip_prefix("Bearer ").unwrap_or(s).trim())
-        .or_else(|| headers.get("x-admin-pin").and_then(|v| v.to_str().ok()).map(|s| s.trim()));
+        .or_else(|| headers.get("x-admin-pin").and_then(|v| v.to_str().ok()).map(|s| s.trim()))
+        .or_else(|| headers.get("x-nexus-token").and_then(|v| v.to_str().ok()).map(|s| s.trim()));
+
     match supplied {
-        Some(tok) if tok == expected.trim() || tok.starts_with("nex_live_") || tok.starts_with("eyJ") => true,
-        None => false,
+        Some(tok) if !tok.is_empty() => constant_time_eq(tok.as_bytes(), expected_tok.as_bytes()),
         _ => false,
     }
 }
@@ -113,7 +142,10 @@ async fn lan_health() -> Json<serde_json::Value> {
     }))
 }
 
-async fn lan_info(State(st): State<Arc<LanPeerState>>) -> Json<serde_json::Value> {
+async fn lan_info(State(st): State<Arc<LanPeerState>>, headers: HeaderMap) -> Response {
+    if !check_lan_auth(&headers, &st.config) {
+        return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({ "error": "Unauthorized peer request" }))).into_response();
+    }
     let ai = AiBridge::new(&st.config.ai_endpoint).check_models().await;
     let apps = store_runner::load_registry();
     let score = quorum::build_local_score_report(
@@ -124,7 +156,11 @@ async fn lan_info(State(st): State<Arc<LanPeerState>>) -> Json<serde_json::Value
         false,
         survivor::SurvivorSupervisor::load_config().opt_in,
     );
-    let peers = st.mdns.as_ref().map(|m| m.get_peers()).unwrap_or_default();
+    let ts_peers = tailscale::query_tailscale_status()
+        .await
+        .map(|s| s.peers)
+        .unwrap_or_default();
+    let mdns_peers = st.mdns.as_ref().map(|m| m.get_peers()).unwrap_or_default();
 
     Json(serde_json::json!({
         "node_id": st.config.node_id,
@@ -135,11 +171,15 @@ async fn lan_info(State(st): State<Arc<LanPeerState>>) -> Json<serde_json::Value
         "tier": score.tier,
         "models": ai.models,
         "installed_apps": apps.keys().cloned().collect::<Vec<_>>(),
-        "mdns_peers": peers,
-    }))
+        "tailscale_peers": ts_peers,
+        "mdns_peers": mdns_peers,
+    })).into_response()
 }
 
-async fn lan_stats(State(st): State<Arc<LanPeerState>>) -> Json<serde_json::Value> {
+async fn lan_stats(State(st): State<Arc<LanPeerState>>, headers: HeaderMap) -> Response {
+    if !check_lan_auth(&headers, &st.config) {
+        return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({ "error": "Unauthorized peer request" }))).into_response();
+    }
     let mut sys = sysinfo::System::new_all();
     sys.refresh_all();
     let total_mem = sys.total_memory();
@@ -151,7 +191,7 @@ async fn lan_stats(State(st): State<Arc<LanPeerState>>) -> Json<serde_json::Valu
     };
     Json(serde_json::json!({
         "node": st.config.hostname,
-        "role": "Local LAN Nexus Peer",
+        "role": "Nexus Mesh Peer",
         "ip": "127.0.0.1",
         "status": "online",
         "os": st.config.os,
@@ -159,10 +199,13 @@ async fn lan_stats(State(st): State<Arc<LanPeerState>>) -> Json<serde_json::Valu
         "cpu": { "loadPercent": sys.global_cpu_usage() as u64, "cores": sys.cpus().len() },
         "memory": { "usedPercent": mem_pct, "usedBytes": used_mem, "totalBytes": total_mem },
         "disk": { "usedPercent": 0, "availBytes": 0, "totalBytes": 0 },
-    }))
+    })).into_response()
 }
 
-async fn lan_nodes(State(st): State<Arc<LanPeerState>>) -> Json<Vec<serde_json::Value>> {
+async fn lan_nodes(State(st): State<Arc<LanPeerState>>, headers: HeaderMap) -> Response {
+    if !check_lan_auth(&headers, &st.config) {
+        return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({ "error": "Unauthorized peer request" }))).into_response();
+    }
     let ai = AiBridge::new(&st.config.ai_endpoint).check_models().await;
     let mut nodes = vec![serde_json::json!({
         "node_id": st.config.node_id,
@@ -175,6 +218,19 @@ async fn lan_nodes(State(st): State<Arc<LanPeerState>>) -> Json<Vec<serde_json::
         "last_seen_secs": 0,
         "models": ai.models,
     })];
+    if let Ok(ts) = tailscale::query_tailscale_status().await {
+        for p in ts.peers {
+            nodes.push(serde_json::json!({
+                "node_id": p.id,
+                "hostname": p.hostname,
+                "dns_name": p.dns_name,
+                "tailscale_ips": p.tailscale_ips,
+                "os": p.os,
+                "status": if p.online { "online" } else { "offline" },
+                "transport": "tailscale",
+            }));
+        }
+    }
     if let Some(ref mdns) = st.mdns {
         for p in mdns.get_peers() {
             if p.node_id != st.config.node_id {
@@ -188,14 +244,18 @@ async fn lan_nodes(State(st): State<Arc<LanPeerState>>) -> Json<Vec<serde_json::
                     "status": "online",
                     "last_seen_secs": 0,
                     "models": [],
+                    "transport": "mdns_fallback",
                 }));
             }
         }
     }
-    Json(nodes)
+    Json(nodes).into_response()
 }
 
-async fn lan_services() -> Json<serde_json::Value> {
+async fn lan_services(State(st): State<Arc<LanPeerState>>, headers: HeaderMap) -> Response {
+    if !check_lan_auth(&headers, &st.config) {
+        return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({ "error": "Unauthorized peer request" }))).into_response();
+    }
     let reg = store_runner::load_registry();
     let services: Vec<serde_json::Value> = reg
         .values()
@@ -208,15 +268,18 @@ async fn lan_services() -> Json<serde_json::Value> {
                 "node": "local-lan",
                 "port": port,
                 "serving_state": if r.status == "running" { "active" } else { "idle" },
-                "traffic_route": format!("Direct LAN mDNS (:{} • epoch {})", port, r.db_epoch),
+                "traffic_route": format!("Tailscale/LAN Peer (:{} • epoch {})", port, r.db_epoch),
             })
         })
         .collect();
-    Json(serde_json::json!({ "success": true, "services": services }))
+    Json(serde_json::json!({ "success": true, "services": services })).into_response()
 }
 
-async fn lan_list_chat(State(st): State<Arc<LanPeerState>>) -> Json<Vec<LanChatEntry>> {
-    Json(st.chat_log.read().await.clone())
+async fn lan_list_chat(State(st): State<Arc<LanPeerState>>, headers: HeaderMap) -> Response {
+    if !check_lan_auth(&headers, &st.config) {
+        return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({ "error": "Unauthorized peer request" }))).into_response();
+    }
+    Json(st.chat_log.read().await.clone()).into_response()
 }
 
 #[derive(Deserialize)]
@@ -255,9 +318,12 @@ async fn lan_send_chat(
     (StatusCode::CREATED, Json(serde_json::json!({ "success": true, "id": entry.id }))).into_response()
 }
 
-async fn lan_list_ai_convs(State(st): State<Arc<LanPeerState>>) -> Json<Vec<serde_json::Value>> {
+async fn lan_list_ai_convs(State(st): State<Arc<LanPeerState>>, headers: HeaderMap) -> Response {
+    if !check_lan_auth(&headers, &st.config) {
+        return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({ "error": "Unauthorized peer request" }))).into_response();
+    }
     let sessions = ChatStorage::list_sessions();
-    let list = sessions
+    let list: Vec<serde_json::Value> = sessions
         .into_iter()
         .map(|s| {
             serde_json::json!({
@@ -270,7 +336,7 @@ async fn lan_list_ai_convs(State(st): State<Arc<LanPeerState>>) -> Json<Vec<serd
             })
         })
         .collect();
-    Json(list)
+    Json(list).into_response()
 }
 
 #[derive(Deserialize)]
@@ -377,17 +443,25 @@ async fn lan_snapshot(
 
 async fn lan_quorum_vote(
     State(st): State<Arc<LanPeerState>>,
+    headers: HeaderMap,
     Json(req): Json<QuorumVoteRequestPayload>,
-) -> Json<serde_json::Value> {
+) -> Response {
+    if !check_lan_auth(&headers, &st.config) {
+        return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({ "error": "Unauthorized quorum vote" }))).into_response();
+    }
     let resp = quorum::handle_vote_request(&req, &st.config, 80.0);
-    Json(serde_json::to_value(resp).unwrap_or_default())
+    Json(serde_json::to_value(resp).unwrap_or_default()).into_response()
 }
 
 async fn lan_ws(
     ws: WebSocketUpgrade,
+    headers: HeaderMap,
     State(st): State<Arc<LanPeerState>>,
-) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| handle_lan_ws_conn(socket, st))
+) -> Response {
+    if !check_lan_auth(&headers, &st.config) {
+        return (StatusCode::UNAUTHORIZED, "Unauthorized peer WebSocket").into_response();
+    }
+    ws.on_upgrade(move |socket| handle_lan_ws_conn(socket, st)).into_response()
 }
 
 async fn handle_lan_ws_conn(socket: WebSocket, st: Arc<LanPeerState>) {
@@ -427,4 +501,28 @@ async fn handle_lan_ws_conn(socket: WebSocket, st: Arc<LanPeerState>) {
         }
     }
     writer.abort();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::HeaderValue;
+
+    #[test]
+    fn test_check_lan_auth_fails_closed_and_rejects_prefix_spoof() {
+        let mut cfg = AgentConfig::default();
+        cfg.token = None;
+        let mut headers = HeaderMap::new();
+        assert!(!check_lan_auth(&headers, &cfg), "Must fail closed when no token is configured");
+
+        cfg.token = Some("super_secret_token_123".to_string());
+        headers.insert("authorization", HeaderValue::from_static("Bearer nex_live_spoofed"));
+        assert!(!check_lan_auth(&headers, &cfg), "Must reject nex_live_ prefix bypass");
+
+        headers.insert("authorization", HeaderValue::from_static("Bearer eyJspoofed_jwt"));
+        assert!(!check_lan_auth(&headers, &cfg), "Must reject eyJ prefix bypass");
+
+        headers.insert("authorization", HeaderValue::from_static("Bearer super_secret_token_123"));
+        assert!(check_lan_auth(&headers, &cfg), "Must accept exact configured token");
+    }
 }

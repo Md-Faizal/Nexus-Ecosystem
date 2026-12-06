@@ -679,6 +679,40 @@ pub async fn update_quorum_policy(
     }
 }
 
+/// Atomic Nexus-driven LiteFS + Quorum promotion endpoint.
+/// Invoked by the unified Rust watchdog when the current leader fails health checks,
+/// ensuring DB primary lease and Nexus Quorum leader hand off together.
+pub async fn litefs_promote(State(state): State<SharedState>) -> impl IntoResponse {
+    let local_node = state.config.node_name.clone();
+    match elect_leader_for_scope(&state, "cluster_leader", Some(local_node.clone())).await {
+        Ok(rec) => {
+            let promote_cmd = std::env::var("LITEFS_PROMOTE_CMD").ok();
+            let litefs_status = if let Some(ref cmd) = promote_cmd {
+                match tokio::process::Command::new("sh").args(["-c", cmd]).output().await {
+                    Ok(out) if out.status.success() => "promoted".to_string(),
+                    Ok(out) => format!("promote_cmd_failed: {}", String::from_utf8_lossy(&out.stderr).trim()),
+                    Err(e) => format!("promote_cmd_error: {}", e),
+                }
+            } else {
+                "lease_updated_no_cmd".to_string()
+            };
+            (
+                StatusCode::OK,
+                Json(serde_json::json!({
+                    "success": rec.winner_id.is_some(),
+                    "leader_id": rec.winner_id,
+                    "litefs_status": litefs_status,
+                    "election": rec
+                })),
+            )
+        }
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "success": false, "error": e })),
+        ),
+    }
+}
+
 // ─── Generalized Atomic App DB Snapshot Download & Epoch-Guarded Upload ──────
 
 fn sanitize_segment(raw: &str) -> Option<String> {

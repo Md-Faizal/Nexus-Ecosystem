@@ -1,0 +1,34 @@
+{
+  "poll_interval_secs": 15,
+  "failure_threshold": 3,
+  "success_threshold": 2,
+  "recreate_cooldown_secs": 300,
+  "leader_health_url": "http://100.64.0.1:3002/health",
+  "litefs_promote_cmd": "curl -fsS -X POST http://127.0.0.1:3002/api/quorum/litefs-promote",
+  "targets": [
+    {
+      "name": "macos-server",
+      "upstream_name": "macos_backend",
+      "blue_port": 3001,
+      "green_port": 3004,
+      "health_path": "/health",
+      "nginx_upstream_conf": "/etc/nginx/conf.d/upstream_macos.conf",
+      "compose_file": "/home/ubuntu/MacOS-Production/docker-compose.yml",
+      "container_prefix": "macos-server",
+      "bridge_interface": "br-2be5a056e665",
+      "bridge_gateway": "172.18.0.1/16"
+    },
+    {
+      "name": "bloomberg-terminal",
+      "upstream_name": "bloomberg_terminal_active",
+      "blue_port": 18081,
+      "green_port": 18082,
+      "health_path": "/health/ready",
+      "nginx_upstream_conf": "/etc/nginx/conf.d/bloomberg-terminal-upstream.conf",
+      "compose_file": "/home/ubuntu/stack/apps/bloomberg-terminal/docker-compose.yml",
+      "container_prefix": "bloomberg-terminal",
+      "bridge_interface": null,
+      "bridge_gateway": null
+    }
+  ]
+}

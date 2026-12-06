@@ -1,4 +1,6 @@
 #!/bin/bash
+# DEPRECATED: Replaced by the unified Rust watchdog (`nexus watchdog run`).
+# Retained temporarily for legacy systemd units; migrate via `infra/config/watchdog.example.json`.
 set -euo pipefail
 
 NGINX_UPSTREAM_CONF="${NGINX_UPSTREAM_CONF:-/etc/nginx/conf.d/upstream_macos.conf}"
