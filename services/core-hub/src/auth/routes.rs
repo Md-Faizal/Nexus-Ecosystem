@@ -30,6 +30,8 @@ pub fn auth_router() -> Router<SharedState> {
         .route("/login", post(login))
         .route("/me", get(get_current_user))
         .route("/logout", post(logout))
+        .route("/verify-admin", get(verify_admin_session))
+        .route("/sso-login", get(sso_login_page))
         .route("/keys", get(crate::auth::oidc::get_jwks))
         .route("/openid-configuration", get(crate::auth::oidc::get_openid_configuration))
         .route("/authorize", get(crate::auth::oidc::oauth_authorize).post(crate::auth::oidc::oauth_authorize))
@@ -241,7 +243,8 @@ async fn login(
             return (
                 StatusCode::UNAUTHORIZED,
                 Json(json!({ "success": false, "error": "Invalid username/email or password" })),
-            );
+            )
+                .into_response();
         }
     };
 
@@ -249,7 +252,8 @@ async fn login(
         return (
             StatusCode::FORBIDDEN,
             Json(json!({ "success": false, "error": "Account is inactive or suspended" })),
-        );
+        )
+            .into_response();
     }
 
     let password_hash = match &user.password_hash {
@@ -261,7 +265,8 @@ async fn login(
                     "success": false,
                     "error": "This account uses passwordless or social login. Please use Magic Link or Google to sign in."
                 })),
-            );
+            )
+                .into_response();
         }
     };
     drop(conn);
@@ -270,7 +275,8 @@ async fn login(
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "success": false, "error": "Invalid username/email or password" })),
-        );
+        )
+            .into_response();
     }
 
     let conn = state.db.lock().await;
@@ -292,7 +298,13 @@ async fn login(
     let jwt_secret = state.jwt_signing_secret();
     let token = match issue_user_session(&user, device_id.clone(), jwt_secret) {
         Ok(t) => t,
-        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "success": false, "error": e }))),
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "success": false, "error": e })),
+            )
+                .into_response()
+        }
     };
 
     let mut profile = PublicUserProfile::from(&user);
@@ -300,12 +312,14 @@ async fn login(
 
     (
         StatusCode::OK,
+        [(axum::http::header::SET_COOKIE, build_auth_cookie(&token))],
         Json(json!({
             "success": true,
             "token": token,
             "user": profile
         })),
     )
+        .into_response()
 }
 
 async fn get_current_user(
@@ -368,8 +382,143 @@ async fn logout(
 
     (
         StatusCode::OK,
+        [(
+            axum::http::header::SET_COOKIE,
+            "auth_token=; Domain=.faizal.uk; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0"
+                .to_string(),
+        )],
         Json(json!({ "success": true, "message": "Logged out successfully" })),
     )
+}
+
+fn build_auth_cookie(token: &str) -> String {
+    format!(
+        "auth_token={}; Domain=.faizal.uk; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000",
+        token
+    )
+}
+
+fn is_safe_sso_redirect(next: &str) -> bool {
+    let trimmed = next.trim();
+    if trimmed.starts_with('/') && !trimmed.starts_with("//") {
+        return true;
+    }
+    if let Some(rest) = trimmed.strip_prefix("https://") {
+        let host = rest.split('/').next().unwrap_or("");
+        return host == "faizal.uk" || host.ends_with(".faizal.uk");
+    }
+    false
+}
+
+/// Internal Nginx auth_request endpoint (GET /api/auth/verify-admin)
+async fn verify_admin_session(auth: AuthenticatedUser) -> impl IntoResponse {
+    if !auth.is_admin {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "success": false, "error": "Admin privileges required" })),
+        )
+            .into_response();
+    }
+    (
+        StatusCode::OK,
+        [("X-Nexus-User", auth.email)],
+        Json(json!({ "success": true })),
+    )
+        .into_response()
+}
+
+#[derive(Debug, Deserialize)]
+struct SsoLoginQuery {
+    next: Option<String>,
+}
+
+/// Nexus SSO login page for Nginx-gated internal admin panels (GET /api/auth/sso-login)
+async fn sso_login_page(
+    crate::auth::oidc::OptionalAuth(auth_user): crate::auth::oidc::OptionalAuth,
+    axum::extract::Query(query): axum::extract::Query<SsoLoginQuery>,
+) -> impl IntoResponse {
+    let next_url = query
+        .next
+        .as_deref()
+        .filter(|u| is_safe_sso_redirect(u))
+        .unwrap_or("/admin")
+        .to_string();
+
+    if let Some(user) = auth_user {
+        if user.is_admin {
+            return axum::response::Redirect::to(&next_url).into_response();
+        }
+    }
+
+    let safe_next_js = serde_json::to_string(&next_url).unwrap_or_else(|_| "\"/admin\"".to_string());
+    axum::response::Html(format!(
+        r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Nexus Central Auth — Mail Admin</title>
+  <style>
+    body {{ margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #09090b; color: #f4f4f5; display: grid; place-items: center; min-height: 100vh; }}
+    .card {{ width: 100%; max-width: 380px; background: #18181b; border: 1px solid #27272a; border-radius: 16px; padding: 28px; box-sizing: border-box; }}
+    h1 {{ font-size: 18px; margin: 0 0 6px; }}
+    p {{ font-size: 13px; color: #a1a1aa; margin: 0 0 20px; }}
+    label {{ display: block; font-size: 12px; color: #a1a1aa; margin-bottom: 6px; }}
+    input {{ width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 8px; border: 1px solid #3f3f46; background: #09090b; color: #fff; margin-bottom: 14px; font-size: 14px; }}
+    button {{ width: 100%; padding: 11px; border-radius: 8px; border: 0; background: #89ff00; color: #09090b; font-weight: 700; cursor: pointer; font-size: 14px; }}
+    button:disabled {{ opacity: 0.6; cursor: wait; }}
+    .err {{ color: #f87171; font-size: 12px; margin-bottom: 12px; min-height: 16px; }}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Nexus Central Auth</h1>
+    <p>Sign in with your Nexus admin account to access Stalwart Mail controls.</p>
+    <div id="err" class="err"></div>
+    <form id="f">
+      <label for="id">Email or Username</label>
+      <input id="id" name="identifier" autocomplete="username" required />
+      <label for="pw">Password</label>
+      <input id="pw" name="password" type="password" autocomplete="current-password" required />
+      <button id="btn" type="submit">Continue to Mail Admin</button>
+    </form>
+  </div>
+  <script>
+    const nextUrl = {safe_next_js};
+    const f = document.getElementById('f');
+    const err = document.getElementById('err');
+    const btn = document.getElementById('btn');
+    f.addEventListener('submit', async (e) => {{
+      e.preventDefault();
+      err.textContent = '';
+      btn.disabled = true;
+      try {{
+        const res = await fetch('/api/auth/login', {{
+          method: 'POST',
+          headers: {{ 'Content-Type': 'application/json' }},
+          credentials: 'same-origin',
+          body: JSON.stringify({{
+            identifier: document.getElementById('id').value.trim(),
+            password: document.getElementById('pw').value
+          }})
+        }});
+        const data = await res.json().catch(() => ({{}}));
+        if (!res.ok || data.success === false) {{
+          err.textContent = data.error || 'Authentication failed';
+          btn.disabled = false;
+          return;
+        }}
+        window.location.href = nextUrl;
+      }} catch (ex) {{
+        err.textContent = 'Network error';
+        btn.disabled = false;
+      }}
+    }});
+  </script>
+</body>
+</html>"#
+    ))
+    .into_response()
 }
 
 async fn get_public_keys(_state: State<SharedState>) -> impl IntoResponse {
