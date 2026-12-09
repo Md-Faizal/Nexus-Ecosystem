@@ -32,6 +32,7 @@ pub fn auth_router() -> Router<SharedState> {
         .route("/logout", post(logout))
         .route("/verify-admin", get(verify_admin_session))
         .route("/sso-login", get(sso_login_page))
+        .route("/sso-logout", get(sso_logout))
         .route("/sso-session", post(create_sso_session))
         .route("/keys", get(crate::auth::oidc::get_jwks))
         .route("/openid-configuration", get(crate::auth::oidc::get_openid_configuration))
@@ -502,6 +503,39 @@ async fn sso_login_page(
 
     let dest = format!("/admin?next={}", url_encode_param(&next_url));
     axum::response::Redirect::to(&dest).into_response()
+}
+
+/// Clear .faizal.uk SSO cookie and redirect to Nexus login (GET /api/auth/sso-logout)
+async fn sso_logout(
+    State(state): State<SharedState>,
+    crate::auth::oidc::OptionalAuth(auth_user): crate::auth::oidc::OptionalAuth,
+    axum::extract::Query(query): axum::extract::Query<SsoLoginQuery>,
+) -> impl IntoResponse {
+    if let Some(user) = auth_user {
+        let conn = state.db.lock().await;
+        let _ = conn.execute(
+            "UPDATE users SET token_version = token_version + 1 WHERE id = ?1",
+            params![user.user_id],
+        );
+    }
+
+    let next_url = query
+        .next
+        .as_deref()
+        .filter(|u| is_safe_sso_redirect(u))
+        .unwrap_or("https://mail.faizal.uk/admin/")
+        .to_string();
+
+    let dest = format!("/admin?logout=1&next={}", url_encode_param(&next_url));
+    (
+        [(
+            axum::http::header::SET_COOKIE,
+            "auth_token=; Domain=.faizal.uk; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0"
+                .to_string(),
+        )],
+        axum::response::Redirect::to(&dest),
+    )
+        .into_response()
 }
 
 async fn get_public_keys(_state: State<SharedState>) -> impl IntoResponse {

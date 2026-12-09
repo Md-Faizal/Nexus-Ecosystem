@@ -51,9 +51,16 @@ async function syncSsoCookieAndRedirect(nextUrl) {
 
 function StandaloneAdminApp() {
   const nextUrl = getSafeNextUrl();
+  const isLogout = new URLSearchParams(window.location.search).get('logout') === '1';
 
-  // Enforce valid signed Nexus JWT or PAT
+  // Enforce valid signed Nexus JWT or PAT (clear stale localStorage on explicit ?logout=1)
   const [authenticated, setAuthenticated] = useState(() => {
+    if (isLogout) {
+      localStorage.removeItem('nexus_auth_token');
+      localStorage.removeItem('nexus_auth_user');
+      localStorage.removeItem('faizal_admin_pin');
+      return false;
+    }
     const token = localStorage.getItem('nexus_auth_token');
     return Boolean(token && (token.startsWith('eyJ') || token.startsWith('nex_live_')));
   });
