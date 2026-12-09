@@ -19,6 +19,24 @@ export default function SettingsTab({
   const [resendApiKey, setResendApiKey] = useState('');
   const [savingResendKey, setSavingResendKey] = useState(false);
   const [drainingSpool, setDrainingSpool] = useState(false);
+  const [tlsStatus, setTlsStatus] = useState(null);
+  const [loadingTlsStatus, setLoadingTlsStatus] = useState(false);
+
+  const fetchTlsStatus = async () => {
+    if (!fetchWithAuth) return;
+    setLoadingTlsStatus(true);
+    try {
+      const res = await fetchWithAuth('/api/tls-status');
+      if (res.ok) {
+        const data = await res.json();
+        setTlsStatus(data);
+      }
+    } catch (e) {
+      console.error('Failed to load TLS status:', e);
+    } finally {
+      setLoadingTlsStatus(false);
+    }
+  };
 
   const fetchMailRelayStatus = async () => {
     if (!fetchWithAuth) return;
@@ -38,6 +56,7 @@ export default function SettingsTab({
 
   useEffect(() => {
     fetchMailRelayStatus();
+    fetchTlsStatus();
     const interval = setInterval(fetchMailRelayStatus, 15000);
     return () => clearInterval(interval);
   }, [fetchWithAuth]);
@@ -595,6 +614,87 @@ export default function SettingsTab({
                   <RefreshCw className="w-3.5 h-3.5" />
                   <span>Sync Nodes</span>
                 </button>
+              </div>
+            </div>
+
+            {/* TLS Certificate & Auto-Renewal Monitor */}
+            <div
+              className="rounded-3xl border space-y-4"
+              style={{
+                padding: '28px',
+                backgroundColor: 'rgba(18, 19, 22, 0.85)',
+                borderColor: 'rgba(255, 255, 255, 0.09)',
+                backdropFilter: 'blur(20px)',
+                borderRadius: '24px'
+              }}
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center">
+                    <Lock className="w-5 h-5 text-emerald-400" />
+                  </div>
+                  <div>
+                    <h4 className="text-sm font-semibold text-white">TLS Certificates & Auto-Renewal</h4>
+                    <p className="text-xs text-neutral-400">
+                      Live X.509 expiry & Certbot renewal health across HTTPS & Mail (465/993/995)
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={fetchTlsStatus}
+                  disabled={loadingTlsStatus}
+                  className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-mono text-white flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingTlsStatus ? 'animate-spin' : ''}`} />
+                  <span>{loadingTlsStatus ? 'Checking...' : 'Check TLS'}</span>
+                </button>
+              </div>
+
+              {tlsStatus?.summary && (
+                <div className="grid grid-cols-3 gap-2 text-center font-mono text-xs">
+                  <div className="p-2.5 rounded-xl bg-black/40 border border-white/5">
+                    <div className="text-base font-bold text-[#89ff00]">{tlsStatus.summary.healthy}</div>
+                    <div className="text-[10px] text-neutral-400 uppercase">Healthy</div>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-black/40 border border-white/5">
+                    <div className="text-base font-bold text-amber-400">{tlsStatus.summary.warning}</div>
+                    <div className="text-[10px] text-neutral-400 uppercase">Expiring &lt;21d</div>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-black/40 border border-white/5">
+                    <div className="text-base font-bold text-red-400">{tlsStatus.summary.critical}</div>
+                    <div className="text-[10px] text-neutral-400 uppercase">Critical</div>
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-2">
+                {tlsStatus?.certificates?.map((cert) => (
+                  <div
+                    key={cert.target}
+                    className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-black/40 border border-white/5 text-xs font-mono"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-white font-semibold truncate">{cert.target}</div>
+                      <div className="text-[10px] text-neutral-400 truncate">
+                        {cert.error
+                          ? cert.error
+                          : `Expires ${cert.not_after ? new Date(cert.not_after).toLocaleDateString() : 'unknown'}`}
+                      </div>
+                    </div>
+                    <span
+                      className={`text-[10px] px-2 py-0.5 rounded-full uppercase font-bold whitespace-nowrap border ${
+                        cert.status === 'healthy'
+                          ? 'bg-[#89ff00]/10 text-[#89ff00] border-[#89ff00]/30'
+                          : cert.status === 'warning'
+                            ? 'bg-amber-500/10 text-amber-400 border-amber-500/30'
+                            : 'bg-red-500/10 text-red-400 border-red-500/30'
+                      }`}
+                    >
+                      {cert.days_remaining != null ? `${cert.days_remaining}d left` : 'Error'}
+                    </span>
+                  </div>
+                ))}
               </div>
             </div>
 

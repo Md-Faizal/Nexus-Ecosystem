@@ -787,3 +787,247 @@ pub async fn trigger_oci_check(
     }
 }
 
+
+#[derive(serde::Serialize)]
+struct TlsCertCheck {
+    target: String,
+    host: String,
+    port: u16,
+    status: String,
+    subject: Option<String>,
+    issuer: Option<String>,
+    not_after: Option<String>,
+    days_remaining: Option<i64>,
+    error: Option<String>,
+}
+
+async fn probe_tls_certificate(host: &str, port: u16) -> TlsCertCheck {
+    let target = format!("{}:{}", host, port);
+    let mut root_store = tokio_rustls::rustls::RootCertStore::empty();
+    root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+
+    let config = tokio_rustls::rustls::ClientConfig::builder_with_provider(
+        std::sync::Arc::new(tokio_rustls::rustls::crypto::ring::default_provider()),
+    )
+    .with_safe_default_protocol_versions()
+    .map(|b| b.with_root_certificates(root_store).with_no_client_auth());
+
+    let config = match config {
+        Ok(c) => std::sync::Arc::new(c),
+        Err(e) => {
+            return TlsCertCheck {
+                target,
+                host: host.to_string(),
+                port,
+                status: "critical".into(),
+                subject: None,
+                issuer: None,
+                not_after: None,
+                days_remaining: None,
+                error: Some(format!("TLS config error: {}", e)),
+            };
+        }
+    };
+
+    let server_name = match rustls_pki_types::ServerName::try_from(host.to_string()) {
+        Ok(sn) => sn,
+        Err(e) => {
+            return TlsCertCheck {
+                target,
+                host: host.to_string(),
+                port,
+                status: "critical".into(),
+                subject: None,
+                issuer: None,
+                not_after: None,
+                days_remaining: None,
+                error: Some(format!("Invalid DNS name: {}", e)),
+            };
+        }
+    };
+
+    let tcp = match tokio::time::timeout(
+        std::time::Duration::from_secs(4),
+        tokio::net::TcpStream::connect((host, port)),
+    )
+    .await
+    {
+        Ok(Ok(s)) => s,
+        Ok(Err(e)) => {
+            return TlsCertCheck {
+                target,
+                host: host.to_string(),
+                port,
+                status: "critical".into(),
+                subject: None,
+                issuer: None,
+                not_after: None,
+                days_remaining: None,
+                error: Some(format!("TCP connect failed: {}", e)),
+            };
+        }
+        Err(_) => {
+            return TlsCertCheck {
+                target,
+                host: host.to_string(),
+                port,
+                status: "critical".into(),
+                subject: None,
+                issuer: None,
+                not_after: None,
+                days_remaining: None,
+                error: Some("TCP connect timed out".into()),
+            };
+        }
+    };
+
+    let connector = tokio_rustls::TlsConnector::from(config);
+    let tls_stream = match tokio::time::timeout(
+        std::time::Duration::from_secs(4),
+        connector.connect(server_name, tcp),
+    )
+    .await
+    {
+        Ok(Ok(s)) => s,
+        Ok(Err(e)) => {
+            return TlsCertCheck {
+                target,
+                host: host.to_string(),
+                port,
+                status: "critical".into(),
+                subject: None,
+                issuer: None,
+                not_after: None,
+                days_remaining: None,
+                error: Some(format!("TLS handshake failed: {}", e)),
+            };
+        }
+        Err(_) => {
+            return TlsCertCheck {
+                target,
+                host: host.to_string(),
+                port,
+                status: "critical".into(),
+                subject: None,
+                issuer: None,
+                not_after: None,
+                days_remaining: None,
+                error: Some("TLS handshake timed out".into()),
+            };
+        }
+    };
+
+    let certs = tls_stream.get_ref().1.peer_certificates();
+    let Some(leaf) = certs.and_then(|c| c.first()) else {
+        return TlsCertCheck {
+            target,
+            host: host.to_string(),
+            port,
+            status: "critical".into(),
+            subject: None,
+            issuer: None,
+            not_after: None,
+            days_remaining: None,
+            error: Some("No peer certificate presented".into()),
+        };
+    };
+
+    match x509_parser::parse_x509_certificate(leaf.as_ref()) {
+        Ok((_, cert)) => {
+            let not_after_ts = cert.validity().not_after.timestamp();
+            let now_ts = chrono::Utc::now().timestamp();
+            let days_remaining = (not_after_ts - now_ts) / 86400;
+            let not_after = chrono::DateTime::from_timestamp(not_after_ts, 0)
+                .map(|dt| dt.to_rfc3339());
+            let status = if days_remaining < 7 {
+                "critical"
+            } else if days_remaining < 21 {
+                "warning"
+            } else {
+                "healthy"
+            }
+            .to_string();
+
+            TlsCertCheck {
+                target,
+                host: host.to_string(),
+                port,
+                status,
+                subject: Some(cert.subject().to_string()),
+                issuer: Some(cert.issuer().to_string()),
+                not_after,
+                days_remaining: Some(days_remaining),
+                error: None,
+            }
+        }
+        Err(e) => TlsCertCheck {
+            target,
+            host: host.to_string(),
+            port,
+            status: "critical".into(),
+            subject: None,
+            issuer: None,
+            not_after: None,
+            days_remaining: None,
+            error: Some(format!("X.509 parse error: {}", e)),
+        },
+    }
+}
+
+pub async fn get_tls_status(State(state): State<SharedState>) -> impl IntoResponse {
+    let env_targets = std::env::var("TLS_MONITOR_TARGETS").ok().filter(|s| !s.trim().is_empty());
+    let db_targets = if env_targets.is_none() {
+        crate::db::get_setting(&state.db, "tls_monitor_targets")
+            .await
+            .filter(|s| !s.trim().is_empty())
+    } else {
+        None
+    };
+
+    let raw_targets = env_targets.or(db_targets).unwrap_or_else(|| {
+        let base_url = std::env::var("NEXUS_PUBLIC_URL").unwrap_or_else(|_| "https://faizal.uk".into());
+        let base_host = base_url
+            .trim_start_matches("https://")
+            .trim_start_matches("http://")
+            .split('/')
+            .next()
+            .unwrap_or("faizal.uk");
+        format!(
+            "{0}:443,mail.{0}:443,mail.{0}:465,mail.{0}:993,mail.{0}:995",
+            base_host
+        )
+    });
+
+    let parsed_targets: Vec<(String, u16)> = raw_targets
+        .split(',')
+        .filter_map(|entry| {
+            let trimmed = entry.trim();
+            let (h, p) = trimmed.rsplit_once(':')?;
+            let port = p.trim().parse::<u16>().ok()?;
+            Some((h.trim().to_string(), port))
+        })
+        .collect();
+
+    let checks = futures_util::future::join_all(
+        parsed_targets
+            .iter()
+            .map(|(h, p)| probe_tls_certificate(h, *p)),
+    )
+    .await;
+
+    let healthy = checks.iter().filter(|c| c.status == "healthy").count();
+    let warning = checks.iter().filter(|c| c.status == "warning").count();
+    let critical = checks.iter().filter(|c| c.status == "critical").count();
+
+    Json(serde_json::json!({
+        "success": true,
+        "checked_at": chrono::Utc::now().to_rfc3339(),
+        "summary": {
+            "total": checks.len(),
+            "healthy": healthy,
+            "warning": warning,
+            "critical": critical
+        },
+        "certificates": checks
+    }))
+}

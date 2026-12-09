@@ -110,6 +110,7 @@ pub async fn run_server(config: AppConfig) -> Result<(), Box<dyn std::error::Err
         .route("/projects", post(routes::projects::create_project))
         .route("/projects/:id", delete(routes::projects::delete_project))
         .route("/system-stats", get(routes::health_api::get_system_stats))
+        .route("/tls-status", get(routes::health_api::get_tls_status))
         .route("/services", get(routes::services_api::list_services))
         .route("/services/:id/action", post(routes::services_api::control_service))
         .route("/cluster/traffic", get(routes::services_api::get_cluster_traffic))
