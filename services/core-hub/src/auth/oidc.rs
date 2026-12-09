@@ -1,15 +1,30 @@
 use crate::auth::crypto::{sha256_hash, sign_jwt, TokenClaims};
+use crate::auth::middleware::AuthenticatedUser;
 use crate::state::SharedState;
 use axum::{
-    extract::{Query, State},
-    http::{HeaderMap, StatusCode},
-    response::{IntoResponse, Redirect},
+    async_trait,
+    extract::{FromRequestParts, Query, State},
+    http::{request::Parts, HeaderMap, StatusCode},
+    response::{Html, IntoResponse, Redirect},
     Form, Json,
 };
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use chrono::Utc;
-use rusqlite::params;
-use serde::Deserialize;
+use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
+use rand::rngs::OsRng;
+use rsa::{
+    pkcs8::{DecodePrivateKey, EncodePrivateKey, LineEnding},
+    traits::PublicKeyParts,
+    RsaPrivateKey,
+};
+use rusqlite::{params, Connection};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::sync::OnceLock;
 use tracing::{error, info, warn};
+
+const OIDC_KEY_ID: &str = "nexus-core-rs256-1";
+static OIDC_RSA_KEY: OnceLock<RsaPrivateKey> = OnceLock::new();
 
 fn url_encode(s: &str) -> String {
     let mut encoded = String::with_capacity(s.len());
@@ -26,6 +41,111 @@ fn url_encode(s: &str) -> String {
     encoded
 }
 
+fn html_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+fn get_or_init_rsa_key(conn: &Connection) -> Result<&'static RsaPrivateKey, String> {
+    if let Some(k) = OIDC_RSA_KEY.get() {
+        return Ok(k);
+    }
+
+    let pem = if let Ok(env_pem) = std::env::var("OIDC_RSA_PRIVATE_PEM") {
+        let trimmed = env_pem.trim().to_string();
+        if !trimmed.is_empty() {
+            trimmed
+        } else {
+            String::new()
+        }
+    } else {
+        String::new()
+    };
+
+    let pem = if !pem.is_empty() {
+        pem
+    } else {
+        let db_pem: Option<String> = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'oidc_rsa_private_pem' LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .ok()
+            .filter(|s: &String| !s.trim().is_empty());
+
+        if let Some(existing) = db_pem {
+            existing
+        } else {
+            info!("Generating new 2048-bit RSA keypair for OIDC RS256 signing...");
+            let private_key = RsaPrivateKey::new(&mut OsRng, 2048)
+                .map_err(|e| format!("RSA key generation failed: {}", e))?;
+            let generated_pem = private_key
+                .to_pkcs8_pem(LineEnding::LF)
+                .map_err(|e| format!("RSA PEM export failed: {}", e))?
+                .to_string();
+            let _ = conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('oidc_rsa_private_pem', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![generated_pem],
+            );
+            generated_pem
+        }
+    };
+
+    let parsed = RsaPrivateKey::from_pkcs8_pem(&pem)
+        .map_err(|e| format!("Invalid OIDC RSA private PEM: {}", e))?;
+    let _ = OIDC_RSA_KEY.set(parsed);
+    OIDC_RSA_KEY
+        .get()
+        .ok_or_else(|| "Failed to cache OIDC RSA key".to_string())
+}
+
+#[derive(Debug, Serialize)]
+struct OidcIdTokenClaims {
+    sub: String,
+    iss: String,
+    aud: String,
+    exp: usize,
+    iat: usize,
+    email: String,
+    email_verified: bool,
+    name: String,
+    preferred_username: String,
+}
+
+fn sign_oidc_id_token(conn: &Connection, claims: &OidcIdTokenClaims) -> Result<String, String> {
+    let key = get_or_init_rsa_key(conn)?;
+    let pem = key
+        .to_pkcs8_pem(LineEnding::LF)
+        .map_err(|e| format!("PEM encode error: {}", e))?;
+    let encoding_key = EncodingKey::from_rsa_pem(pem.as_bytes())
+        .map_err(|e| format!("EncodingKey error: {}", e))?;
+    let mut header = Header::new(Algorithm::RS256);
+    header.kid = Some(OIDC_KEY_ID.to_string());
+    encode(&header, claims, &encoding_key).map_err(|e| format!("RS256 sign error: {}", e))
+}
+
+pub struct OptionalAuth(pub Option<AuthenticatedUser>);
+
+#[async_trait]
+impl FromRequestParts<SharedState> for OptionalAuth {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &SharedState,
+    ) -> Result<Self, Self::Rejection> {
+        Ok(OptionalAuth(
+            AuthenticatedUser::from_request_parts(parts, state)
+                .await
+                .ok(),
+        ))
+    }
+}
+
 /// Standard OpenID Connect Discovery document (.well-known/openid-configuration)
 pub async fn get_openid_configuration() -> impl IntoResponse {
     let base_url = std::env::var("NEXUS_PUBLIC_URL").unwrap_or_else(|_| "https://faizal.uk".into());
@@ -36,11 +156,12 @@ pub async fn get_openid_configuration() -> impl IntoResponse {
         "token_endpoint": format!("{}/oauth/token", base_url),
         "userinfo_endpoint": format!("{}/oauth/userinfo", base_url),
         "jwks_uri": format!("{}/.well-known/jwks.json", base_url),
-        "response_types_supported": ["code", "token", "id_token"],
+        "response_types_supported": ["code"],
         "subject_types_supported": ["public"],
-        "id_token_signing_alg_values_supported": ["HS256"],
+        "id_token_signing_alg_values_supported": ["RS256"],
         "scopes_supported": ["openid", "email", "profile", "mail:send", "offline_access"],
         "token_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post", "none"],
+        "code_challenge_methods_supported": ["S256", "plain"],
         "claims_supported": [
             "sub",
             "iss",
@@ -56,17 +177,39 @@ pub async fn get_openid_configuration() -> impl IntoResponse {
 }
 
 /// Standard JWKS endpoint (.well-known/jwks.json)
-pub async fn get_jwks() -> impl IntoResponse {
-    Json(serde_json::json!({
-        "keys": [
-            {
-                "kty": "oct",
-                "use": "sig",
-                "alg": "HS256",
-                "kid": "nexus-core-key-1"
-            }
-        ]
-    }))
+pub async fn get_jwks(State(state): State<SharedState>) -> impl IntoResponse {
+    let conn = state.db.lock().await;
+    match get_or_init_rsa_key(&conn) {
+        Ok(key) => {
+            let pub_key = key.to_public_key();
+            let n = URL_SAFE_NO_PAD.encode(pub_key.n().to_bytes_be());
+            let e = URL_SAFE_NO_PAD.encode(pub_key.e().to_bytes_be());
+            (
+                StatusCode::OK,
+                Json(serde_json::json!({
+                    "keys": [
+                        {
+                            "kty": "RSA",
+                            "use": "sig",
+                            "alg": "RS256",
+                            "kid": OIDC_KEY_ID,
+                            "n": n,
+                            "e": e
+                        }
+                    ]
+                })),
+            )
+                .into_response()
+        }
+        Err(err) => {
+            error!("Failed to load OIDC JWKS key: {}", err);
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": "jwks_unavailable" })),
+            )
+                .into_response()
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -80,9 +223,80 @@ pub struct OidcAuthorizeQuery {
     pub code_challenge_method: Option<String>,
 }
 
+fn render_oidc_login_page(app_name: &str) -> Html<String> {
+    let safe_name = html_escape(app_name);
+    Html(format!(
+        r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Sign in with Nexus — {safe_name}</title>
+  <style>
+    body {{ margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #09090b; color: #f4f4f5; display: grid; place-items: center; min-height: 100vh; }}
+    .card {{ width: 100%; max-width: 380px; background: #18181b; border: 1px solid #27272a; border-radius: 16px; padding: 28px; box-sizing: border-box; }}
+    h1 {{ font-size: 18px; margin: 0 0 6px; }}
+    p {{ font-size: 13px; color: #a1a1aa; margin: 0 0 20px; }}
+    label {{ display: block; font-size: 12px; color: #a1a1aa; margin-bottom: 6px; }}
+    input {{ width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 8px; border: 1px solid #3f3f46; background: #09090b; color: #fff; margin-bottom: 14px; font-size: 14px; }}
+    button {{ width: 100%; padding: 11px; border-radius: 8px; border: 0; background: #89ff00; color: #09090b; font-weight: 700; cursor: pointer; font-size: 14px; }}
+    button:disabled {{ opacity: 0.6; cursor: wait; }}
+    .err {{ color: #f87171; font-size: 12px; margin-bottom: 12px; min-height: 16px; }}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Sign in with Nexus</h1>
+    <p>Authorize access to <strong>{safe_name}</strong></p>
+    <div id="err" class="err"></div>
+    <form id="f">
+      <label for="id">Email or Username</label>
+      <input id="id" name="identifier" autocomplete="username" required />
+      <label for="pw">Password</label>
+      <input id="pw" name="password" type="password" autocomplete="current-password" required />
+      <button id="btn" type="submit">Continue</button>
+    </form>
+  </div>
+  <script>
+    const f = document.getElementById('f');
+    const err = document.getElementById('err');
+    const btn = document.getElementById('btn');
+    f.addEventListener('submit', async (e) => {{
+      e.preventDefault();
+      err.textContent = '';
+      btn.disabled = true;
+      try {{
+        const res = await fetch('/api/auth/login', {{
+          method: 'POST',
+          headers: {{ 'Content-Type': 'application/json' }},
+          credentials: 'same-origin',
+          body: JSON.stringify({{
+            identifier: document.getElementById('id').value.trim(),
+            password: document.getElementById('pw').value
+          }})
+        }});
+        const data = await res.json().catch(() => ({{}}));
+        if (!res.ok || data.success === false) {{
+          err.textContent = data.error || 'Authentication failed';
+          btn.disabled = false;
+          return;
+        }}
+        window.location.reload();
+      }} catch (ex) {{
+        err.textContent = 'Network error';
+        btn.disabled = false;
+      }}
+    }});
+  </script>
+</body>
+</html>"#
+    ))
+}
+
 /// OAuth 2.0 / OIDC Authorization Endpoint (GET /oauth/authorize)
 pub async fn oauth_authorize(
     State(state): State<SharedState>,
+    OptionalAuth(auth_user): OptionalAuth,
     Query(query): Query<OidcAuthorizeQuery>,
 ) -> impl IntoResponse {
     let client_id = match &query.client_id {
@@ -110,15 +324,15 @@ pub async fn oauth_authorize(
     let conn = state.db.lock().await;
 
     // Validate registered app by id or slug
-    let app: Option<(String, String, String)> = conn
+    let app: Option<(String, String, String, String)> = conn
         .query_row(
-            "SELECT id, slug, allowed_redirect_uris FROM auth_registered_apps WHERE (id = ?1 OR slug = ?1) AND is_enabled = 1 LIMIT 1",
+            "SELECT id, slug, name, allowed_redirect_uris FROM auth_registered_apps WHERE (id = ?1 OR slug = ?1) AND is_enabled = 1 LIMIT 1",
             params![client_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .ok();
 
-    let (app_id, _app_slug, allowed_uris_raw) = match app {
+    let (app_id, _app_slug, app_name, allowed_uris_raw) = match app {
         Some(a) => a,
         None => {
             warn!("OAuth authorization failed: unknown client_id '{}'", client_id);
@@ -132,8 +346,8 @@ pub async fn oauth_authorize(
 
     // Verify redirect_uri is permitted
     let allowed_uris: Vec<String> = serde_json::from_str(&allowed_uris_raw).unwrap_or_default();
-    let is_permitted = allowed_uris.is_empty()
-        || allowed_uris.iter().any(|u| redirect_uri.starts_with(u) || u == "*");
+    let is_permitted = !allowed_uris.is_empty()
+        && allowed_uris.iter().any(|u| redirect_uri.starts_with(u) || u == "*");
 
     if !is_permitted {
         warn!("OAuth authorization failed: redirect_uri '{}' not allowed for app '{}'", redirect_uri, app_id);
@@ -144,14 +358,13 @@ pub async fn oauth_authorize(
             .into_response();
     }
 
-    // Default to canonical owner account
-    let owner_email: String = conn
-        .query_row(
-            "SELECT email FROM users WHERE role = 'owner' AND status = 'active' LIMIT 1",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap_or_else(|_| "fazztronic@gmail.com".into());
+    // Require an authenticated Nexus session before minting an authorization code
+    let user = match auth_user {
+        Some(u) => u,
+        None => {
+            return (StatusCode::OK, render_oidc_login_page(&app_name)).into_response();
+        }
+    };
 
     let auth_code = format!("code_{}", uuid::Uuid::new_v4().simple());
     let code_hash = sha256_hash(&auth_code);
@@ -171,14 +384,14 @@ pub async fn oauth_authorize(
         INSERT INTO auth_codes (id, email, code_hash, code_type, metadata, expires_at)
         VALUES (?1, ?2, ?3, 'oauth_code', ?4, ?5)
         "#,
-        params![auth_code, owner_email, code_hash, meta, expires_at],
+        params![auth_code, user.email, code_hash, meta, expires_at],
     );
 
     let state_param = query.state.map(|s| format!("&state={}", url_encode(&s))).unwrap_or_default();
     let separator = if redirect_uri.contains('?') { "&" } else { "?" };
-    let destination = format!("{}{}{}code={}{}", redirect_uri, separator, "", auth_code, state_param);
+    let destination = format!("{}{}code={}{}", redirect_uri, separator, auth_code, state_param);
 
-    info!("OAuth authorization code issued for app '{}' -> redirecting to {}", app_id, destination);
+    info!("OAuth authorization code issued for user '{}' -> app '{}'", user.email, app_id);
     Redirect::to(&destination).into_response()
 }
 
@@ -193,6 +406,17 @@ pub struct OidcTokenRequest {
     pub refresh_token: Option<String>,
 }
 
+fn verify_pkce(code_challenge: &str, method: &str, verifier: &str) -> bool {
+    match method {
+        "S256" => {
+            let digest = Sha256::digest(verifier.as_bytes());
+            URL_SAFE_NO_PAD.encode(digest) == code_challenge
+        }
+        "plain" => verifier == code_challenge,
+        _ => false,
+    }
+}
+
 /// OAuth 2.0 / OIDC Token Endpoint (POST /oauth/token)
 pub async fn oauth_token(
     State(state): State<SharedState>,
@@ -200,6 +424,7 @@ pub async fn oauth_token(
     Form(payload): Form<OidcTokenRequest>,
 ) -> impl IntoResponse {
     let grant_type = payload.grant_type.trim();
+    let issuer = std::env::var("NEXUS_PUBLIC_URL").unwrap_or_else(|_| "https://faizal.uk".into());
 
     if grant_type == "authorization_code" {
         let code = match &payload.code {
@@ -228,7 +453,7 @@ pub async fn oauth_token(
             )
             .ok();
 
-        let (code_id, user_email, _metadata_raw, _) = match code_record {
+        let (code_id, user_email, metadata_raw, _) = match code_record {
             Some(rec) => rec,
             None => {
                 return (
@@ -239,6 +464,35 @@ pub async fn oauth_token(
             }
         };
 
+        let meta: serde_json::Value = serde_json::from_str(&metadata_raw).unwrap_or_default();
+        let expected_client = meta.get("client_id").and_then(|v| v.as_str()).unwrap_or("");
+        let expected_redirect = meta.get("redirect_uri").and_then(|v| v.as_str()).unwrap_or("");
+
+        if let Some(req_redirect) = payload.redirect_uri.as_deref() {
+            if !expected_redirect.is_empty() && req_redirect.trim() != expected_redirect {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(serde_json::json!({ "error": "invalid_grant", "error_description": "redirect_uri mismatch" })),
+                )
+                    .into_response();
+            }
+        }
+
+        if let Some(challenge) = meta.get("code_challenge").and_then(|v| v.as_str()) {
+            let method = meta
+                .get("code_challenge_method")
+                .and_then(|v| v.as_str())
+                .unwrap_or("plain");
+            let verifier = payload.code_verifier.as_deref().unwrap_or("");
+            if !verify_pkce(challenge, method, verifier) {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(serde_json::json!({ "error": "invalid_grant", "error_description": "PKCE code_verifier mismatch" })),
+                )
+                    .into_response();
+            }
+        }
+
         // Mark code as used
         let _ = conn.execute(
             "UPDATE auth_codes SET used_at = CURRENT_TIMESTAMP WHERE id = ?1",
@@ -246,15 +500,15 @@ pub async fn oauth_token(
         );
 
         // Fetch user record
-        let user: Option<(String, String, String, String, i64)> = conn
+        let user: Option<(String, String, Option<String>, String, String, i64)> = conn
             .query_row(
-                "SELECT id, email, username, full_name, token_version FROM users WHERE LOWER(email) = LOWER(?1) LIMIT 1",
+                "SELECT id, email, username, full_name, role, token_version FROM users WHERE LOWER(email) = LOWER(?1) AND status = 'active' LIMIT 1",
                 params![user_email],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
             )
             .ok();
 
-        let (user_id, email, _username, full_name, token_version) = match user {
+        let (user_id, email, username, full_name, role, token_version) = match user {
             Some(u) => u,
             None => {
                 return (
@@ -270,9 +524,9 @@ pub async fn oauth_token(
             sub: user_id.clone(),
             email: email.clone(),
             name: full_name.clone(),
-            roles: vec!["owner".into(), "admin".into()],
+            roles: vec![role],
             token_version,
-            device_id: Some("stalwart_mail_sso".into()),
+            device_id: Some("oidc_sso".into()),
             exp: now + (30 * 86400),
             iat: now,
             jti: uuid::Uuid::new_v4().to_string(),
@@ -291,14 +545,44 @@ pub async fn oauth_token(
             }
         };
 
-        let id_token = access_token.clone();
+        let aud = payload
+            .client_id
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(expected_client)
+            .to_string();
+
+        let id_claims = OidcIdTokenClaims {
+            sub: user_id.clone(),
+            iss: issuer,
+            aud,
+            exp: now + 3600,
+            iat: now,
+            email: email.clone(),
+            email_verified: true,
+            name: full_name,
+            preferred_username: username.unwrap_or(email),
+        };
+
+        let id_token = match sign_oidc_id_token(&conn, &id_claims) {
+            Ok(t) => t,
+            Err(e) => {
+                error!("Failed to sign OIDC RS256 id_token: {}", e);
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(serde_json::json!({ "error": "server_error", "error_description": "ID token signing failed" })),
+                )
+                    .into_response();
+            }
+        };
+
         let refresh_token = format!("rt_sso_{}", uuid::Uuid::new_v4().simple());
 
         // Save refresh token
         let _ = conn.execute(
             r#"
             INSERT INTO refresh_tokens (id, user_id, device_id, family_id)
-            VALUES (?1, ?2, 'stalwart_mail_sso', ?3)
+            VALUES (?1, ?2, 'oidc_sso', ?3)
             "#,
             params![refresh_token, user_id, uuid::Uuid::new_v4().to_string()],
         );
@@ -349,23 +633,23 @@ pub async fn oauth_token(
             }
         };
 
-        let user: Option<(String, String, i64)> = conn
+        let user: Option<(String, String, String, i64)> = conn
             .query_row(
-                "SELECT email, full_name, token_version FROM users WHERE id = ?1 LIMIT 1",
+                "SELECT email, full_name, role, token_version FROM users WHERE id = ?1 AND status = 'active' LIMIT 1",
                 params![uid],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .ok();
 
-        if let Some((email, full_name, token_version)) = user {
+        if let Some((email, full_name, role, token_version)) = user {
             let now = Utc::now().timestamp() as usize;
             let claims = TokenClaims {
                 sub: uid.clone(),
                 email,
                 name: full_name,
-                roles: vec!["owner".into(), "admin".into()],
+                roles: vec![role],
                 token_version,
-                device_id: Some("stalwart_mail_sso".into()),
+                device_id: Some("oidc_sso".into()),
                 exp: now + (30 * 86400),
                 iat: now,
                 jti: uuid::Uuid::new_v4().to_string(),
@@ -452,5 +736,57 @@ pub async fn oauth_userinfo(
             Json(serde_json::json!({ "error": "user_not_found" })),
         )
             .into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jsonwebtoken::{decode, DecodingKey, Validation};
+
+    #[test]
+    fn pkce_s256_and_plain_verify_correctly() {
+        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+        assert!(verify_pkce(&challenge, "S256", verifier));
+        assert!(!verify_pkce(&challenge, "S256", "wrong_verifier"));
+        assert!(verify_pkce("abc123", "plain", "abc123"));
+        assert!(!verify_pkce("abc123", "unknown", "abc123"));
+    }
+
+    #[test]
+    fn rsa_key_persists_in_settings_and_verifies_rs256_id_token() {
+        let conn = Connection::open_in_memory().expect("in-memory sqlite");
+        conn.execute(
+            "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+            [],
+        )
+        .expect("create settings");
+
+        let claims = OidcIdTokenClaims {
+            sub: "user_1".into(),
+            iss: "https://faizal.uk".into(),
+            aud: "stalwart-mail".into(),
+            exp: (Utc::now().timestamp() + 3600) as usize,
+            iat: Utc::now().timestamp() as usize,
+            email: "me@faizal.uk".into(),
+            email_verified: true,
+            name: "Mohammad Faizal".into(),
+            preferred_username: "me@faizal.uk".into(),
+        };
+
+        let token = sign_oidc_id_token(&conn, &claims).expect("sign id_token");
+        let key = get_or_init_rsa_key(&conn).expect("load rsa key");
+        let pub_key = key.to_public_key();
+        let n = URL_SAFE_NO_PAD.encode(pub_key.n().to_bytes_be());
+        let e = URL_SAFE_NO_PAD.encode(pub_key.e().to_bytes_be());
+        let decoding_key = DecodingKey::from_rsa_components(&n, &e).expect("decoding key");
+        let mut validation = Validation::new(Algorithm::RS256);
+        validation.set_audience(&["stalwart-mail"]);
+
+        let decoded = decode::<serde_json::Value>(&token, &decoding_key, &validation)
+            .expect("verify RS256 id_token");
+        assert_eq!(decoded.claims["email"], "me@faizal.uk");
+        assert_eq!(decoded.header.kid.as_deref(), Some(OIDC_KEY_ID));
     }
 }

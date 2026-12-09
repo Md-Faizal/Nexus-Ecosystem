@@ -543,7 +543,7 @@ fn init_schema(conn: &Connection) -> Result<()> {
             ("app_wife_mobile", "Wife Mobile Companion", "wife-companion", "Secure mobile interface for live orders, notifications, and store status.", "[\"nexus-mobile://auth-callback\"]", "[\"profile:read\", \"business:read\"]", 1),
             ("app_minecraft", "Minecraft Cloud Gateway", "minecraft-portal", "Distributed server orchestrator and edge tunnel management console.", "[\"https://minecraft.faizal.uk/callback\"]", "[\"profile:read\", \"minecraft:admin\"]", 1),
             ("app_web_admin", "Nexus Master Admin Console", "web-admin", "Central fleet commanding, IP firewalling, and identity governance.", "[\"https://faizal.uk/admin\", \"http://localhost:5173/admin\"]", "[\"*\"]", 1),
-            ("app_stalwart_mail", "Stalwart Mail Server", "stalwart-mail", "Enterprise ESMTP/IMAP mail stack and automated notifications.", "[\"https://mail.faizal.uk/auth/oidc/callback\", \"https://faizal.uk/callback\"]", "[\"profile:read\", \"mail:send\"]", 1),
+            ("app_stalwart_mail", "Stalwart Mail Server", "stalwart-mail", "Enterprise ESMTP/IMAP mail stack and automated notifications.", "[\"https://mail.faizal.uk/auth/oidc/callback\", \"https://mail.faizal.uk/oauth/callback\", \"https://faizal.uk/callback\"]", "[\"openid\", \"email\", \"profile\", \"profile:read\", \"mail:send\"]", 1),
             ("app_threater", "Threater Virtual Cinema", "threater", "3D IMAX virtual cinema and multiplayer watch-party side project (faizal.uk/fun).", "[\"https://faizal.uk/fun/\", \"https://faizal.uk/fun\"]", "[\"profile:read\"]", 1),
         ];
 
