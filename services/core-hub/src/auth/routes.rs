@@ -32,6 +32,7 @@ pub fn auth_router() -> Router<SharedState> {
         .route("/logout", post(logout))
         .route("/verify-admin", get(verify_admin_session))
         .route("/sso-login", get(sso_login_page))
+        .route("/sso-session", post(create_sso_session))
         .route("/keys", get(crate::auth::oidc::get_jwks))
         .route("/openid-configuration", get(crate::auth::oidc::get_openid_configuration))
         .route("/authorize", get(crate::auth::oidc::oauth_authorize).post(crate::auth::oidc::oauth_authorize))
@@ -432,7 +433,56 @@ struct SsoLoginQuery {
     next: Option<String>,
 }
 
-/// Nexus SSO login page for Nginx-gated internal admin panels (GET /api/auth/sso-login)
+/// Exchange a valid admin Bearer token for an HttpOnly .faizal.uk SSO cookie (POST /api/auth/sso-session)
+async fn create_sso_session(
+    auth: AuthenticatedUser,
+    headers: axum::http::HeaderMap,
+) -> impl IntoResponse {
+    if !auth.is_admin {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "success": false, "error": "Admin privileges required" })),
+        )
+            .into_response();
+    }
+
+    let token = headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(str::trim)
+        .unwrap_or("");
+
+    if token.is_empty() {
+        return (
+            StatusCode::OK,
+            Json(json!({ "success": true })),
+        )
+            .into_response();
+    }
+
+    (
+        StatusCode::OK,
+        [(axum::http::header::SET_COOKIE, build_auth_cookie(token))],
+        Json(json!({ "success": true })),
+    )
+        .into_response()
+}
+
+fn url_encode_param(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char);
+            }
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
+}
+
+/// Nexus SSO login redirect for Nginx-gated admin panels (GET /api/auth/sso-login)
 async fn sso_login_page(
     crate::auth::oidc::OptionalAuth(auth_user): crate::auth::oidc::OptionalAuth,
     axum::extract::Query(query): axum::extract::Query<SsoLoginQuery>,
@@ -450,75 +500,8 @@ async fn sso_login_page(
         }
     }
 
-    let safe_next_js = serde_json::to_string(&next_url).unwrap_or_else(|_| "\"/admin\"".to_string());
-    axum::response::Html(format!(
-        r#"<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Nexus Central Auth — Mail Admin</title>
-  <style>
-    body {{ margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #09090b; color: #f4f4f5; display: grid; place-items: center; min-height: 100vh; }}
-    .card {{ width: 100%; max-width: 380px; background: #18181b; border: 1px solid #27272a; border-radius: 16px; padding: 28px; box-sizing: border-box; }}
-    h1 {{ font-size: 18px; margin: 0 0 6px; }}
-    p {{ font-size: 13px; color: #a1a1aa; margin: 0 0 20px; }}
-    label {{ display: block; font-size: 12px; color: #a1a1aa; margin-bottom: 6px; }}
-    input {{ width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 8px; border: 1px solid #3f3f46; background: #09090b; color: #fff; margin-bottom: 14px; font-size: 14px; }}
-    button {{ width: 100%; padding: 11px; border-radius: 8px; border: 0; background: #89ff00; color: #09090b; font-weight: 700; cursor: pointer; font-size: 14px; }}
-    button:disabled {{ opacity: 0.6; cursor: wait; }}
-    .err {{ color: #f87171; font-size: 12px; margin-bottom: 12px; min-height: 16px; }}
-  </style>
-</head>
-<body>
-  <div class="card">
-    <h1>Nexus Central Auth</h1>
-    <p>Sign in with your Nexus admin account to access Stalwart Mail controls.</p>
-    <div id="err" class="err"></div>
-    <form id="f">
-      <label for="id">Email or Username</label>
-      <input id="id" name="identifier" autocomplete="username" required />
-      <label for="pw">Password</label>
-      <input id="pw" name="password" type="password" autocomplete="current-password" required />
-      <button id="btn" type="submit">Continue to Mail Admin</button>
-    </form>
-  </div>
-  <script>
-    const nextUrl = {safe_next_js};
-    const f = document.getElementById('f');
-    const err = document.getElementById('err');
-    const btn = document.getElementById('btn');
-    f.addEventListener('submit', async (e) => {{
-      e.preventDefault();
-      err.textContent = '';
-      btn.disabled = true;
-      try {{
-        const res = await fetch('/api/auth/login', {{
-          method: 'POST',
-          headers: {{ 'Content-Type': 'application/json' }},
-          credentials: 'same-origin',
-          body: JSON.stringify({{
-            identifier: document.getElementById('id').value.trim(),
-            password: document.getElementById('pw').value
-          }})
-        }});
-        const data = await res.json().catch(() => ({{}}));
-        if (!res.ok || data.success === false) {{
-          err.textContent = data.error || 'Authentication failed';
-          btn.disabled = false;
-          return;
-        }}
-        window.location.href = nextUrl;
-      }} catch (ex) {{
-        err.textContent = 'Network error';
-        btn.disabled = false;
-      }}
-    }});
-  </script>
-</body>
-</html>"#
-    ))
-    .into_response()
+    let dest = format!("/admin?next={}", url_encode_param(&next_url));
+    axum::response::Redirect::to(&dest).into_response()
 }
 
 async fn get_public_keys(_state: State<SharedState>) -> impl IntoResponse {
