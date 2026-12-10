@@ -640,9 +640,15 @@ pub async fn get_health_errors(
 pub async fn test_email(
     State(state): State<SharedState>,
 ) -> impl IntoResponse {
-    let recipient = crate::db::get_setting(&state.db, "notification_email")
+    let notif = crate::db::get_setting(&state.db, "notification_email")
         .await
-        .unwrap_or_else(|| "me@faizal.uk".into());
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let report = crate::db::get_setting(&state.db, "report_recipient_email")
+        .await
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let recipient = notif.or(report).unwrap_or_else(|| "me@faizal.uk".into());
 
     let subject = "Nexus Fleet Mail Resilience Probe (Tier 1 & 2)";
     let body = r#"<div style="font-family:sans-serif;padding:24px;background:#0d0e12;color:#f3f4f6;border-radius:12px;border:1px solid #262626;">

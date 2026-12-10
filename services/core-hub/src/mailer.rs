@@ -251,6 +251,16 @@ pub async fn dispatch_resilient_email_with_sender(
     sender_name_override: Option<&str>,
 ) -> Result<(), String> {
     let mail_id = uuid::Uuid::new_v4().to_string();
+    let resolved_recipient = if recipient.trim().is_empty() {
+        get_setting(db, "report_recipient_email")
+            .await
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "me@faizal.uk".into())
+    } else {
+        recipient.trim().to_string()
+    };
+    let recipient = resolved_recipient.as_str();
     let effective_sender_name = sender_name_override
         .map(str::trim)
         .filter(|s| !s.is_empty())
