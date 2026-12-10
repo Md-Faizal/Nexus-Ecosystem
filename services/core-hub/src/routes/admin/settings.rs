@@ -4,6 +4,11 @@ use axum::{extract::State, response::IntoResponse, Json};
 use rusqlite::params;
 use tracing::info;
 
+fn is_sensitive_setting(key: &str) -> bool {
+    let k = key.to_ascii_lowercase();
+    k.contains("password") || k.contains("secret") || k.contains("key") || k.contains("token") || k.contains("pin")
+}
+
 pub async fn get_settings(
     State(state): State<SharedState>,
 ) -> impl IntoResponse {
@@ -15,10 +20,14 @@ pub async fn get_settings(
 
     let settings = stmt
         .query_map([], |row| {
-            Ok(SettingItem {
-                key: row.get(0)?,
-                value: row.get(1)?,
-            })
+            let key: String = row.get(0)?;
+            let raw_val: String = row.get(1)?;
+            let value = if is_sensitive_setting(&key) && !raw_val.is_empty() {
+                "********".to_string()
+            } else {
+                raw_val
+            };
+            Ok(SettingItem { key, value })
         })
         .map(|rows| rows.filter_map(Result::ok).collect::<Vec<_>>())
         .unwrap_or_default();
@@ -36,7 +45,7 @@ pub async fn update_setting(
     info!(
         "Updating setting: {} = {}",
         payload.key,
-        if payload.key == "smtp_password" {
+        if is_sensitive_setting(&payload.key) {
             "********"
         } else {
             &payload.value
