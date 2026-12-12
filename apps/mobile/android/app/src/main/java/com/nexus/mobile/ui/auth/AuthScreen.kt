@@ -61,6 +61,9 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -91,6 +94,9 @@ private const val WING_UP_PATH =
 @Composable
 fun AuthScreen(
     state: AuthUiState,
+    isExiting: Boolean = false,
+    animateIn: Boolean = true,
+    onExitComplete: () -> Unit = {},
     onLoginWithPassword: (String, String) -> Unit,
     onSendOtp: (String) -> Unit,
     onVerifyOtp: (String, String) -> Unit,
@@ -142,6 +148,12 @@ fun AuthScreen(
             .background(colors.background)
             .imePadding(),
     ) {
+        AnimatedAuthBackground(
+            isExiting = isExiting,
+            animateIn = animateIn,
+            onExitComplete = onExitComplete
+        )
+        
         // Subtle ambient lime halo behind the top monogram
         Box(
             modifier = Modifier
@@ -789,6 +801,136 @@ private fun PrimaryAuthButton(
             )
         } else {
             Text(text = text, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun AnimatedAuthBackground(
+    isExiting: Boolean,
+    animateIn: Boolean,
+    onExitComplete: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var isEntering by remember { mutableStateOf(false) }
+    LaunchedEffect(animateIn) {
+        if (animateIn) {
+            isEntering = true
+        }
+    }
+
+    val progress by animateFloatAsState(
+        targetValue = if (isExiting) 0f else if (isEntering) 1f else 0f,
+        animationSpec = tween(durationMillis = 2500),
+        label = "pattern_reveal"
+    )
+
+    LaunchedEffect(progress, isExiting) {
+        if (isExiting && progress == 0f) {
+            onExitComplete()
+        }
+    }
+
+    val fzPathDown = remember { PathParser().parsePathString(WING_DOWN_PATH).toPath() }
+    val fzPathUp = remember { PathParser().parsePathString(WING_UP_PATH).toPath() }
+
+    val textMeasurer = rememberTextMeasurer()
+    val textStyle = TextStyle(
+        color = FzLime.copy(alpha = 0.35f),
+        fontWeight = FontWeight.Bold,
+        fontSize = 24.sp, // Made text bigger too for better proportions
+        letterSpacing = 2.sp
+    )
+    
+    // Pre-measure to avoid massive lag
+    val textLayout = remember(textStyle) {
+        textMeasurer.measure("NEXUS", style = textStyle)
+    }
+
+    val limeAlpha = FzLime.copy(alpha = 0.25f)
+    val dotAlpha = FzLime.copy(alpha = 0.45f)
+
+    Canvas(modifier = modifier.fillMaxSize().graphicsLayer(alpha = if (progress == 0f) 0f else 1f)) {
+        val diagonal = kotlin.math.sqrt(size.width * size.width + size.height * size.height)
+
+        withTransform({
+            // 45 degrees: slants top-left to bottom-right
+            rotate(45f, pivot = Offset(size.width / 2f, size.height / 2f))
+        }) {
+            val stepY = 120f
+            val spanX = diagonal * 0.8f
+            val startX = (size.width / 2f) - spanX
+            val endX = (size.width / 2f) + spanX
+            val spanY = diagonal * 0.8f
+            val startY = (size.height / 2f) - spanY
+            val endY = (size.height / 2f) + spanY
+
+            val rows = ((endY - startY) / stepY).toInt()
+
+            for (r in 0..rows) {
+                val y = startY + (r * stepY)
+                
+                // Alternate direction
+                val isLeftToRight = r % 2 == 0
+                var x = if (isLeftToRight) startX else endX
+                
+                // Offset start sequence to create diagonal sync
+                var itemIndex = r % 4 
+                
+                while (if (isLeftToRight) x < endX else x > startX) {
+                    val type = itemIndex % 4
+                    val itemWidth = when (type) {
+                        0 -> 160f // FZ scaled up width
+                        1, 3 -> 12f // Dot
+                        else -> textLayout.size.width.toFloat() // NEXUS
+                    }
+                    
+                    val cNormalized = (x - startX) / (endX - startX)
+                    val baseT = if (isLeftToRight) cNormalized else (1f - cNormalized)
+                    val rNormalized = r.toFloat() / rows
+                    val threshold = baseT * 0.7f + rNormalized * 0.3f
+                    
+                    if (progress > threshold) {
+                        val itemProgress = ((progress - threshold) * 8f).coerceIn(0f, 1f)
+                        if (itemProgress > 0f) {
+                            withTransform({
+                                translate(if (isLeftToRight) x + itemWidth/2f else x - itemWidth/2f, y)
+                                scale(itemProgress, itemProgress)
+                            }) {
+                                when (type) {
+                                    0 -> {
+                                         // Scaled FZ up by 0.9f for massive visibility
+                                         withTransform({
+                                             translate(-171.16f / 2f * 0.9f, -89.17f / 2f * 0.9f)
+                                             scale(0.9f, 0.9f)
+                                         }) {
+                                             drawPath(fzPathDown, color = limeAlpha)
+                                             drawPath(fzPathUp, color = limeAlpha)
+                                         }
+                                    }
+                                    1, 3 -> {
+                                         drawCircle(
+                                             color = dotAlpha,
+                                             radius = 5f,
+                                             center = Offset(0f, 0f)
+                                         )
+                                    }
+                                    2 -> {
+                                         drawText(
+                                             textLayoutResult = textLayout,
+                                             topLeft = Offset(-textLayout.size.width / 2f, -textLayout.size.height / 2f)
+                                         )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    
+                    val advance = itemWidth + 50f // Padding between elements
+                    x = if (isLeftToRight) x + advance else x - advance
+                    itemIndex++
+                }
+            }
         }
     }
 }

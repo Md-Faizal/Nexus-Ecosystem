@@ -1594,6 +1594,7 @@ dependencies = [
 name = "nexus-hammer"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "chrono",
  "clap",
  "eframe",

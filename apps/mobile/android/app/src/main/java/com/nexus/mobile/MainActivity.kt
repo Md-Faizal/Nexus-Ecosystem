@@ -194,35 +194,43 @@ private fun NexusRootApp(
     ) {
         Surface(modifier = Modifier.fillMaxSize()) {
             Box(modifier = Modifier.fillMaxSize()) {
+                var authExiting by remember { mutableStateOf(false) }
+
                 if (!isAuthenticated) {
                     AuthScreen(
+                        isExiting = authExiting,
+                        animateIn = !showSplash,
+                        onExitComplete = {
+                            authExiting = false
+                            appViewModel.reloadFromStorage()
+                        },
                         state = authState,
                         onLoginWithPassword = { id, pw ->
                             authViewModel.loginWithPassword(id, pw) {
-                                appViewModel.reloadFromStorage()
+                                authExiting = true
                             }
                         },
                         onSendOtp = authViewModel::sendOtp,
                         onVerifyOtp = { email, code ->
                             authViewModel.verifyOtp(email, code) {
-                                appViewModel.reloadFromStorage()
+                                authExiting = true
                             }
                         },
                         onSendMagicLink = authViewModel::sendMagicLink,
                         onRequestPasswordReset = authViewModel::requestPasswordReset,
                         onRegisterAccount = { email, fullName, pw, username, qKey, qAns ->
                             authViewModel.registerAccount(email, fullName, pw, username, qKey, qAns) {
-                                appViewModel.reloadFromStorage()
+                                authExiting = true
                             }
                         },
                         onSocialTokenLogin = { provider, token ->
                             authViewModel.loginWithSocialToken(provider, token) {
-                                appViewModel.reloadFromStorage()
+                                authExiting = true
                             }
                         },
                         onStartDevicePairing = {
                             authViewModel.startDevicePairing {
-                                appViewModel.reloadFromStorage()
+                                authExiting = true
                             }
                         },
                         onCancelPairing = authViewModel::cancelPairing,
@@ -536,39 +544,42 @@ private fun MainShell(
         }
 
         ModalOverlay.AUTH -> {
+            var modalAuthExiting by remember { mutableStateOf(false) }
             AuthScreen(
+                isExiting = modalAuthExiting,
+                animateIn = true,
+                onExitComplete = {
+                    modalAuthExiting = false
+                    appViewModel.reloadFromStorage()
+                    activeModal = ModalOverlay.NONE
+                },
                 state = authState,
                 onLoginWithPassword = { id, pw ->
                     authViewModel.loginWithPassword(id, pw) {
-                        appViewModel.reloadFromStorage()
-                        activeModal = ModalOverlay.NONE
+                        modalAuthExiting = true
                     }
                 },
                 onSendOtp = authViewModel::sendOtp,
                 onVerifyOtp = { email, code ->
                     authViewModel.verifyOtp(email, code) {
-                        appViewModel.reloadFromStorage()
-                        activeModal = ModalOverlay.NONE
+                        modalAuthExiting = true
                     }
                 },
                 onSendMagicLink = authViewModel::sendMagicLink,
                 onRequestPasswordReset = authViewModel::requestPasswordReset,
                 onRegisterAccount = { email, fullName, pw, username, qKey, qAns ->
                     authViewModel.registerAccount(email, fullName, pw, username, qKey, qAns) {
-                        appViewModel.reloadFromStorage()
-                        activeModal = ModalOverlay.NONE
+                        modalAuthExiting = true
                     }
                 },
                 onSocialTokenLogin = { provider, token ->
                     authViewModel.loginWithSocialToken(provider, token) {
-                        appViewModel.reloadFromStorage()
-                        activeModal = ModalOverlay.NONE
+                        modalAuthExiting = true
                     }
                 },
                 onStartDevicePairing = {
                     authViewModel.startDevicePairing {
-                        appViewModel.reloadFromStorage()
-                        activeModal = ModalOverlay.NONE
+                        modalAuthExiting = true
                     }
                 },
                 onCancelPairing = authViewModel::cancelPairing,

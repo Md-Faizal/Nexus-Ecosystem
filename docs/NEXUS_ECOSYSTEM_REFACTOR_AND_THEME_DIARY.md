@@ -8,6 +8,7 @@
 > 3. **No Hardcoding:** Node names, IPs, ports, and secrets always come from configuration or dynamic discovery.
 > 4. **Clean, Descriptive, Real-Time UIs:** Every surface uses real-time data, minimal chrome, responsive layouts, and shared design tokens.
 >
+> **Status:** Phase 1 Complete (Unified Design Tokens) — Ready for Phase 2  
 > **Status:** Phase 4 Active (`apps/desktop` Headless Agent / GUI Split + `nexus-config` Wired)  
 > **Initiated:** 2026-12-06  
 > **Primary Tracking File:** `docs/NEXUS_ECOSYSTEM_REFACTOR_AND_THEME_DIARY.md`
@@ -131,6 +132,10 @@ We will execute one phase at a time, testing and verifying after each phase:
   * `services/control-plane` (Fleet WS, Quorum, LiteFS promotion, Store, VM provisioner, health reports)
 - [ ] Keep HTTP path compatibility (`/api/*`, `/oauth/*`, `/admin/*`) via Nginx or router composition so existing clients never break.
 
+### Phase 4: Separate `apps/desktop` into `apps/nexus-agent` (Daemon/CLI) & `apps/nexus-desktop` (GUI)
+- [ ] Extract `modules/` (Docker, Watchdog, Tailscale, mDNS fallback, LAN peer, Survivor, Store runner, Tunnel) into `apps/nexus-agent` (or shared library crate).
+- [ ] Keep `apps/nexus-desktop` as a thin, fast `egui` UI that talks to the local `nexus-agent` + `control-plane` API.
+- [ ] Consolidate `~/.nexus/watchdog.json`, `~/.nexus/survivor.json`, and `config.json` into a single `crates/nexus-config` schema.
 ### Phase 4: Separate `apps/desktop` into Headless Agent & Optional Desktop GUI
 - [x] Gate `gui` behind an optional Cargo feature (`default = ["hub", "gui"]`, `gui = ["dep:eframe"]`) so cloud servers can build pure headless `nexus` binaries (`--no-default-features --features hub`).
 - [x] Wire `crates/nexus-config` (`UnifiedNodeConfig`) into `AgentConfig::to_unified()` / `sync_unified_config()`.

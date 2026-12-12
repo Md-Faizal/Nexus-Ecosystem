@@ -265,8 +265,12 @@ async fn run_memory_flood_worker(
     user_target: u64,
     unlimited: bool,
 ) {
-    // 1.5 MiB payload (fits under Axum's 2 MiB default limit while spiking heap)
-    let huge_blob = Arc::new("M".repeat(1_500_000));
+    // Pre-serialize ONE 1.5 MiB JSON payload shared across all workers (O(1) refcount clone -> <2 MB client RAM!)
+    let payload_str = format!(
+        "{{\"path\":\"/mem-probe\",\"referrer\":\"{}\"}}",
+        "M".repeat(1_500_000)
+    );
+    let shared_body = bytes::Bytes::from(payload_str);
     let mut seq = 0u64;
     while !stop.load(Ordering::Relaxed) {
         seq += 1;
@@ -279,13 +283,15 @@ async fn run_memory_flood_worker(
             client
                 .post(format!("{}/api/fleet/chat/messages", base))
                 .header("Authorization", format!("Bearer {}", tok))
+                .header("Content-Type", "application/json")
                 .header("X-Forwarded-For", &fake_ip)
-                .json(&json!({ "sender": format!("mem_{}", v_uid), "message": *huge_blob }))
+                .body(shared_body.clone())
         } else {
             client
                 .post(format!("{}/api/track-visit", base))
+                .header("Content-Type", "application/json")
                 .header("X-Forwarded-For", &fake_ip)
-                .json(&json!({ "path": format!("/mem/{}", v_uid), "referrer": *huge_blob }))
+                .body(shared_body.clone())
         };
 
         match req.send().await {
@@ -296,7 +302,7 @@ async fn run_memory_flood_worker(
                 } else {
                     None
                 };
-                let _ = resp.bytes().await;
+                drop(resp);
                 metrics.record_http(Some(code), t0.elapsed().as_millis() as u64, err).await;
             }
             Err(e) => {
@@ -422,7 +428,14 @@ async fn run_web_worker(
     heavy_oom: bool,
 ) {
     let mut seq = 0u64;
-    let big_blob = if heavy_oom { "X".repeat(48 * 1024) } else { "hammer-msg".to_string() };
+    let big_body = if heavy_oom {
+        Some(bytes::Bytes::from(format!(
+            "{{\"path\":\"/oom\",\"referrer\":\"{}\"}}",
+            "X".repeat(48 * 1024)
+        )))
+    } else {
+        None
+    };
     while !stop.load(Ordering::Relaxed) {
         seq += 1;
         let v_uid = next_virtual_uid(&metrics, user_target, unlimited);
@@ -441,10 +454,20 @@ async fn run_web_worker(
         let (method, path) = endpoints[(seq as usize + id) % endpoints.len()];
         let t0 = Instant::now();
         let req = match (method, path) {
-            ("POST", _) => client
-                .post(format!("{}{}", base, path))
-                .header("X-Forwarded-For", &fake_ip)
-                .json(&json!({ "path": format!("/app/{}", v_uid % 10), "referrer": big_blob })),
+            ("POST", _) => {
+                if let Some(ref b) = big_body {
+                    client
+                        .post(format!("{}{}", base, path))
+                        .header("Content-Type", "application/json")
+                        .header("X-Forwarded-For", &fake_ip)
+                        .body(b.clone())
+                } else {
+                    client
+                        .post(format!("{}{}", base, path))
+                        .header("X-Forwarded-For", &fake_ip)
+                        .json(&json!({ "path": format!("/app/{}", v_uid % 10), "referrer": "nexus-hammer" }))
+                }
+            }
             _ => client
                 .get(format!("{}{}", base, path))
                 .header("X-Forwarded-For", &fake_ip),
@@ -458,7 +481,7 @@ async fn run_web_worker(
                 } else {
                     None
                 };
-                let _ = resp.bytes().await;
+                drop(resp);
                 metrics.record_http(Some(code), t0.elapsed().as_millis() as u64, err).await;
             }
             Err(e) => {
@@ -807,7 +830,7 @@ async fn run_single_stage(
 ) -> StageSummary {
     let client = Client::builder()
         .timeout(Duration::from_secs(12))
-        .pool_max_idle_per_host(run_cfg.max_concurrency.max(1024))
+        .pool_max_idle_per_host(run_cfg.max_concurrency.min(512))
         .build()
         .expect("reqwest client");
 
