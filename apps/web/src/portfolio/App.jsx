@@ -614,6 +614,7 @@ function App() {
         {/* 5. 4-DIGIT SECURITY PASSCODE DRAWER MODAL */}
         <PasscodeModal
           isOpen={isPasscodeOpen}
+          productName="Faizal.uk"
           onClose={() => setIsPasscodeOpen(false)}
           onSuccess={() => {
             setIsPasscodeOpen(false);

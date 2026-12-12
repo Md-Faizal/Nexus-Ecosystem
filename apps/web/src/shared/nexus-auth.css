@@ -1,4 +1,6 @@
 .nexus-auth-surface {
+  --auth-modal-width: 440px;
+  --auth-modal-padding: 28px;
   --auth-bg: var(--nexus-bg-void, #000);
   --auth-card: var(--nexus-bg-card, #121316);
   --auth-raised: var(--nexus-bg-elevated, #1a1c20);
@@ -24,10 +26,10 @@
 
 .nexus-auth-dialog {
   position: relative;
-  width: min(100%, 440px);
+  width: min(100%, var(--auth-modal-width));
   max-height: min(90vh, 820px);
   overflow: auto;
-  padding: 28px;
+  padding: var(--auth-modal-padding);
   color: var(--auth-text);
   background: var(--auth-card);
   border: 1px solid var(--auth-border);
@@ -49,8 +51,8 @@
 }
 
 .nexus-auth-dialog--page {
-  width: min(100%, 440px);
-  padding: 28px;
+  width: min(100%, var(--auth-modal-width));
+  padding: var(--auth-modal-padding);
   overflow: hidden;
   color: var(--auth-text);
   background: var(--auth-card);
@@ -174,7 +176,10 @@
   .nexus-auth-surface--dialog,
   .nexus-auth-surface--page { padding: 16px; }
   .nexus-auth-dialog,
-  .nexus-auth-dialog--page { padding: 22px; border-radius: 18px; }
+  .nexus-auth-dialog--page {
+    --auth-modal-padding: 22px;
+    border-radius: 18px;
+  }
   .nexus-auth-brand--intro { min-height: 190px; }
   .nexus-auth-brand--intro img { width: 132px; }
 }

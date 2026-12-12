@@ -56,12 +56,12 @@ pub(crate) const SHARED_STYLES: &str = r##"
     }
     .card {
         width: 100%;
-        max-width: 420px;
-        background: #0a0a0c;
-        border: 1px solid rgba(255,255,255,0.12);
+        max-width: 440px;
+        background: #121316;
+        border: 1px solid rgba(255,255,255,0.08);
         border-radius: 24px;
-        padding: 32px 26px;
-        box-shadow: 0 24px 60px rgba(0,0,0,0.8);
+        padding: 28px;
+        box-shadow: 0 24px 80px rgba(0,0,0,0.55);
     }
     .brand {
         display: grid;
@@ -96,7 +96,7 @@ pub(crate) const SHARED_STYLES: &str = r##"
         width: 100%;
         background: #000000;
         border: 1px solid rgba(255,255,255,0.16);
-        border-radius: 14px;
+        border-radius: 12px;
         padding: 13px 14px;
         color: #ffffff;
         font-size: 15px;
@@ -107,9 +107,10 @@ pub(crate) const SHARED_STYLES: &str = r##"
     .btn {
         width: 100%;
         border: none;
-        border-radius: 14px;
-        padding: 14px 18px;
-        font-size: 15px;
+        min-height: 42px;
+        border-radius: 12px;
+        padding: 10px 14px;
+        font-size: 14px;
         font-weight: 700;
         cursor: pointer;
         text-decoration: none;
@@ -135,6 +136,10 @@ pub(crate) const SHARED_STYLES: &str = r##"
     }
     .status.ok { display: block; background: rgba(85,255,0,0.1); border: 1px solid rgba(85,255,0,0.35); color: #86efac; }
     .status.err { display: block; background: rgba(239,68,68,0.12); border: 1px solid rgba(239,68,68,0.35); color: #fca5a5; }
+    @media (max-width: 560px) {
+        body { padding: 16px; }
+        .card { padding: 22px; border-radius: 18px; }
+    }
 "##;
 
 pub async fn magic_link_page(Query(q): Query<TokenQuery>) -> impl IntoResponse {

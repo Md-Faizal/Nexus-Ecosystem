@@ -17,6 +17,7 @@ export default function Loader({
   forcedProgress,
   sweepProgress = null,
   expansionProgress = null,
+  waitForHome = true,
   speed = 1
 }) {
   const [phase, setPhase] = useState(forcePhase || 'LOADING'); // 'LOADING' | 'SWEEPING' | 'LOGO_VISIBLE' | 'EXPANDING' | 'DONE'
@@ -103,7 +104,7 @@ export default function Loader({
       // Smoothly launch into Z-expansion punch ONLY when Part 2 (Home DOM) is 100% ready
       let pollTimer = null;
       const expandTimer = setTimeout(() => {
-        const isPart2Ready = () => {
+        const isHomeReady = () => {
           if (typeof document === 'undefined') return true;
           return Boolean((window.__HOME_PART2_READY__ || window.__HOME_DOM_READY__) && document.getElementById('section-hero'));
         };
@@ -113,7 +114,7 @@ export default function Loader({
           setIsExpanding(true);
         };
 
-        if (isPart2Ready()) {
+        if (!waitForHome || isHomeReady()) {
           launchExpansion();
         } else {
           // Listen for Part 2 completion event or poll until Home DOM is confirmed
@@ -125,7 +126,7 @@ export default function Loader({
           window.addEventListener('home-part2-ready', onPart2Done);
 
           pollTimer = setInterval(() => {
-            if (isPart2Ready()) {
+            if (isHomeReady()) {
               window.removeEventListener('home-part2-ready', onPart2Done);
               clearInterval(pollTimer);
               launchExpansion();
@@ -141,7 +142,7 @@ export default function Loader({
         if (pollTimer) clearInterval(pollTimer);
       };
     }
-  }, [phase, forcePhase, isScrubbingExp, isScrubbingSweep, spd]);
+  }, [phase, forcePhase, isScrubbingExp, isScrubbingSweep, spd, waitForHome]);
 
   const handleComplete = () => {
     setPhase('DONE');

@@ -105,6 +105,7 @@ function StandaloneAdminApp() {
       <div className="min-h-screen bg-[#050507] text-white flex flex-col items-center justify-center p-4 relative overflow-hidden font-sans">
         <PasscodeModal
           isOpen={true}
+          productName="Nexus Admin Console"
           onClose={() => {
             window.location.href = '/';
           }}

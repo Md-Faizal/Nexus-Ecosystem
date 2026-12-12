@@ -4,7 +4,13 @@ import { nexusAuth } from '../sdk/nexus-auth';
 import { monogramComplete } from '../assets';
 import NexusAuthLoader from './NexusAuthLoader';
 
-export default function NexusAuthModal({ isOpen, onClose, onSuccess, fullPage = false }) {
+export default function NexusAuthModal({
+  isOpen,
+  onClose,
+  onSuccess,
+  fullPage = false,
+  productName = nexusAuth.clientProductName
+}) {
   const reduceMotion = useReducedMotion();
   const [activeTab, setActiveTab] = useState('password'); // 'password' | 'otp' | 'signup' | 'forgot' | 'recovery' | 'legacy_pin'
   const [email, setEmail] = useState('');
@@ -85,7 +91,7 @@ export default function NexusAuthModal({ isOpen, onClose, onSuccess, fullPage = 
     setErrorMsg(null);
     setNeedsAccountPrompt(false);
     try {
-      await nexusAuth.sendOtp(email.trim(), false);
+      await nexusAuth.sendOtp(email.trim(), false, productName);
       setOtpSent(true);
       setCountdown(60);
       setSuccessMsg('6-digit code dispatched to your email.');
@@ -134,7 +140,7 @@ export default function NexusAuthModal({ isOpen, onClose, onSuccess, fullPage = 
     setLoading(true);
     setErrorMsg(null);
     try {
-      const res = await nexusAuth.verifyOtp(email.trim(), code, 'Web Client');
+      const res = await nexusAuth.verifyOtp(email.trim(), code, 'Web Browser', productName);
       if (res.success && res.token) {
         handleAuthSuccess(res.token, res.user);
       }
@@ -159,7 +165,7 @@ export default function NexusAuthModal({ isOpen, onClose, onSuccess, fullPage = 
     setErrorMsg(null);
     setNeedsAccountPrompt(false);
     try {
-      await nexusAuth.sendMagicLink(email.trim(), false);
+      await nexusAuth.sendMagicLink(email.trim(), false, productName);
       setSuccessMsg('Magic link dispatched! Check your email inbox to sign in.');
       setCountdown(60);
     } catch (err) {
@@ -183,7 +189,7 @@ export default function NexusAuthModal({ isOpen, onClose, onSuccess, fullPage = 
     setLoading(true);
     setErrorMsg(null);
     try {
-      const res = await nexusAuth.login(identifier.trim(), password, 'Web Admin');
+      const res = await nexusAuth.login(identifier.trim(), password, 'Web Browser', productName);
       if (res.success && res.token) {
         handleAuthSuccess(res.token, res.user);
       }
@@ -223,7 +229,7 @@ export default function NexusAuthModal({ isOpen, onClose, onSuccess, fullPage = 
     setLoading(true);
     setErrorMsg(null);
     try {
-      await nexusAuth.requestPasswordReset(recoveryIdentifier.trim());
+      await nexusAuth.requestPasswordReset(recoveryIdentifier.trim(), productName);
       setSuccessMsg('Password reset link sent! Check your email to set a new password.');
     } catch (err) {
       setErrorMsg(err.message || 'Failed to send password reset link.');
@@ -319,11 +325,10 @@ export default function NexusAuthModal({ isOpen, onClose, onSuccess, fullPage = 
           >
             <motion.div
               layout={!reduceMotion}
-              layoutId={reduceMotion ? undefined : 'nexus-auth-monogram'}
               className={`nexus-auth-brand${fullPage && !introReady ? ' nexus-auth-brand--intro' : ''}${!fullPage ? ' nexus-auth-brand--dialog' : ''}`}
               transition={{ layout: { duration: reduceMotion ? 0 : 0.65, ease: [0.16, 1, 0.3, 1] } }}
             >
-              <motion.img layoutId={reduceMotion ? undefined : 'nexus-auth-monogram'} src={monogramComplete} alt="FZ monogram" />
+              <motion.img layout={!reduceMotion} src={monogramComplete} alt="FZ monogram" />
               {introReady && <motion.span initial={{ opacity: 0 }} animate={{ opacity: 1 }}>NEXUS</motion.span>}
             </motion.div>
 

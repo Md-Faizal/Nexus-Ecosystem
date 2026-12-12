@@ -156,6 +156,9 @@ mod login_metadata_tests {
             "Nexus Admin Console"
         );
 
+        headers.insert("x-nexus-product", HeaderValue::from_static("Nexus Account"));
+        assert_eq!(describe_client_product(&headers, None), "Nexus Account");
+
         headers.remove("x-nexus-product");
         headers.insert(
             axum::http::header::REFERER,
@@ -792,8 +795,10 @@ async fn get_public_keys(_state: State<SharedState>) -> impl IntoResponse {
 
 async fn request_magic_link(
     State(state): State<SharedState>,
+    headers: HeaderMap,
     Json(payload): Json<MagicLinkRequest>,
 ) -> impl IntoResponse {
+    let product_name = describe_client_product(&headers, None);
     let email = payload.email.trim().to_lowercase();
     let conn = state.db.lock().await;
     if payload.allow_create == Some(false) {
@@ -832,7 +837,9 @@ async fn request_magic_link(
     let db = state.db.clone();
     let recipient = email.clone();
     tokio::spawn(async move {
-        if let Err(e) = send_magic_link_email(&config, &db, &recipient, &verify_url).await {
+        if let Err(e) =
+            send_magic_link_email(&config, &db, &recipient, &verify_url, &product_name).await
+        {
             error!("Failed to send magic link email: {}", e);
         }
     });
@@ -924,8 +931,10 @@ async fn verify_magic_link(
 
 async fn send_otp(
     State(state): State<SharedState>,
+    headers: HeaderMap,
     Json(payload): Json<OtpSendRequest>,
 ) -> impl IntoResponse {
+    let product_name = describe_client_product(&headers, None);
     let email = payload.email.trim().to_lowercase();
     let conn = state.db.lock().await;
     if payload.allow_create == Some(false) {
@@ -968,7 +977,8 @@ async fn send_otp(
     let recipient = email.clone();
     let code_to_send = otp_code.clone();
     tokio::spawn(async move {
-        if let Err(e) = send_otp_email(&config, &db, &recipient, &code_to_send).await {
+        if let Err(e) = send_otp_email(&config, &db, &recipient, &code_to_send, &product_name).await
+        {
             error!("Failed to send OTP verification email: {}", e);
         }
     });
@@ -1095,8 +1105,10 @@ async fn verify_otp(
 
 async fn request_password_reset(
     State(state): State<SharedState>,
+    headers: HeaderMap,
     Json(payload): Json<PasswordResetRequest>,
 ) -> impl IntoResponse {
+    let product_name = describe_client_product(&headers, None);
     let email = payload.email.trim().to_lowercase();
     let conn = state.db.lock().await;
 
@@ -1138,7 +1150,16 @@ async fn request_password_reset(
         let db = state.db.clone();
         let recipient = email.clone();
         tokio::spawn(async move {
-            if let Err(e) = send_reset_password_email(&config, &db, &recipient, &reset_url, &magic_login_url).await {
+            if let Err(e) = send_reset_password_email(
+                &config,
+                &db,
+                &recipient,
+                &reset_url,
+                &magic_login_url,
+                &product_name,
+            )
+            .await
+            {
                 error!("Failed to send password reset email: {}", e);
             }
         });

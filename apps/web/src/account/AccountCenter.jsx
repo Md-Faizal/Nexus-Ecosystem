@@ -276,6 +276,7 @@ function AccountCenterContent() {
       <NexusAuthModal
         isOpen
         fullPage
+        productName="Nexus Account"
         onClose={() => window.location.assign('/')}
         onSuccess={loadAccount}
       />

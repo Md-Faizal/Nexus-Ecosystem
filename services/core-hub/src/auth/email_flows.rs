@@ -32,33 +32,50 @@ fn render_auth_email(title: &str, content: &str) -> String {
     )
 }
 
-pub fn render_otp_email(otp_code: &str) -> String {
+pub fn render_otp_email(otp_code: &str, product_name: &str) -> String {
     let safe_code = escape_html(otp_code);
+    let safe_product_name = escape_html(product_name);
     let content = format!(
-        "<p>Use this six-digit code to verify your Nexus sign-in. It expires in <strong>10 minutes</strong>.</p><p style=\"margin:24px 0;padding:18px;background:#1a2226;border:1px solid #a8ff35;border-radius:6px;color:#a8ff35;font-family:monospace;font-size:32px;font-weight:bold;letter-spacing:8px;text-align:center;\">{}</p><p>If you did not request this code, you can ignore this message.</p>",
-        safe_code
+        "<p>Use this six-digit code to sign in to <strong>{}</strong>. It expires in <strong>10 minutes</strong>.</p><p style=\"margin:24px 0;padding:18px;background:#1a2226;border:1px solid #a8ff35;border-radius:6px;color:#a8ff35;font-family:monospace;font-size:32px;font-weight:bold;letter-spacing:8px;text-align:center;\">{}</p><p>If you did not request this code, you can ignore this message.</p>",
+        safe_product_name,
+        safe_code,
     );
-    render_auth_email("Your verification code", &content)
+    render_auth_email(&format!("{} sign-in code", product_name), &content)
 }
 
-pub fn render_magic_link_email(verify_url: &str) -> String {
+pub fn render_magic_link_email(verify_url: &str, product_name: &str) -> String {
     let safe_url = escape_html(verify_url);
+    let safe_product_name = escape_html(product_name);
     let content = format!(
-        "<p>Use the link below to sign in to your Nexus account. It expires in <strong>15 minutes</strong> and can only be used once.</p><p style=\"margin:24px 0;\"><a href=\"{0}\" style=\"display:inline-block;padding:13px 20px;background:#a8ff35;border-radius:6px;color:#10140c;font-weight:bold;text-decoration:none;\">Sign in to Nexus</a></p><p style=\"font-size:13px;word-break:break-all;\">If the button does not work, open this link:<br><a href=\"{0}\" style=\"color:#a8ff35;\">{0}</a></p>",
+        "<p>Use the link below to sign in to your Nexus account for <strong>{}</strong>. It expires in <strong>15 minutes</strong> and can only be used once.</p><p style=\"margin:24px 0;\"><a href=\"{}\" style=\"display:inline-block;padding:13px 20px;background:#a8ff35;border-radius:6px;color:#10140c;font-weight:bold;text-decoration:none;\">Sign in</a></p><p style=\"font-size:13px;word-break:break-all;\">If the button does not work, open this link:<br><a href=\"{}\" style=\"color:#a8ff35;\">{}</a></p>",
+        safe_product_name,
+        safe_url,
+        safe_url,
         safe_url
     );
-    render_auth_email("Sign in with your magic link", &content)
+    render_auth_email(&format!("Sign in to {}", product_name), &content)
 }
 
-pub fn render_password_reset_email(reset_url: &str, magic_login_url: &str) -> String {
+pub fn render_password_reset_email(
+    reset_url: &str,
+    magic_login_url: &str,
+    product_name: &str,
+) -> String {
     let safe_reset_url = escape_html(reset_url);
     let safe_magic_url = escape_html(magic_login_url);
+    let safe_product_name = escape_html(product_name);
     let content = format!(
-        "<p>Choose an option to get back into your Nexus account. The sign-in link expires in <strong>15 minutes</strong>; the password reset link expires in <strong>1 hour</strong>.</p><p style=\"margin:20px 0 12px;\"><a href=\"{0}\" style=\"display:inline-block;padding:13px 20px;background:#a8ff35;border-radius:6px;color:#10140c;font-weight:bold;text-decoration:none;\">Sign in without a password</a></p><p style=\"margin:12px 0 20px;\"><a href=\"{1}\" style=\"color:#a8ff35;\">Reset your password</a></p><p style=\"font-size:13px;word-break:break-all;\">Sign-in link: {0}<br>Password reset link: {1}</p>",
+        "<p>Choose an option to get back into your Nexus account for <strong>{}</strong>. The sign-in link expires in <strong>15 minutes</strong>; the password reset link expires in <strong>1 hour</strong>.</p><p style=\"margin:20px 0 12px;\"><a href=\"{}\" style=\"display:inline-block;padding:13px 20px;background:#a8ff35;border-radius:6px;color:#10140c;font-weight:bold;text-decoration:none;\">Sign in without a password</a></p><p style=\"margin:12px 0 20px;\"><a href=\"{}\" style=\"color:#a8ff35;\">Reset your password</a></p><p style=\"font-size:13px;word-break:break-all;\">Sign-in link: {}<br>Password reset link: {}</p>",
+        safe_product_name,
+        safe_magic_url,
+        safe_reset_url,
         safe_magic_url,
         safe_reset_url
     );
-    render_auth_email("Get back into your account", &content)
+    render_auth_email(
+        &format!("Sign in or reset your {} password", product_name),
+        &content,
+    )
 }
 
 pub fn render_login_alert_email(
@@ -106,7 +123,10 @@ pub async fn send_login_alert_email(
 
 #[cfg(test)]
 mod tests {
-    use super::{render_login_alert_email, render_magic_link_email, render_otp_email};
+    use super::{
+        render_login_alert_email, render_magic_link_email, render_otp_email,
+        render_password_reset_email,
+    };
 
     #[test]
     fn auth_emails_share_branding_and_escape_dynamic_content() {
@@ -116,8 +136,14 @@ mod tests {
             "<Nexus Admin>",
             "2026-12-12 10:00 UTC",
         );
-        let otp = render_otp_email("123456");
-        let magic_link = render_magic_link_email("https://faizal.uk/auth?token=abc&next=x");
+        let otp = render_otp_email("123456", "<Nexus Account>");
+        let magic_link =
+            render_magic_link_email("https://faizal.uk/auth?token=abc&next=x", "<Faizal.uk>");
+        let reset = render_password_reset_email(
+            "https://faizal.uk/reset?token=reset",
+            "https://faizal.uk/verify?token=magic",
+            "<Nexus Account>",
+        );
 
         assert!(alert.contains("&lt;User&gt;"));
         assert!(alert.contains("&lt;Nexus Admin&gt;"));
@@ -125,8 +151,13 @@ mod tests {
         assert!(alert.contains("App / website"));
         assert!(otp.contains("NEXUS AUTH"));
         assert!(otp.contains("#a8ff35"));
+        assert!(otp.contains("&lt;Nexus Account&gt;"));
+        assert!(otp.contains("<title>&lt;Nexus Account&gt; sign-in code</title>"));
         assert!(magic_link.contains("token=abc&amp;next=x"));
+        assert!(magic_link.contains("&lt;Faizal.uk&gt;"));
         assert!(magic_link.contains("NEXUS AUTH"));
+        assert!(reset.contains("&lt;Nexus Account&gt;"));
+        assert!(reset.contains("<title>Sign in or reset your &lt;Nexus Account&gt; password</title>"));
     }
 }
 
@@ -135,12 +166,13 @@ pub async fn send_otp_email(
     db: &DbPool,
     recipient: &str,
     code: &str,
+    product_name: &str,
 ) -> Result<(), String> {
-    let subject = format!("Nexus Security Code: {}", code);
-    let html = render_otp_email(code);
+    let subject = format!("{} sign-in code: {}", product_name, code);
+    let html = render_otp_email(code, product_name);
     let text = format!(
-      "Your Nexus verification code is {}. It expires in 10 minutes. If you did not request it, ignore this message.",
-      code
+      "Your sign-in code for {} is {}. It expires in 10 minutes. If you did not request it, ignore this message.",
+      product_name, code
     );
     mailer::send_auth_email_with_text(config, db, recipient, &subject, html, text, "auth_otp").await
 }
@@ -150,12 +182,13 @@ pub async fn send_magic_link_email(
     db: &DbPool,
     recipient: &str,
     verify_url: &str,
+    product_name: &str,
 ) -> Result<(), String> {
-    let subject = "Sign In to Nexus Fleet (Magic Link)".to_string();
-    let html = render_magic_link_email(verify_url);
+    let subject = format!("Sign in to {} (magic link)", product_name);
+    let html = render_magic_link_email(verify_url, product_name);
     let text = format!(
-        "Use this single-use link to sign in to Nexus within 15 minutes:\n{}",
-        verify_url
+        "Use this single-use link to sign in to {} within 15 minutes:\n{}",
+        product_name, verify_url
     );
     mailer::send_auth_email_with_text(
         config,
@@ -175,12 +208,13 @@ pub async fn send_reset_password_email(
     recipient: &str,
     reset_url: &str,
     magic_login_url: &str,
+    product_name: &str,
 ) -> Result<(), String> {
-    let subject = "Sign in or Reset Your Nexus Password".to_string();
-    let html = render_password_reset_email(reset_url, magic_login_url);
+    let subject = format!("Sign in or reset your {} password", product_name);
+    let html = render_password_reset_email(reset_url, magic_login_url, product_name);
     let text = format!(
-        "Sign in without a password (15-minute link): {}\nReset your password (1-hour link): {}",
-        magic_login_url, reset_url
+        "Sign in to {} without a password (15-minute link): {}\nReset your password (1-hour link): {}",
+        product_name, magic_login_url, reset_url
     );
     mailer::send_auth_email_with_text(
         config,

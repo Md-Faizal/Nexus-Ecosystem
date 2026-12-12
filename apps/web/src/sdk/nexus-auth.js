@@ -12,13 +12,21 @@ export class NexusAuthClient {
     const nextTarget = typeof window !== 'undefined'
       ? new URLSearchParams(window.location.search).get('next') || ''
       : '';
-    this.clientProductName = options.clientProductName || (
+    const configuredProductName = typeof document !== 'undefined'
+      ? document.querySelector('meta[name="nexus-product"]')?.content?.trim()
+      : '';
+    const pathname = typeof window !== 'undefined' ? window.location.pathname.toLowerCase() : '';
+    this.clientProductName = options.clientProductName || configuredProductName || (
       nextTarget.includes('mail.faizal.uk') ||
       (typeof window !== 'undefined' && window.location.hostname.toLowerCase() === 'mail.faizal.uk')
         ? 'Stalwart Mail'
-        : typeof window !== 'undefined' && window.location.pathname.toLowerCase().includes('admin')
-          ? 'Nexus Admin Console'
-          : 'Faizal.uk Portfolio'
+        : pathname === '/account' || pathname.startsWith('/account/')
+          ? 'Nexus Account'
+          : pathname.includes('admin')
+            ? 'Nexus Admin Console'
+          : typeof window !== 'undefined'
+            ? window.location.hostname
+            : 'Nexus application'
     );
     this.onStateChange = options.onStateChange || null;
     this.token = this.getStoredToken();
@@ -114,12 +122,12 @@ export class NexusAuthClient {
 
   // ── Password Authentication ────────────────────────────────────────────────
 
-  async login(identifier, password, deviceName = 'Web Browser') {
+  async login(identifier, password, deviceName = 'Web Browser', productName = this.clientProductName) {
     const platformVersion = await this.getPlatformVersion();
     const data = await this.request('/api/auth/login', {
       method: 'POST',
       headers: {
-        'X-Nexus-Product': this.clientProductName,
+        'X-Nexus-Product': productName,
         ...(platformVersion ? { 'X-Nexus-Platform-Version': platformVersion } : {})
       },
       body: JSON.stringify({ identifier, password, device_name: deviceName })
@@ -145,9 +153,10 @@ export class NexusAuthClient {
 
   // ── Passwordless Authentication ────────────────────────────────────────────
 
-  async sendMagicLink(email, allowCreate = true) {
+  async sendMagicLink(email, allowCreate = true, productName = this.clientProductName) {
     return this.request('/api/auth/magic-link', {
       method: 'POST',
+      headers: { 'X-Nexus-Product': productName },
       body: JSON.stringify({ email, allow_create: allowCreate })
     });
   }
@@ -160,16 +169,18 @@ export class NexusAuthClient {
     return data;
   }
 
-  async sendOtp(email, allowCreate = true) {
+  async sendOtp(email, allowCreate = true, productName = this.clientProductName) {
     return this.request('/api/auth/otp/send', {
       method: 'POST',
+      headers: { 'X-Nexus-Product': productName },
       body: JSON.stringify({ email, allow_create: allowCreate })
     });
   }
 
-  async verifyOtp(email, code, deviceName = 'Web Browser') {
+  async verifyOtp(email, code, deviceName = 'Web Browser', productName = this.clientProductName) {
     const data = await this.request('/api/auth/otp/verify', {
       method: 'POST',
+      headers: { 'X-Nexus-Product': productName },
       body: JSON.stringify({ email, code, device_name: deviceName })
     });
 
@@ -181,9 +192,10 @@ export class NexusAuthClient {
 
   // ── Password Reset & Security Questions ────────────────────────────────────
 
-  async requestPasswordReset(email) {
+  async requestPasswordReset(email, productName = this.clientProductName) {
     return this.request('/api/auth/password-reset/request', {
       method: 'POST',
+      headers: { 'X-Nexus-Product': productName },
       body: JSON.stringify({ email })
     });
   }
@@ -267,4 +279,3 @@ export class NexusAuthClient {
 
 // Global singleton instance for easy import
 export const nexusAuth = new NexusAuthClient();
-
