@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { nexusAuth } from '../sdk/nexus-auth';
+import { monogramComplete } from '../assets';
 import { NexusMonogramIcon } from './NexusSignInButton';
 
-export default function NexusAuthModal({ isOpen, onClose, onSuccess }) {
+export default function NexusAuthModal({ isOpen, onClose, onSuccess, fullPage = false }) {
   const [activeTab, setActiveTab] = useState('password'); // 'password' | 'otp' | 'signup' | 'forgot' | 'recovery' | 'legacy_pin'
   const [email, setEmail] = useState('');
   const [fullName, setFullName] = useState('');
@@ -279,22 +280,29 @@ export default function NexusAuthModal({ isOpen, onClose, onSuccess }) {
 
   return (
     <AnimatePresence>
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
+      <div className={fullPage ? 'account-auth-page' : 'fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md'}>
         <motion.div
           initial={{ opacity: 0, scale: 0.95, y: 15 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.95, y: 15 }}
           transition={{ type: 'spring', damping: 25, stiffness: 300 }}
-          className="relative w-full max-w-md bg-[#0d0e12]/95 border border-white/10 rounded-2xl p-7 shadow-2xl text-white overflow-hidden"
+          className={fullPage ? 'account-auth-card' : 'relative w-full max-w-md bg-[#0d0e12]/95 border border-white/10 rounded-2xl p-7 shadow-2xl text-white overflow-hidden'}
         >
           {/* Subtle Ambient Glow */}
           <div className="absolute -top-24 -left-24 w-48 h-48 bg-[#89ff00]/10 rounded-full blur-3xl pointer-events-none" />
           <div className="absolute -bottom-24 -right-24 w-48 h-48 bg-[#00e5ff]/10 rounded-full blur-3xl pointer-events-none" />
 
           {/* Header */}
+          {fullPage && (
+            <div className="account-auth-brand">
+              <img src={monogramComplete} alt="FZ monogram" />
+              <span>NEXUS</span>
+            </div>
+          )}
+
           <div className="flex items-center justify-between mb-6">
             <div className="flex items-center gap-3">
-              <NexusMonogramIcon className="w-7 h-7" glow />
+              {!fullPage && <NexusMonogramIcon className="w-7 h-7" glow />}
               <h2 className="text-lg font-bold tracking-tight text-white">
                 {activeTab === 'otp'
                   ? 'Email OTP'
@@ -305,12 +313,15 @@ export default function NexusAuthModal({ isOpen, onClose, onSuccess }) {
                       : 'Sign in'}
               </h2>
             </div>
-            <button
-              onClick={onClose}
-              className="text-neutral-500 hover:text-white p-1 rounded-lg transition-colors text-sm"
-            >
-              ✕
-            </button>
+            {!fullPage && (
+              <button
+                onClick={onClose}
+                aria-label="Close sign-in"
+                className="text-neutral-500 hover:text-white p-1 rounded-lg transition-colors text-sm"
+              >
+                ✕
+              </button>
+            )}
           </div>
 
           {/* Notifications */}
@@ -344,7 +355,7 @@ export default function NexusAuthModal({ isOpen, onClose, onSuccess }) {
               {!otpSent ? (
                 <form onSubmit={handleSendOtp} className="space-y-4">
                   <p className="text-xs text-neutral-400 leading-relaxed">
-                    Enter your email to receive a secure, single-use 6-digit verification code.
+                    Enter your email to receive a 6-digit code.
                   </p>
                   <div>
                     <label className="block text-xs font-medium text-neutral-300 mb-1.5">Email Address</label>
@@ -352,7 +363,7 @@ export default function NexusAuthModal({ isOpen, onClose, onSuccess }) {
                       type="email"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      placeholder="user@mail.xyz"
+                      placeholder="Email address"
                       required
                       className="w-full px-3.5 py-2.5 bg-neutral-900 border border-white/10 rounded-xl text-sm text-white focus:outline-none focus:border-[#89ff00] transition-colors"
                     />
@@ -423,7 +434,7 @@ export default function NexusAuthModal({ isOpen, onClose, onSuccess }) {
                   type="text"
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
-                  placeholder="username or user@mail.xyz"
+                  placeholder="Email or username"
                   required
                   className="w-full px-3.5 py-2.5 bg-neutral-900 border border-white/10 rounded-xl text-sm text-white focus:outline-none focus:border-white transition-colors"
                 />
@@ -522,7 +533,7 @@ export default function NexusAuthModal({ isOpen, onClose, onSuccess }) {
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="user@mail.xyz"
+                  placeholder="Email address"
                   required
                   className="w-full px-3.5 py-2.5 bg-neutral-900 border border-white/10 rounded-xl text-sm text-white focus:outline-none focus:border-[#89ff00]"
                 />
@@ -561,7 +572,7 @@ export default function NexusAuthModal({ isOpen, onClose, onSuccess }) {
                 </button>
               </div>
               <p className="text-xs text-neutral-400 leading-relaxed">
-                We will email you a secure one-time link to set a new password.
+                We'll email you a password reset link.
               </p>
               <div>
                 <label className="block text-xs font-medium text-neutral-300 mb-1.5">Account Email</label>
@@ -569,7 +580,7 @@ export default function NexusAuthModal({ isOpen, onClose, onSuccess }) {
                   type="email"
                   value={recoveryIdentifier}
                   onChange={(e) => setRecoveryIdentifier(e.target.value)}
-                  placeholder="user@mail.xyz"
+                  placeholder="Email address"
                   required
                   className="w-full px-3.5 py-2.5 bg-neutral-900 border border-white/10 rounded-xl text-sm text-white focus:outline-none focus:border-[#00e5ff]"
                 />
@@ -610,7 +621,7 @@ export default function NexusAuthModal({ isOpen, onClose, onSuccess }) {
                   type="text"
                   value={recoveryIdentifier}
                   onChange={(e) => setRecoveryIdentifier(e.target.value)}
-                  placeholder="username or user@mail.xyz"
+                  placeholder="Email or username"
                   required
                   className="w-full px-3.5 py-2.5 bg-neutral-900 border border-white/10 rounded-xl text-sm text-white focus:outline-none focus:border-purple-400"
                 />
@@ -682,7 +693,7 @@ export default function NexusAuthModal({ isOpen, onClose, onSuccess }) {
             </div>
             <p className="mt-4 text-[11px] text-neutral-500 text-center flex items-center justify-center gap-1.5">
               <span className="inline-block w-1.5 h-1.5 rounded-full bg-[#55ff00]" />
-              Powered by Nexus Central Auth
+              {!fullPage && 'Powered by Nexus Central Auth'}
             </p>
           </div>
         </motion.div>
@@ -690,4 +701,3 @@ export default function NexusAuthModal({ isOpen, onClose, onSuccess }) {
     </AnimatePresence>
   );
 }
-

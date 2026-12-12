@@ -67,7 +67,7 @@
 ## 4. Complete Endpoint & Table Inventory
 
 ### Endpoints (`services/core-hub/src/auth/routes.rs`)
-- **Identity & OIDC:** `/register`, `/login`, `/me`, `/logout`, `/keys`, `/openid-configuration`, `/authorize`, `/token`, `/userinfo`
+- **Identity & OIDC:** `/register`, `/login`, `/me`, `/activity`, `/logout`, `/keys`, `/openid-configuration`, `/authorize`, `/token`, `/userinfo`
 - **Passwordless & Recovery:** `/magic-link`, `/verify-magic-link`, `/otp/send`, `/otp/verify`, `/password-reset/request`, `/password-reset/confirm`, `/security-questions`, `/security-questions/setup`, `/security-questions/recover`
 - **Central PIN:** `/pin/setup`, `/pin/verify`, `/pin/update`
 - **Social OAuth:** `/google`, `/meta`, `/x`
@@ -76,7 +76,13 @@
 - **Internal Mesh / JIT Migration:** `/internal/migrate-user`, `/internal/sync-device`, `/internal/sessions`, `/internal/sessions/:id`, `/internal/update-security`, `/internal/security-question`, `/internal/verify-security-answer`, `/internal/device/approve`
 
 ### SQLite Tables (`services/core-hub/src/db.rs`)
-`users`, `user_oauth_accounts`, `auth_codes`, `device_codes`, `user_devices`, `api_tokens`, `auth_registered_apps`, `user_app_grants`
+`users`, `user_oauth_accounts`, `auth_codes`, `device_codes`, `user_devices`, `api_tokens`, `auth_registered_apps`, `user_app_grants`, `auth_audit_log`
+
+### Web Account Center (`/account`)
+- The web account URL is served by the portfolio app and resolves account information from the authenticated Nexus Identity APIs.
+- Users can review their profile, connected app grants, device sessions, personal access tokens, and recent account activity; they can revoke app grants, device sessions, and tokens.
+- `GET /api/auth/activity` returns only the authenticated user's latest 100 audit records. Sign-ins and account access changes are recorded without exposing other users' activity.
+- Profile details are currently read-only because the identity API does not yet provide a profile-update endpoint.
 
 ---
 
@@ -98,4 +104,3 @@
   1. **Identity:** Full Name, Email, and live Username availability check.
   2. **Credentials & Recovery:** Password strength indicator (or explicit passwordless choice) + interactive Security Question selector populated from `GET /api/auth/security-questions`.
   3. **Email Verification:** Inline 6-digit Email OTP confirmation before issuing the full session (followed by mandatory 4-digit PIN + Fingerprint opt-in on Mobile).
-

@@ -25,6 +25,21 @@ use serde::Deserialize;
 use serde_json::json;
 use tracing::{error, info, warn};
 
+fn record_auth_event(
+    conn: &rusqlite::Connection,
+    user_id: &str,
+    event: &str,
+    status: &str,
+    details: Option<&str>,
+) {
+    if let Err(error) = conn.execute(
+        "INSERT INTO auth_audit_log (user_id, event, status, details) VALUES (?1, ?2, ?3, ?4)",
+        params![user_id, event, status, details],
+    ) {
+        warn!("Failed to record auth activity for user {}: {}", user_id, error);
+    }
+}
+
 fn describe_user_agent(user_agent: Option<&str>, platform_version: Option<&str>) -> String {
     let Some(user_agent) = user_agent.map(str::trim).filter(|value| !value.is_empty()) else {
         return "Browser or device not identified".to_string();
@@ -167,6 +182,7 @@ pub fn auth_router() -> Router<SharedState> {
         .route("/register", post(register))
         .route("/login", post(login))
         .route("/me", get(get_current_user))
+        .route("/activity", get(list_account_activity))
         .route("/logout", post(logout))
         .route("/verify-admin", get(verify_admin_session))
         .route("/sso-login", get(sso_login_page))
@@ -297,6 +313,7 @@ async fn register(
 
     match res {
         Ok(_) => {
+            record_auth_event(&conn, &user_id, "account_created", "success", None);
             info!("Registered new Nexus user: {} ({}) with role {}", email, user_id, role);
             let user = User {
                 id: user_id.clone(),
@@ -423,6 +440,8 @@ async fn login(
     drop(conn);
 
     if !verify_password_async(payload.password.clone(), password_hash).await {
+        let conn = state.db.lock().await;
+        record_auth_event(&conn, &user.id, "sign_in", "failed", Some("Password"));
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "success": false, "error": "Invalid username/email or password" })),
@@ -461,6 +480,7 @@ async fn login(
     let mut profile = PublicUserProfile::from(&user);
     profile.active_device_id = device_id;
 
+    record_auth_event(&conn, &user.id, "sign_in", "success", Some(&alert_product_name));
     drop(conn);
 
     let config = state.config.clone();
@@ -543,6 +563,52 @@ async fn get_current_user(
     }
 }
 
+async fn list_account_activity(
+    State(state): State<SharedState>,
+    auth: AuthenticatedUser,
+) -> impl IntoResponse {
+    let conn = state.db.lock().await;
+    let mut stmt = match conn.prepare(
+        "SELECT id, event, status, details, timestamp FROM auth_audit_log WHERE user_id = ?1 ORDER BY timestamp DESC, id DESC LIMIT 100",
+    ) {
+        Ok(stmt) => stmt,
+        Err(error) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "success": false, "error": error.to_string() })),
+            );
+        }
+    };
+
+    let activity = match stmt.query_map(params![auth.user_id], |row| {
+        Ok(json!({
+            "id": row.get::<_, i64>(0)?,
+            "event": row.get::<_, String>(1)?,
+            "status": row.get::<_, String>(2)?,
+            "details": row.get::<_, Option<String>>(3)?,
+            "timestamp": row.get::<_, String>(4)?,
+        }))
+    }) {
+        Ok(rows) => match rows.collect::<Result<Vec<_>, _>>() {
+            Ok(activity) => activity,
+            Err(error) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "success": false, "error": error.to_string() })),
+                );
+            }
+        },
+        Err(error) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "success": false, "error": error.to_string() })),
+            );
+        }
+    };
+
+    (StatusCode::OK, Json(json!({ "success": true, "activity": activity })))
+}
+
 async fn logout(
     State(state): State<SharedState>,
     auth: AuthenticatedUser,
@@ -553,6 +619,7 @@ async fn logout(
         "UPDATE users SET token_version = token_version + 1 WHERE id = ?1",
         params![auth.user_id],
     );
+    record_auth_event(&conn, &auth.user_id, "sign_out", "success", None);
 
     (
         StatusCode::OK,
@@ -841,6 +908,7 @@ async fn verify_magic_link(
 
     // Look up or auto-create user
     let user = get_or_create_user_by_email(&conn, &email);
+    record_auth_event(&conn, &user.id, "sign_in", "success", Some("Magic link"));
     let jwt_secret = state.jwt_signing_secret();
     let token = issue_user_session(&user, None, jwt_secret).ok();
 
@@ -992,6 +1060,7 @@ async fn verify_otp(
     );
 
     let user = get_or_create_user_by_email(&conn, &email);
+    record_auth_event(&conn, &user.id, "sign_in", "success", Some("Email OTP"));
     let device_id = if let Some(dname) = payload.device_name {
         let dev_id = format!("dev_{}", uuid::Uuid::new_v4().simple());
         let _ = conn.execute(
@@ -1320,6 +1389,7 @@ async fn google_auth(
 
     let conn = state.db.lock().await;
     let user = get_or_create_social_user(&conn, &identity);
+    record_auth_event(&conn, &user.id, "sign_in", "success", Some("Google"));
 
     let device_id = if let Some(dname) = payload.device_name {
         let dev_id = format!("dev_{}", uuid::Uuid::new_v4().simple());
@@ -1368,6 +1438,7 @@ async fn meta_auth(
 
     let conn = state.db.lock().await;
     let user = get_or_create_social_user(&conn, &identity);
+    record_auth_event(&conn, &user.id, "sign_in", "success", Some("Meta"));
 
     let jwt_secret = state.jwt_signing_secret();
     let token = issue_user_session(&user, None, jwt_secret).ok();
@@ -1409,6 +1480,7 @@ async fn x_auth(
 
     let conn = state.db.lock().await;
     let user = get_or_create_social_user(&conn, &identity);
+    record_auth_event(&conn, &user.id, "sign_in", "success", Some("X"));
 
     let jwt_secret = state.jwt_signing_secret();
     let token = issue_user_session(&user, None, jwt_secret).ok();
@@ -1800,17 +1872,20 @@ async fn create_pat(
     );
 
     match res {
-        Ok(_) => (
-            StatusCode::CREATED,
-            Json(json!({
-                "success": true,
-                "token": raw_token,
-                "prefix": prefix,
-                "id": pat_id,
-                "name": payload.name,
-                "message": "Copy this token now! You will not be able to see it again."
-            })),
-        ),
+        Ok(_) => {
+            record_auth_event(&conn, &auth.user_id, "access_token_created", "success", Some(&payload.name));
+            (
+                StatusCode::CREATED,
+                Json(json!({
+                    "success": true,
+                    "token": raw_token,
+                    "prefix": prefix,
+                    "id": pat_id,
+                    "name": payload.name,
+                    "message": "Copy this token now! You will not be able to see it again."
+                })),
+            )
+        }
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "success": false, "error": e.to_string() })),
@@ -1858,6 +1933,7 @@ async fn revoke_pat(
         "DELETE FROM api_tokens WHERE id = ?1 AND user_id = ?2",
         params![id, auth.user_id],
     );
+    record_auth_event(&conn, &auth.user_id, "access_token_revoked", "success", Some(&id));
 
     (StatusCode::OK, Json(json!({ "success": true, "message": "Token revoked" })))
 }
@@ -2184,7 +2260,10 @@ async fn revoke_user_session(
     );
 
     match res {
-        Ok(rows) if rows > 0 => (StatusCode::OK, Json(json!({ "success": true, "message": "Device session terminated" }))),
+        Ok(rows) if rows > 0 => {
+            record_auth_event(&conn, &auth.user_id, "device_session_revoked", "success", Some(&device_id));
+            (StatusCode::OK, Json(json!({ "success": true, "message": "Device session terminated" })))
+        }
         _ => (StatusCode::NOT_FOUND, Json(json!({ "success": false, "error": "Session not found" }))),
     }
 }
@@ -2211,6 +2290,7 @@ async fn revoke_all_sessions(
             params![auth.user_id],
         );
     }
+    record_auth_event(&conn, &auth.user_id, "other_sessions_revoked", "success", None);
     // Bump token version to instantly revoke all other active JWTs
     let _ = conn.execute(
         "UPDATE users SET token_version = token_version + 1 WHERE id = ?1",
@@ -2274,6 +2354,7 @@ async fn revoke_user_grant(
         "UPDATE auth_user_grants SET is_revoked = 1 WHERE user_id = ?1 AND app_id = ?2",
         params![auth.user_id, app_id],
     );
+    record_auth_event(&conn, &auth.user_id, "app_access_revoked", "success", Some(&app_id));
 
     (StatusCode::OK, Json(json!({ "success": true, "message": "App access revoked" })))
 }

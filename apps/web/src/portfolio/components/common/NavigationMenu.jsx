@@ -350,7 +350,12 @@ export default function NavigationMenu({ isOpen, activePage, onClose, onNavigate
                       TWITTER ↗
                     </a>
                   </div>
-                  <span className="opacity-75">MILAN // 2026</span>
+                  <div className="flex items-center gap-4">
+                    <a href="/account" className="hover:text-[#C3004F] transition-colors">
+                      NEXUS ACCOUNT ↗
+                    </a>
+                    <span className="opacity-75">MILAN // 2026</span>
+                  </div>
                 </div>
               </div>
 

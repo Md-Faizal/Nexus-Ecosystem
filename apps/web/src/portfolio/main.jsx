@@ -1,16 +1,27 @@
 import { StrictMode, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
+import { lazy, Suspense } from 'react'
 import gsap from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import Lenis from 'lenis'
 import './index.css'
 import App from './App.jsx'
 
+const AccountCenter = lazy(() => import('../account/AccountCenter.jsx'))
+const isAccountRoute = window.location.pathname.replace(/\/+$/, '') === '/account'
+
 // Register GSAP plugins
 gsap.registerPlugin(ScrollTrigger)
 
 function Root() {
   useEffect(() => {
+    if (isAccountRoute) {
+      document.title = 'Nexus Account'
+      const shell = document.getElementById('app-shell-preloader')
+      if (shell) shell.remove()
+      return undefined
+    }
+
     // 1. Initialize Lenis smooth scroll
     const lenis = new Lenis({
       duration: 1.2,
@@ -38,6 +49,14 @@ function Root() {
       lenis.destroy()
     }
   }, [])
+
+  if (isAccountRoute) {
+    return (
+      <Suspense fallback={<main className="nexus-account"><div className="account-loading">Loading Nexus Account…</div></main>}>
+        <AccountCenter />
+      </Suspense>
+    )
+  }
 
   return (
     <StrictMode>
