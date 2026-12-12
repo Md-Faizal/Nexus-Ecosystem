@@ -2,119 +2,118 @@ use crate::config::AppConfig;
 use crate::db::DbPool;
 use crate::mailer;
 
-pub fn render_otp_email(otp_code: &str) -> String {
+fn escape_html(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+fn render_auth_email(title: &str, content: &str) -> String {
     format!(
-        r#"<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <title>Nexus Fleet Verification Code</title>
-  <style>
-    body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #08090a; color: #f3f4f6; margin: 0; padding: 40px 20px; }}
-    .card {{ max-width: 480px; margin: 0 auto; background: #121316; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 16px; padding: 36px 32px; box-shadow: 0 20px 40px rgba(0,0,0,0.5); }}
-    .logo {{ font-size: 20px; font-weight: 700; letter-spacing: 2px; color: #89ff00; text-transform: uppercase; margin-bottom: 24px; }}
-    h1 {{ font-size: 22px; margin: 0 0 12px; font-weight: 600; color: #ffffff; }}
-    p {{ color: #9ca3af; font-size: 14px; line-height: 1.6; margin: 0 0 24px; }}
-    .code-box {{ background: #1a1c22; border: 1px solid #89ff00; border-radius: 12px; padding: 18px 24px; text-align: center; margin: 24px 0; }}
-    .otp {{ font-family: 'SF Mono', Consolas, 'Liberation Mono', Menlo, Courier, monospace; font-size: 36px; font-weight: 700; letter-spacing: 8px; color: #89ff00; margin: 0; }}
-    .footer {{ font-size: 12px; color: #6b7280; text-align: center; margin-top: 32px; border-top: 1px solid rgba(255,255,255,0.06); padding-top: 20px; }}
-  </style>
-</head>
-<body>
-  <div class="card">
-    <div class="logo">🌌 Nexus Identity</div>
-    <h1>Your Verification Code</h1>
-    <p>Use the 6-digit code below to securely authenticate your session across the Nexus Fleet ecosystem. This code will expire in <strong>10 minutes</strong>.</p>
-    <div class="code-box">
-      <div class="otp">{}</div>
-    </div>
-    <p>If you did not initiate this request, no action is required. Your account remains completely secure.</p>
-    <div class="footer">
-      Nexus Fleet System · Autonomous Cockroach Resilience · faizal.uk
-    </div>
-  </div>
+        r#"<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{}</title></head>
+<body style="margin:0;padding:24px 12px;background:#090b0d;color:#eef2f4;font-family:Arial,Helvetica,sans-serif;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;margin:0 auto;background:#121619;border:1px solid #293137;border-radius:8px;">
+    <tr><td style="padding:28px 28px 0;color:#a8ff35;font-size:13px;font-weight:bold;letter-spacing:1px;">NEXUS AUTH</td></tr>
+    <tr><td style="padding:18px 28px 4px;"><h1 style="margin:0;color:#f5f7f8;font-size:22px;line-height:1.35;">{}</h1></td></tr>
+    <tr><td style="padding:8px 28px 28px;color:#c0c8cc;font-size:15px;line-height:1.65;">{}</td></tr>
+    <tr><td style="padding:16px 28px;border-top:1px solid #293137;color:#89949a;font-size:12px;line-height:1.5;">Nexus Central Auth · <a href="https://faizal.uk" style="color:#a8ff35;text-decoration:none;">faizal.uk</a></td></tr>
+  </table>
 </body>
 </html>"#,
-        otp_code
+        escape_html(title),
+        escape_html(title),
+        content
     )
+}
+
+pub fn render_otp_email(otp_code: &str) -> String {
+    let safe_code = escape_html(otp_code);
+    let content = format!(
+        "<p>Use this six-digit code to verify your Nexus sign-in. It expires in <strong>10 minutes</strong>.</p><p style=\"margin:24px 0;padding:18px;background:#1a2226;border:1px solid #a8ff35;border-radius:6px;color:#a8ff35;font-family:monospace;font-size:32px;font-weight:bold;letter-spacing:8px;text-align:center;\">{}</p><p>If you did not request this code, you can ignore this message.</p>",
+        safe_code
+    );
+    render_auth_email("Your verification code", &content)
 }
 
 pub fn render_magic_link_email(verify_url: &str) -> String {
-    format!(
-        r#"<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <title>Nexus Fleet Magic Link</title>
-  <style>
-    body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #08090a; color: #f3f4f6; margin: 0; padding: 40px 20px; }}
-    .card {{ max-width: 480px; margin: 0 auto; background: #121316; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 16px; padding: 36px 32px; box-shadow: 0 20px 40px rgba(0,0,0,0.5); }}
-    .logo {{ font-size: 20px; font-weight: 700; letter-spacing: 2px; color: #00e5ff; text-transform: uppercase; margin-bottom: 24px; }}
-    h1 {{ font-size: 22px; margin: 0 0 12px; font-weight: 600; color: #ffffff; }}
-    p {{ color: #9ca3af; font-size: 14px; line-height: 1.6; margin: 0 0 24px; }}
-    .btn {{ display: block; width: 100%; box-sizing: border-box; text-align: center; background: #00e5ff; color: #08090a; text-decoration: none; font-weight: 700; font-size: 15px; padding: 14px 20px; border-radius: 10px; margin: 28px 0; }}
-    .link-alt {{ font-size: 12px; color: #6b7280; word-break: break-all; margin-top: 16px; }}
-    .footer {{ font-size: 12px; color: #6b7280; text-align: center; margin-top: 32px; border-top: 1px solid rgba(255,255,255,0.06); padding-top: 20px; }}
-  </style>
-</head>
-<body>
-  <div class="card">
-    <div class="logo">🌌 Nexus Identity</div>
-    <h1>Sign In with Magic Link</h1>
-    <p>Click the button below to instantly authenticate into your Nexus account without a password. This link expires in <strong>15 minutes</strong>.</p>
-    <a href="{}" class="btn" target="_blank">Authenticate Session →</a>
-    <div class="link-alt">
-      Or copy & paste this link directly:<br/>
-      <a href="{}" style="color: #00e5ff;">{}</a>
-    </div>
-    <div class="footer">
-      Nexus Fleet System · Autonomous Cockroach Resilience · faizal.uk
-    </div>
-  </div>
-</body>
-</html>"#,
-        verify_url, verify_url, verify_url
-    )
+    let safe_url = escape_html(verify_url);
+    let content = format!(
+        "<p>Use the link below to sign in to your Nexus account. It expires in <strong>15 minutes</strong> and can only be used once.</p><p style=\"margin:24px 0;\"><a href=\"{0}\" style=\"display:inline-block;padding:13px 20px;background:#a8ff35;border-radius:6px;color:#10140c;font-weight:bold;text-decoration:none;\">Sign in to Nexus</a></p><p style=\"font-size:13px;word-break:break-all;\">If the button does not work, open this link:<br><a href=\"{0}\" style=\"color:#a8ff35;\">{0}</a></p>",
+        safe_url
+    );
+    render_auth_email("Sign in with your magic link", &content)
 }
 
 pub fn render_password_reset_email(reset_url: &str, magic_login_url: &str) -> String {
-    format!(
-        r#"<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <title>Sign in or Reset Nexus Password</title>
-  <style>
-    body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #08090a; color: #f3f4f6; margin: 0; padding: 40px 20px; }}
-    .card {{ max-width: 480px; margin: 0 auto; background: #121316; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 16px; padding: 36px 32px; box-shadow: 0 20px 40px rgba(0,0,0,0.5); }}
-    .logo {{ font-size: 16px; font-weight: 700; letter-spacing: 2px; color: #55ff00; text-transform: uppercase; margin-bottom: 24px; }}
-    h1 {{ font-size: 22px; margin: 0 0 12px; font-weight: 600; color: #ffffff; }}
-    p {{ color: #9ca3af; font-size: 14px; line-height: 1.6; margin: 0 0 20px; }}
-    .btn {{ display: block; width: 100%; box-sizing: border-box; text-align: center; background: #55ff00; color: #000000; text-decoration: none; font-weight: 700; font-size: 15px; padding: 14px 20px; border-radius: 12px; margin: 20px 0 12px; }}
-    .btn-secondary {{ display: block; width: 100%; box-sizing: border-box; text-align: center; background: rgba(255,255,255,0.06); color: #ffffff; border: 1px solid rgba(255,255,255,0.16); text-decoration: none; font-weight: 600; font-size: 14px; padding: 13px 20px; border-radius: 12px; margin: 0 0 22px; }}
-    .link-alt {{ font-size: 12px; color: #6b7280; word-break: break-all; margin-top: 16px; }}
-    .footer {{ font-size: 12px; color: #6b7280; text-align: center; margin-top: 32px; border-top: 1px solid rgba(255,255,255,0.06); padding-top: 20px; }}
-  </style>
-</head>
-<body>
-  <div class="card">
-    <div class="logo">NEXUS AUTH</div>
-    <h1>Get back into your account</h1>
-    <p>You can sign in right away with a one-time link (valid for <strong>15 minutes</strong>), or choose a new password below (valid for <strong>1 hour</strong>).</p>
-    <a href="{}" class="btn" target="_blank">Log in immediately without a password →</a>
-    <a href="{}" class="btn-secondary" target="_blank">Reset Password →</a>
-    <div class="link-alt">
-      Reset password link:<br/>
-      <a href="{}" style="color: #9ca3af;">{}</a>
-    </div>
-    <div class="footer">
-      Powered by Nexus Central Auth · faizal.uk
-    </div>
-  </div>
-</body>
-</html>"#,
-        magic_login_url, reset_url, reset_url, reset_url
+    let safe_reset_url = escape_html(reset_url);
+    let safe_magic_url = escape_html(magic_login_url);
+    let content = format!(
+        "<p>Choose an option to get back into your Nexus account. The sign-in link expires in <strong>15 minutes</strong>; the password reset link expires in <strong>1 hour</strong>.</p><p style=\"margin:20px 0 12px;\"><a href=\"{0}\" style=\"display:inline-block;padding:13px 20px;background:#a8ff35;border-radius:6px;color:#10140c;font-weight:bold;text-decoration:none;\">Sign in without a password</a></p><p style=\"margin:12px 0 20px;\"><a href=\"{1}\" style=\"color:#a8ff35;\">Reset your password</a></p><p style=\"font-size:13px;word-break:break-all;\">Sign-in link: {0}<br>Password reset link: {1}</p>",
+        safe_magic_url,
+        safe_reset_url
+    );
+    render_auth_email("Get back into your account", &content)
+}
+
+pub fn render_login_alert_email(name: &str, device_name: &str, login_time: &str) -> String {
+    let content = format!(
+        "<p>Hello {}, a successful sign-in was detected for your Nexus account.</p><p><strong>Device:</strong> {}<br><strong>Time:</strong> {}</p><p>If this wasn't you, change your password and review your active sessions.</p>",
+        escape_html(name),
+        escape_html(device_name),
+        escape_html(login_time)
+    );
+    render_auth_email("New sign-in to your account", &content)
+}
+
+pub async fn send_login_alert_email(
+    config: &AppConfig,
+    db: &DbPool,
+    recipient: &str,
+    name: &str,
+    device_name: &str,
+    login_time: &str,
+) -> Result<(), String> {
+    let subject = "New sign-in to your Nexus account";
+    let html = render_login_alert_email(name, device_name, login_time);
+    let text = format!(
+        "Hello {}, a successful Nexus sign-in was detected.\nDevice: {}\nTime: {}\n\nIf this wasn't you, change your password and review your active sessions.",
+        name, device_name, login_time
+    );
+    mailer::send_auth_email_with_text(
+        config,
+        db,
+        recipient,
+        subject,
+        html,
+        text,
+        "auth_login_alert",
     )
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{render_login_alert_email, render_magic_link_email, render_otp_email};
+
+    #[test]
+    fn auth_emails_share_branding_and_escape_dynamic_content() {
+        let alert = render_login_alert_email("<User>", "<img src=x>", "2026-12-12 10:00 UTC");
+        let otp = render_otp_email("123456");
+        let magic_link = render_magic_link_email("https://faizal.uk/auth?token=abc&next=x");
+
+        assert!(alert.contains("&lt;User&gt;"));
+        assert!(alert.contains("&lt;img src=x&gt;"));
+        assert!(!alert.contains("<img src=x>"));
+        assert!(otp.contains("NEXUS AUTH"));
+        assert!(otp.contains("#a8ff35"));
+        assert!(magic_link.contains("token=abc&amp;next=x"));
+        assert!(magic_link.contains("NEXUS AUTH"));
+    }
 }
 
 pub async fn send_otp_email(
@@ -125,7 +124,11 @@ pub async fn send_otp_email(
 ) -> Result<(), String> {
     let subject = format!("Nexus Security Code: {}", code);
     let html = render_otp_email(code);
-    mailer::send_auth_email(config, db, recipient, &subject, html, "auth_otp").await
+    let text = format!(
+      "Your Nexus verification code is {}. It expires in 10 minutes. If you did not request it, ignore this message.",
+      code
+    );
+    mailer::send_auth_email_with_text(config, db, recipient, &subject, html, text, "auth_otp").await
 }
 
 pub async fn send_magic_link_email(
@@ -136,7 +139,20 @@ pub async fn send_magic_link_email(
 ) -> Result<(), String> {
     let subject = "Sign In to Nexus Fleet (Magic Link)".to_string();
     let html = render_magic_link_email(verify_url);
-    mailer::send_auth_email(config, db, recipient, &subject, html, "auth_magic_link").await
+    let text = format!(
+        "Use this single-use link to sign in to Nexus within 15 minutes:\n{}",
+        verify_url
+    );
+    mailer::send_auth_email_with_text(
+        config,
+        db,
+        recipient,
+        &subject,
+        html,
+        text,
+        "auth_magic_link",
+    )
+    .await
 }
 
 pub async fn send_reset_password_email(
@@ -148,6 +164,18 @@ pub async fn send_reset_password_email(
 ) -> Result<(), String> {
     let subject = "Sign in or Reset Your Nexus Password".to_string();
     let html = render_password_reset_email(reset_url, magic_login_url);
-    mailer::send_auth_email(config, db, recipient, &subject, html, "auth_password_reset").await
+    let text = format!(
+        "Sign in without a password (15-minute link): {}\nReset your password (1-hour link): {}",
+        magic_login_url, reset_url
+    );
+    mailer::send_auth_email_with_text(
+        config,
+        db,
+        recipient,
+        &subject,
+        html,
+        text,
+        "auth_password_reset",
+    )
+    .await
 }
-

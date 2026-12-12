@@ -4,7 +4,9 @@ use crate::auth::crypto::{
     verify_password_async, verify_security_answer, TokenClaims,
 };
 use crate::auth::device_flow::{generate_user_code, normalize_user_code};
-use crate::auth::email_flows::{send_magic_link_email, send_otp_email, send_reset_password_email};
+use crate::auth::email_flows::{
+    send_login_alert_email, send_magic_link_email, send_otp_email, send_reset_password_email,
+};
 use crate::auth::middleware::AuthenticatedUser;
 use crate::auth::models::*;
 use crate::auth::oauth::{verify_google_id_token, verify_meta_access_token, verify_x_access_token};
@@ -283,6 +285,10 @@ async fn login(
 
     let conn = state.db.lock().await;
 
+    let alert_device_name = payload
+        .device_name
+        .clone()
+        .unwrap_or_else(|| "Unrecognized device".to_string());
     let device_id = if let Some(dname) = payload.device_name {
         let dev_id = format!("dev_{}", uuid::Uuid::new_v4().simple());
         let _ = conn.execute(
@@ -311,6 +317,28 @@ async fn login(
 
     let mut profile = PublicUserProfile::from(&user);
     profile.active_device_id = device_id;
+
+    drop(conn);
+
+    let config = state.config.clone();
+    let db = state.db.clone();
+    let recipient = user.email.clone();
+    let name = user.full_name.clone();
+    let login_time = Utc::now().format("%Y-%m-%d %H:%M:%S UTC").to_string();
+    tokio::spawn(async move {
+        if let Err(e) = send_login_alert_email(
+            &config,
+            &db,
+            &recipient,
+            &name,
+            &alert_device_name,
+            &login_time,
+        )
+        .await
+        {
+            warn!("Failed to send login alert email: {}", e);
+        }
+    });
 
     (
         StatusCode::OK,

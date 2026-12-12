@@ -111,6 +111,27 @@ pub async fn send_via_resend(
     subject: &str,
     html_body: &str,
 ) -> Result<String, String> {
+    send_via_resend_with_text(
+        api_key,
+        sender_name,
+        sender_email,
+        recipient,
+        subject,
+        html_body,
+        None,
+    )
+    .await
+}
+
+async fn send_via_resend_with_text(
+    api_key: &str,
+    sender_name: &str,
+    sender_email: &str,
+    recipient: &str,
+    subject: &str,
+    html_body: &str,
+    text_body: Option<&str>,
+) -> Result<String, String> {
     let client = reqwest::Client::new();
     let recipients: Vec<String> = recipient
         .split(|c| c == ',' || c == ';' || c == ' ')
@@ -128,12 +149,15 @@ pub async fn send_via_resend(
         sender_email.trim().to_string()
     };
 
-    let payload = serde_json::json!({
+    let mut payload = serde_json::json!({
         "from": from_formatted,
         "to": recipients,
         "subject": subject,
         "html": html_body
     });
+    if let Some(text_body) = text_body {
+        payload["text"] = serde_json::Value::String(text_body.to_string());
+    }
 
     let res = client
         .post("https://api.resend.com/emails")
@@ -175,6 +199,27 @@ pub async fn send_via_smtp_with_sender(
     html_body: &str,
     sender_name_override: Option<&str>,
 ) -> Result<(), String> {
+    send_via_smtp_with_sender_and_text(
+        config,
+        db,
+        recipient,
+        subject,
+        html_body,
+        None,
+        sender_name_override,
+    )
+    .await
+}
+
+async fn send_via_smtp_with_sender_and_text(
+    config: &AppConfig,
+    db: &DbPool,
+    recipient: &str,
+    subject: &str,
+    html_body: &str,
+    text_body: Option<&str>,
+    sender_name_override: Option<&str>,
+) -> Result<(), String> {
     let (transport, default_dest) = build_transport(config, db).await?;
     let raw_recipients = if !recipient.trim().is_empty() {
         recipient.trim()
@@ -189,8 +234,7 @@ pub async fn send_via_smtp_with_sender(
     let from_header = format!("\"{}\" <{}>", sender_name, config.sender_email);
     let mut builder = Message::builder()
         .from(from_header.parse().map_err(|e: lettre::address::AddressError| e.to_string())?)
-        .subject(subject)
-        .header(ContentType::TEXT_HTML);
+        .subject(subject);
 
     let mut has_recipient = false;
     for token in raw_recipients.split(|c| c == ',' || c == ';' || c == ' ') {
@@ -207,7 +251,27 @@ pub async fn send_via_smtp_with_sender(
         return Err(format!("No valid recipient addresses in '{}'", raw_recipients));
     }
 
-    let email = builder.body(html_body.to_string()).map_err(|e| e.to_string())?;
+    let email = match text_body {
+        Some(text_body) => builder
+            .multipart(
+                MultiPart::alternative()
+                    .singlepart(
+                        SinglePart::builder()
+                            .header(ContentType::TEXT_PLAIN)
+                            .body(text_body.to_string()),
+                    )
+                    .singlepart(
+                        SinglePart::builder()
+                            .header(ContentType::TEXT_HTML)
+                            .body(html_body.to_string()),
+                    ),
+            )
+            .map_err(|e| e.to_string())?,
+        None => builder
+            .header(ContentType::TEXT_HTML)
+            .body(html_body.to_string())
+            .map_err(|e| e.to_string())?,
+    };
 
     transport.send(email).await.map_err(|e| e.to_string())?;
     info!("Email successfully delivered via SMTP to {}", raw_recipients);
@@ -250,6 +314,31 @@ pub async fn dispatch_resilient_email_with_sender(
     priority: i32,
     sender_name_override: Option<&str>,
 ) -> Result<(), String> {
+    dispatch_resilient_email_with_sender_and_text(
+        config,
+        db,
+        recipient,
+        subject,
+        html_body,
+        None,
+        message_type,
+        priority,
+        sender_name_override,
+    )
+    .await
+}
+
+async fn dispatch_resilient_email_with_sender_and_text(
+    config: &AppConfig,
+    db: &DbPool,
+    recipient: &str,
+    subject: &str,
+    html_body: String,
+    text_body: Option<String>,
+    message_type: &str,
+    priority: i32,
+    sender_name_override: Option<&str>,
+) -> Result<(), String> {
     let mail_id = uuid::Uuid::new_v4().to_string();
     let resolved_recipient = if recipient.trim().is_empty() {
         get_setting(db, "report_recipient_email")
@@ -276,13 +365,14 @@ pub async fn dispatch_resilient_email_with_sender(
     let mut cloud_errors = Vec::new();
 
     if let Some(ref api_key) = resend_key {
-        match send_via_resend(
+        match send_via_resend_with_text(
             api_key,
             effective_sender_name,
             &config.sender_email,
             recipient,
             subject,
             &html_body,
+            text_body.as_deref(),
         )
         .await
         {
@@ -300,12 +390,13 @@ pub async fn dispatch_resilient_email_with_sender(
     }
 
     // ── Tier 1B: Primary SMTP Relay (Brevo port 587) ─────────────────────────
-    match send_via_smtp_with_sender(
+    match send_via_smtp_with_sender_and_text(
         config,
         db,
         recipient,
         subject,
         &html_body,
+        text_body.as_deref(),
         Some(effective_sender_name),
     )
     .await
@@ -320,18 +411,24 @@ pub async fn dispatch_resilient_email_with_sender(
             let combined_err = cloud_errors.join(" | ");
 
             // ── Tier 2: Doomsday Local Mesh Spool (SQLite Buffer) ────────────
-            let _ = enqueue_mail_spool(
+            enqueue_mail_spool(
                 db,
                 &mail_id,
                 recipient,
                 subject,
                 &html_body,
-                None,
+                text_body.as_deref(),
                 message_type,
                 priority,
                 Some(&combined_err),
             )
-            .await;
+            .await
+            .map_err(|queue_error| {
+                format!(
+                    "Email delivery failed ({}) and durable queueing failed: {}",
+                    combined_err, queue_error
+                )
+            })?;
 
             info!("Message '{}' safely buffered into SQLite mail_spool for local node mesh drain", mail_id);
             Ok(())
@@ -390,8 +487,7 @@ pub async fn send_report_email(
     dispatch_resilient_email(config, db, recipient, subject, html_body, "health_report", 3).await
 }
 
-/// Send high-priority Nexus Auth emails (OTP, Magic Link, Password Reset) with
-/// the "Nexus Auth" display name instead of the system health report sender name.
+/// Send high-priority Nexus Auth HTML emails with the Nexus Auth display name.
 pub async fn send_auth_email(
     config: &AppConfig,
     db: &DbPool,
@@ -400,12 +496,36 @@ pub async fn send_auth_email(
     html_body: String,
     message_type: &str,
 ) -> Result<(), String> {
-    dispatch_resilient_email_with_sender(
+    dispatch_resilient_email_with_sender_and_text(
         config,
         db,
         recipient,
         subject,
         html_body,
+        None,
+        message_type,
+        1,
+        Some("Nexus Auth"),
+    )
+    .await
+}
+
+pub async fn send_auth_email_with_text(
+    config: &AppConfig,
+    db: &DbPool,
+    recipient: &str,
+    subject: &str,
+    html_body: String,
+    text_body: String,
+    message_type: &str,
+) -> Result<(), String> {
+    dispatch_resilient_email_with_sender_and_text(
+        config,
+        db,
+        recipient,
+        subject,
+        html_body,
+        Some(text_body),
         message_type,
         1,
         Some("Nexus Auth"),

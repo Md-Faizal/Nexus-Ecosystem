@@ -55,7 +55,7 @@
 ---
 
 ## 3. Mailer & Hosted Pages
-- **Mailer Identity (`mailer.rs` / `email_flows.rs`):** Auth emails send via `send_auth_email` with display name `"Nexus Auth <reports@faizal.uk>"` (separate from `"System VM Health Reports"`).
+- **Mailer Identity (`mailer.rs` / `email_flows.rs`):** Auth email templates share one Nexus Auth layout and include both HTML and plain-text alternatives. The centralized `send_auth_email` bridge uses Resend, then configured SMTP (STARTTLS by default), then the durable mail spool; queue-write failures are returned to the caller. Auth mail uses the `Nexus Auth` sender display name (separate from system health reports).
 - **Hosted Dark-Mode Web Pages (`pages.rs`):**
   - `/admin/auth/verify` (Magic Link + `nexus-mobile://auth-callback`)
   - `/admin/auth/reset` (Link-based password reset form)
