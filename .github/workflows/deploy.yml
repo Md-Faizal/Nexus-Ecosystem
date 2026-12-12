@@ -130,6 +130,9 @@ jobs:
           cp -r dist-admin/assets/* ../../public/assets/ || true
           cp dist-admin/admin.html dist/admin.html
           cp -r dist-admin/assets/* dist/assets/ || true
+          for html in dist/index.html dist/admin.html ../../public/admin.html; do
+            sed -i -E "s#(/assets/[^\"?]+)(\")#\\1?deploy=${GITHUB_SHA}\\2#g" "$html"
+          done
           cd ..
 
       - name: "📦 Upload Frontend Distribution Artifact"
@@ -619,7 +622,10 @@ jobs:
 
           echo "🔎 Verifying production SPA assets across cluster peers..."
           INDEX_HTML=$(curl -fsS -m 10 "https://faizal.uk/account")
-          ASSETS=$(printf '%s' "$INDEX_HTML" | grep -oE '/assets/[^"]+\.(js|css)' | sort -u)
+          ASSETS=$(printf '%s' "$INDEX_HTML" \
+            | grep -oE '/assets/[^"?]+\.(js|css)(\?[^"]*)?' \
+            | sed 's/?[^?]*$//' \
+            | sort -u)
           if [ -z "$ASSETS" ]; then
             echo "❌ No SPA JavaScript or CSS assets found in /account HTML"
             exit 1
