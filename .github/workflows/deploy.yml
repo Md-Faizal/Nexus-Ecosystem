@@ -585,6 +585,10 @@ jobs:
                 :"$TARGET_DIR/" 2>/dev/null || true
               rsync -az -e "$PEER_CMD" \
                 "$TARGET_DIR/infra/" :"$TARGET_DIR/infra/" 2>/dev/null || true
+              rsync -az --delete -e "$PEER_CMD" \
+                "$TARGET_DIR/frontend/dist/" :"$TARGET_DIR/frontend/dist/"
+              rsync -az --delete -e "$PEER_CMD" \
+                "$TARGET_DIR/public/" :"$TARGET_DIR/public/"
               $PEER_CMD "cd $TARGET_DIR && chmod +x personal-site-rust infra/scripts/*.sh 2>/dev/null || true && bash infra/scripts/seed-cluster-config.sh --merge .env && NODE_ROLE=peer docker compose up -d --no-build --force-recreate --remove-orphans && sleep 4 && curl -sf http://127.0.0.1:3002/api/maintenance-status" || echo "⚠️ Peer sync/health warning on $PEER_CMD"
             fi
           done
@@ -614,6 +618,26 @@ jobs:
               exit 1
             fi
           fi
+
+          echo "🔎 Verifying production SPA assets across cluster peers..."
+          INDEX_HTML=$(curl -fsS -m 10 "https://faizal.uk/account")
+          ASSETS=$(printf '%s' "$INDEX_HTML" | grep -oE '/assets/[^"]+\.(js|css)' | sort -u)
+          if [ -z "$ASSETS" ]; then
+            echo "❌ No SPA JavaScript or CSS assets found in /account HTML"
+            exit 1
+          fi
+          for asset in $ASSETS; do
+            for attempt in 1 2 3 4 5; do
+              CACHE_BUSTER="${GITHUB_SHA}-${attempt}-${RANDOM}"
+              HTTP=$(curl -s -o /dev/null -w "%{http_code}" -m 10 \
+                "https://faizal.uk${asset}?deploy-check=${CACHE_BUSTER}" || echo "000")
+              if [ "$HTTP" != "200" ]; then
+                echo "❌ Production asset check failed: ${asset} returned HTTP ${HTTP}"
+                exit 1
+              fi
+            done
+            echo "✅ ${asset} is available across repeated production requests"
+          done
 
       - name: "📦 Fleet-Wide Nexus Store Rollout (All Installed Nodes)"
         if: github.event.inputs.dry_run != 'true'
