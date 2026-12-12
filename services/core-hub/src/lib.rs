@@ -12,7 +12,10 @@ pub mod routes;
 pub mod state;
 
 use axum::{
+    extract::State,
+    http::{header, StatusCode},
     middleware::from_fn_with_state,
+    response::IntoResponse,
     routing::{delete, get, post},
     Router,
 };
@@ -23,7 +26,25 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use tower_http::cors::CorsLayer;
 use tower_http::services::{ServeDir, ServeFile};
-use tracing::info;
+use tracing::{info, warn};
+
+async fn serve_admin_entry(State(state): State<SharedState>) -> impl IntoResponse {
+    match tokio::fs::read(state.config.public_dir.join("admin.html")).await {
+        Ok(html) => (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+                (header::CACHE_CONTROL, "no-cache, no-store, must-revalidate"),
+            ],
+            html,
+        )
+            .into_response(),
+        Err(error) => {
+            warn!("Could not read admin entry document: {}", error);
+            StatusCode::NOT_FOUND.into_response()
+        }
+    }
+}
 
 pub async fn run_server(config: AppConfig) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     info!("Starting personal-site Rust Axum backend on port {}", config.port);
@@ -211,8 +232,6 @@ pub async fn run_server(config: AppConfig) -> Result<(), Box<dyn std::error::Err
         ServeDir::new(&config.public_dir).fallback(ServeFile::new(&public_index))
     };
 
-    let admin_file = config.public_dir.join("admin.html");
-
     let app = Router::new()
         // Standard OpenID Connect (OIDC) & OAuth 2.0 Discovery and Endpoints (e.g. Stalwart Mail SSO)
         .route("/.well-known/openid-configuration", get(auth::oidc::get_openid_configuration))
@@ -233,6 +252,7 @@ pub async fn run_server(config: AppConfig) -> Result<(), Box<dyn std::error::Err
             "/images",
             ServeDir::new(config.public_dir.join("images")),
         )
+        .nest_service("/assets", ServeDir::new(config.static_dir.join("assets")))
         .nest_service(
             "/releases",
             ServeDir::new(config.public_dir.join("releases")),
@@ -241,8 +261,8 @@ pub async fn run_server(config: AppConfig) -> Result<(), Box<dyn std::error::Err
             "/admin-assets",
             ServeDir::new(config.public_dir.join("admin-assets")),
         )
-        .route_service("/admin", ServeFile::new(&admin_file))
-        .route_service("/admin.html", ServeFile::new(&admin_file))
+        .route("/admin", get(serve_admin_entry))
+        .route("/admin.html", get(serve_admin_entry))
         .route("/admin/auth/verify", get(auth::pages::magic_link_page))
         .route("/admin/auth/reset", get(auth::pages::password_reset_page))
         .route("/auth/device", get(auth::pages::device_approval_page))
