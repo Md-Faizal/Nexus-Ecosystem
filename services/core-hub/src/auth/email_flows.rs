@@ -18,7 +18,7 @@ fn render_auth_email(title: &str, content: &str) -> String {
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{}</title></head>
 <body style="margin:0;padding:24px 12px;background:#090b0d;color:#eef2f4;font-family:Arial,Helvetica,sans-serif;">
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;margin:0 auto;background:#121619;border:1px solid #293137;border-radius:8px;">
-    <tr><td style="padding:24px 28px 0;"><img src="https://faizal.uk/images/mail/fz_logo.png" width="56" height="32" alt="FZ monogram" style="display:block;width:56px;height:32px;object-fit:contain;"></td></tr>
+    <tr><td style="padding:24px 28px 0;"><img src="https://faizal.uk/images/mail/fz_logo_hq.png" width="56" height="30" alt="FZ monogram" style="display:block;width:56px;height:30px;"></td></tr>
     <tr><td style="padding:10px 28px 0;color:#a8ff35;font-size:13px;font-weight:bold;letter-spacing:1px;">NEXUS AUTH</td></tr>
     <tr><td style="padding:18px 28px 4px;"><h1 style="margin:0;color:#f5f7f8;font-size:22px;line-height:1.35;">{}</h1></td></tr>
     <tr><td style="padding:8px 28px 28px;color:#c0c8cc;font-size:15px;line-height:1.65;">{}</td></tr>

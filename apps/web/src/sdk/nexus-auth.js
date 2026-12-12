@@ -75,6 +75,18 @@ export class NexusAuthClient {
     return this.user;
   }
 
+  async getPlatformVersion() {
+    if (typeof navigator === 'undefined' || !navigator.userAgentData?.getHighEntropyValues) {
+      return null;
+    }
+    try {
+      const hints = await navigator.userAgentData.getHighEntropyValues(['platformVersion']);
+      return hints.platformVersion || null;
+    } catch {
+      return null;
+    }
+  }
+
   async request(path, options = {}) {
     const headers = {
       'Content-Type': 'application/json',
@@ -103,9 +115,13 @@ export class NexusAuthClient {
   // ── Password Authentication ────────────────────────────────────────────────
 
   async login(identifier, password, deviceName = 'Web Browser') {
+    const platformVersion = await this.getPlatformVersion();
     const data = await this.request('/api/auth/login', {
       method: 'POST',
-      headers: { 'X-Nexus-Product': this.clientProductName },
+      headers: {
+        'X-Nexus-Product': this.clientProductName,
+        ...(platformVersion ? { 'X-Nexus-Platform-Version': platformVersion } : {})
+      },
       body: JSON.stringify({ identifier, password, device_name: deviceName })
     });
 

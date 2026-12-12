@@ -25,7 +25,7 @@ use serde::Deserialize;
 use serde_json::json;
 use tracing::{error, info, warn};
 
-fn describe_user_agent(user_agent: Option<&str>) -> String {
+fn describe_user_agent(user_agent: Option<&str>, platform_version: Option<&str>) -> String {
     let Some(user_agent) = user_agent.map(str::trim).filter(|value| !value.is_empty()) else {
         return "Browser or device not identified".to_string();
     };
@@ -39,7 +39,17 @@ fn describe_user_agent(user_agent: Option<&str>) -> String {
         (name, "UNKNOWN") | (name, "") => name.to_string(),
         (name, version) => format!("{} {}", name, version),
     };
-    match parsed.os {
+    let operating_system = if parsed.os == "Windows 10"
+        && platform_version
+            .and_then(|version| version.split('.').next())
+            .and_then(|major| major.parse::<u32>().ok())
+            .is_some_and(|major| major >= 13)
+    {
+        "Windows 11"
+    } else {
+        parsed.os
+    };
+    match operating_system {
         "UNKNOWN" | "" => browser,
         operating_system => format!("{} on {}", browser, operating_system),
     }
@@ -108,10 +118,18 @@ mod login_metadata_tests {
     fn identifies_browser_and_platform_from_user_agent() {
         let label = describe_user_agent(Some(
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36",
-        ));
+        ), None);
 
         assert!(label.contains("Chrome"));
         assert!(label.contains("Windows"));
+    }
+
+    #[test]
+    fn client_hint_distinguishes_windows_11_from_legacy_ua() {
+        let user_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
+
+        assert!(describe_user_agent(Some(user_agent), Some("13.0.0")).contains("Windows 11"));
+        assert!(describe_user_agent(Some(user_agent), Some("10.0.0")).contains("Windows 10"));
     }
 
     #[test]
@@ -331,6 +349,10 @@ async fn login(
     let alert_device_name = describe_user_agent(
         headers
             .get(axum::http::header::USER_AGENT)
+            .and_then(|value| value.to_str().ok()),
+        headers
+            .get("x-nexus-platform-version")
+            .or_else(|| headers.get("sec-ch-ua-platform-version"))
             .and_then(|value| value.to_str().ok()),
     );
     let alert_product_name = describe_client_product(&headers, payload.device_name.as_deref());
