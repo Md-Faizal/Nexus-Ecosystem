@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { nexusAuth } from '../sdk/nexus-auth';
 import { monogramComplete } from '../assets';
-import { NexusMonogramIcon } from './NexusSignInButton';
+import NexusAuthLoader from './NexusAuthLoader';
 
 export default function NexusAuthModal({ isOpen, onClose, onSuccess, fullPage = false }) {
+  const reduceMotion = useReducedMotion();
   const [activeTab, setActiveTab] = useState('password'); // 'password' | 'otp' | 'signup' | 'forgot' | 'recovery' | 'legacy_pin'
   const [email, setEmail] = useState('');
   const [fullName, setFullName] = useState('');
@@ -31,6 +32,9 @@ export default function NexusAuthModal({ isOpen, onClose, onSuccess, fullPage = 
   const [errorMsg, setErrorMsg] = useState(null);
   const [successMsg, setSuccessMsg] = useState(null);
   const [countdown, setCountdown] = useState(0);
+  const [introReady, setIntroReady] = useState(!fullPage || reduceMotion);
+  const [authComplete, setAuthComplete] = useState(false);
+  const pendingAuthRef = useRef(null);
 
   useEffect(() => {
     if (countdown > 0) {
@@ -44,16 +48,29 @@ export default function NexusAuthModal({ isOpen, onClose, onSuccess, fullPage = 
       setErrorMsg(null);
       setSuccessMsg(null);
       setLoading(false);
+      setAuthComplete(false);
     }
   }, [isOpen, activeTab]);
+
+  useEffect(() => {
+    setIntroReady(!fullPage || reduceMotion);
+    if (!isOpen || !fullPage || reduceMotion) return undefined;
+    const timer = window.setTimeout(() => setIntroReady(true), 850);
+    return () => window.clearTimeout(timer);
+  }, [isOpen, fullPage, reduceMotion]);
 
   if (!isOpen) return null;
 
   const handleAuthSuccess = (token, user) => {
-    setSuccessMsg('Authentication confirmed!');
-    setTimeout(() => {
-      onSuccess ? onSuccess(token, user) : (window.location.href = '/admin.html');
-    }, 600);
+    pendingAuthRef.current = { token, user };
+    setAuthComplete(true);
+  };
+
+  const finishAuthTransition = () => {
+    const authResult = pendingAuthRef.current;
+    pendingAuthRef.current = null;
+    if (onSuccess) onSuccess(authResult?.token, authResult?.user);
+    else window.location.href = '/admin.html';
   };
 
   // ── OTP Handlers ────────────────────────────────────────────────────────────
@@ -279,30 +296,46 @@ export default function NexusAuthModal({ isOpen, onClose, onSuccess, fullPage = 
   };
 
   return (
-    <AnimatePresence>
-      <div className={fullPage ? 'account-auth-page' : 'fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md'}>
+    <>
+      <AnimatePresence>
         <motion.div
-          initial={{ opacity: 0, scale: 0.95, y: 15 }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.95, y: 15 }}
-          transition={{ type: 'spring', damping: 25, stiffness: 300 }}
-          className={fullPage ? 'account-auth-card' : 'relative w-full max-w-md bg-[#0d0e12]/95 border border-white/10 rounded-2xl p-7 shadow-2xl text-white overflow-hidden'}
+          key="nexus-auth-surface"
+          className={`nexus-auth-surface nexus-auth-surface--${fullPage ? 'page' : 'dialog'}`}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: reduceMotion ? 0 : 0.3 }}
+          onMouseDown={(event) => {
+            if (!fullPage && event.target === event.currentTarget) onClose?.();
+          }}
         >
-          {/* Subtle Ambient Glow */}
-          <div className="absolute -top-24 -left-24 w-48 h-48 bg-[#89ff00]/10 rounded-full blur-3xl pointer-events-none" />
-          <div className="absolute -bottom-24 -right-24 w-48 h-48 bg-[#00e5ff]/10 rounded-full blur-3xl pointer-events-none" />
+          <motion.div
+            layout={!reduceMotion}
+            initial={{ opacity: 0, scale: 0.97, y: 12 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.98, y: 8 }}
+            transition={{ layout: { duration: reduceMotion ? 0 : 0.65, ease: [0.16, 1, 0.3, 1] }, duration: reduceMotion ? 0 : 0.3 }}
+            className={`nexus-auth-dialog${fullPage ? ' nexus-auth-dialog--page' : ''}${fullPage && !introReady ? ' is-intro' : ''}`}
+          >
+            <motion.div
+              layout={!reduceMotion}
+              layoutId={reduceMotion ? undefined : 'nexus-auth-monogram'}
+              className={`nexus-auth-brand${fullPage && !introReady ? ' nexus-auth-brand--intro' : ''}${!fullPage ? ' nexus-auth-brand--dialog' : ''}`}
+              transition={{ layout: { duration: reduceMotion ? 0 : 0.65, ease: [0.16, 1, 0.3, 1] } }}
+            >
+              <motion.img layoutId={reduceMotion ? undefined : 'nexus-auth-monogram'} src={monogramComplete} alt="FZ monogram" />
+              {introReady && <motion.span initial={{ opacity: 0 }} animate={{ opacity: 1 }}>NEXUS</motion.span>}
+            </motion.div>
 
-          {/* Header */}
-          {fullPage && (
-            <div className="account-auth-brand">
-              <img src={monogramComplete} alt="FZ monogram" />
-              <span>NEXUS</span>
-            </div>
-          )}
-
-          <div className="flex items-center justify-between mb-6">
+            {(!fullPage || introReady) && (
+              <motion.div
+                className="nexus-auth-form"
+                initial={fullPage && !reduceMotion ? { opacity: 0, y: 16 } : false}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: reduceMotion ? 0 : 0.35, delay: fullPage && !reduceMotion ? 0.08 : 0 }}
+              >
+                <div className="flex items-center justify-between mb-6">
             <div className="flex items-center gap-3">
-              {!fullPage && <NexusMonogramIcon className="w-7 h-7" glow />}
               <h2 className="text-lg font-bold tracking-tight text-white">
                 {activeTab === 'otp'
                   ? 'Email OTP'
@@ -371,7 +404,7 @@ export default function NexusAuthModal({ isOpen, onClose, onSuccess, fullPage = 
                   <button
                     type="submit"
                     disabled={loading}
-                    className="w-full py-2.5 bg-[#55ff00] text-black font-semibold text-sm rounded-xl hover:bg-[#49db00] active:scale-[0.99] transition-all disabled:opacity-50"
+                    className="nexus-auth-submit w-full"
                   >
                     {loading ? 'Dispatching Code...' : 'Send Verification Code →'}
                   </button>
@@ -465,7 +498,7 @@ export default function NexusAuthModal({ isOpen, onClose, onSuccess, fullPage = 
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full py-2.5 bg-[#55ff00] text-black font-semibold text-sm rounded-xl hover:bg-[#49db00] active:scale-[0.99] transition-all disabled:opacity-50"
+                className="nexus-auth-submit w-full"
               >
                 {loading ? 'Signing in...' : 'Sign In →'}
               </button>
@@ -551,7 +584,7 @@ export default function NexusAuthModal({ isOpen, onClose, onSuccess, fullPage = 
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full py-2.5 bg-[#89ff00] text-black font-semibold text-sm rounded-xl hover:bg-[#7ce600] active:scale-[0.99] transition-all disabled:opacity-50"
+                className="nexus-auth-submit w-full"
               >
                 {loading ? 'Creating Account...' : 'Create Nexus Account →'}
               </button>
@@ -588,7 +621,7 @@ export default function NexusAuthModal({ isOpen, onClose, onSuccess, fullPage = 
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full py-2.5 bg-[#00e5ff] text-black font-semibold text-sm rounded-xl hover:bg-[#00cbe2] active:scale-[0.99] transition-all disabled:opacity-50"
+                className="nexus-auth-submit w-full"
               >
                 {loading ? 'Sending Reset Link...' : 'Send Password Reset Link →'}
               </button>
@@ -650,7 +683,7 @@ export default function NexusAuthModal({ isOpen, onClose, onSuccess, fullPage = 
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full py-2.5 bg-purple-600 text-white font-semibold text-sm rounded-xl hover:bg-purple-500 active:scale-[0.99] transition-all disabled:opacity-50"
+                className="nexus-auth-submit w-full"
               >
                 {loading ? 'Verifying...' : 'Recover Account →'}
               </button>
@@ -666,7 +699,7 @@ export default function NexusAuthModal({ isOpen, onClose, onSuccess, fullPage = 
               <button
                 type="button"
                 onClick={() => {
-                  setErrorMsg('Google Sign-In ready: configure client credentials in settings.');
+                  setErrorMsg('Google sign-in is unavailable here.');
                 }}
                 className="flex items-center justify-center gap-2 py-2 px-3 bg-neutral-900 hover:bg-neutral-800 border border-white/10 rounded-xl text-xs font-medium text-white transition-all"
               >
@@ -681,7 +714,7 @@ export default function NexusAuthModal({ isOpen, onClose, onSuccess, fullPage = 
               <button
                 type="button"
                 onClick={() => {
-                  setErrorMsg('Meta Sign-In ready: configure client credentials in settings.');
+                  setErrorMsg('Meta sign-in is unavailable here.');
                 }}
                 className="flex items-center justify-center gap-2 py-2 px-3 bg-neutral-900 hover:bg-neutral-800 border border-white/10 rounded-xl text-xs font-medium text-white transition-all"
               >
@@ -691,13 +724,14 @@ export default function NexusAuthModal({ isOpen, onClose, onSuccess, fullPage = 
                 Meta
               </button>
             </div>
-            <p className="mt-4 text-[11px] text-neutral-500 text-center flex items-center justify-center gap-1.5">
-              <span className="inline-block w-1.5 h-1.5 rounded-full bg-[#55ff00]" />
-              {!fullPage && 'Powered by Nexus Central Auth'}
-            </p>
           </div>
+              </motion.div>
+            )}
+          </motion.div>
         </motion.div>
-      </div>
-    </AnimatePresence>
+      </AnimatePresence>
+      {loading && !authComplete && <NexusAuthLoader mode="loading" />}
+      {authComplete && <NexusAuthLoader mode="complete" onComplete={finishAuthTransition} />}
+    </>
   );
 }

@@ -311,39 +311,6 @@
 .account-footer button:hover { color: var(--account-lime); }
 .account-footer button:disabled { opacity: .5; cursor: wait; }
 
-.account-auth-page {
-  position: fixed;
-  z-index: 9999;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  overflow-y: auto;
-  padding: 24px;
-  color: var(--account-text);
-  background:
-    radial-gradient(ellipse at 50% 20%, rgba(85,255,0,.045), transparent 28rem),
-    var(--account-bg);
-}
-.account-auth-card {
-  position: relative;
-  width: min(100%, 410px);
-  padding: 30px;
-  overflow: hidden;
-  color: #fff;
-  background: #0d0e12;
-  border: 1px solid var(--account-border);
-  border-radius: 16px;
-  box-shadow: 0 24px 80px rgba(0,0,0,.5);
-}
-.account-auth-brand {
-  display: grid;
-  justify-items: center;
-  gap: 11px;
-  margin-bottom: 25px;
-}
-.account-auth-brand img { width: 105px; height: auto; display: block; }
-.account-auth-brand span { color: var(--account-muted); font-size: 10px; font-weight: 700; letter-spacing: .2em; }
-
 @media (max-width: 800px) {
   .account-layout { width: min(100% - 36px, 700px); display: block; }
   .account-sidebar { position: sticky; z-index: 5; top: 0; height: auto; padding: 8px 0; overflow-x: auto; background: rgba(0,0,0,.88); backdrop-filter: blur(16px); border-bottom: 1px solid var(--account-border); }

@@ -21,6 +21,7 @@ import { monogramComplete } from '../assets';
 import { ThemeProvider } from '../portfolio/context/ThemeContext';
 import { nexusAuth } from '../sdk/nexus-auth';
 import NexusAuthModal from '../shared/NexusAuthModal';
+import NexusAuthLoader from '../shared/NexusAuthLoader';
 import './account-center.css';
 
 const SECTIONS = [
@@ -350,7 +351,7 @@ function AccountCenterContent() {
           )}
 
           {loading && !user ? (
-            <div className="account-loading"><RefreshCw size={18} className="account-spin" /> Loading account details…</div>
+            <div className="account-loading"><NexusAuthLoader mode="loading" /></div>
           ) : user ? (
             <>
               <section id="overview" className="account-section account-overview">

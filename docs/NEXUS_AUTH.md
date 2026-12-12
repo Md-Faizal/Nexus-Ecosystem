@@ -66,6 +66,8 @@
 
 ## 4. Complete Endpoint & Table Inventory
 
+The shared web authentication visual system and entry-point rules are documented in [NEXUS_AUTH_UI.md](./NEXUS_AUTH_UI.md).
+
 ### Endpoints (`services/core-hub/src/auth/routes.rs`)
 - **Identity & OIDC:** `/register`, `/login`, `/me`, `/activity`, `/logout`, `/keys`, `/openid-configuration`, `/authorize`, `/token`, `/userinfo`
 - **Passwordless & Recovery:** `/magic-link`, `/verify-magic-link`, `/otp/send`, `/otp/verify`, `/password-reset/request`, `/password-reset/confirm`, `/security-questions`, `/security-questions/setup`, `/security-questions/recover`

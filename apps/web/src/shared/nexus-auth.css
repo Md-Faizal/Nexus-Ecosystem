@@ -1,0 +1,189 @@
+.nexus-auth-surface {
+  --auth-bg: var(--nexus-bg-void, #000);
+  --auth-card: var(--nexus-bg-card, #121316);
+  --auth-raised: var(--nexus-bg-elevated, #1a1c20);
+  --auth-border: var(--nexus-border-subtle, rgba(255,255,255,.08));
+  --auth-text: var(--nexus-text-primary, #f8fafc);
+  --auth-muted: var(--nexus-text-secondary, #a1a1af);
+  --auth-lime: var(--nexus-brand-lime, #55ff00);
+  color: var(--auth-text);
+  font-family: Inter, system-ui, sans-serif;
+}
+
+.nexus-auth-surface--dialog {
+  position: fixed;
+  z-index: 9999;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow-y: auto;
+  padding: 24px;
+  background: rgba(0,0,0,.78);
+  backdrop-filter: blur(12px);
+}
+
+.nexus-auth-dialog {
+  position: relative;
+  width: min(100%, 440px);
+  max-height: min(90vh, 820px);
+  overflow: auto;
+  padding: 28px;
+  color: var(--auth-text);
+  background: var(--auth-card);
+  border: 1px solid var(--auth-border);
+  border-radius: var(--nexus-radius-xl, 24px);
+  box-shadow: 0 24px 80px rgba(0,0,0,.55);
+}
+
+.nexus-auth-surface--page {
+  position: fixed;
+  z-index: 9999;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow-y: auto;
+  padding: 24px;
+  background:
+    radial-gradient(ellipse at 50% 20%, rgba(85,255,0,.045), transparent 28rem),
+    var(--auth-bg);
+}
+
+.nexus-auth-dialog--page {
+  width: min(100%, 440px);
+  padding: 28px;
+  overflow: hidden;
+  color: var(--auth-text);
+  background: var(--auth-card);
+  border: 1px solid var(--auth-border);
+  border-radius: var(--nexus-radius-xl, 24px);
+  box-shadow: 0 24px 80px rgba(0,0,0,.5);
+}
+
+.nexus-auth-dialog--page.is-intro {
+  min-height: 270px;
+  display: grid;
+  align-content: center;
+}
+
+.nexus-auth-dialog--page:not(.is-intro) {
+  min-height: 0;
+}
+
+.nexus-auth-brand {
+  display: grid;
+  justify-items: center;
+  gap: 7px;
+  margin: 0 auto 22px;
+  transform-origin: center;
+}
+
+.nexus-auth-brand img {
+  display: block;
+  width: 96px;
+  height: auto;
+}
+
+.nexus-auth-brand span {
+  color: var(--auth-muted);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .2em;
+}
+
+.nexus-auth-brand--intro {
+  min-height: 220px;
+  align-content: center;
+  margin-bottom: 0;
+}
+
+.nexus-auth-brand--intro img { width: 150px; }
+.nexus-auth-brand--dialog { margin-bottom: 20px; }
+.nexus-auth-form { transform-origin: top center; }
+
+.nexus-auth-form input {
+  background-color: #090a0d !important;
+  border-color: var(--auth-border) !important;
+  border-radius: var(--nexus-radius-md, 12px) !important;
+  color: var(--auth-text) !important;
+}
+
+.nexus-auth-form input:focus {
+  border-color: rgba(85,255,0,.65) !important;
+  box-shadow: 0 0 0 3px rgba(85,255,0,.08);
+}
+
+.nexus-auth-form label {
+  color: #d4d4d8;
+}
+
+.nexus-auth-form > .mt-6 {
+  margin-top: 20px;
+}
+
+.nexus-auth-submit {
+  min-height: 42px;
+  border: 1px solid var(--auth-lime);
+  border-radius: var(--nexus-radius-md, 12px);
+  padding: 10px 14px;
+  color: #080b05;
+  background: var(--auth-lime);
+  font-weight: 700;
+  transition: background .18s ease, transform .18s ease, opacity .18s ease;
+}
+
+.nexus-auth-submit:hover { background: #79ff38; }
+.nexus-auth-submit:active { transform: scale(.99); }
+.nexus-auth-submit:disabled { opacity: .55; cursor: wait; }
+
+.nexus-auth-loader {
+  position: fixed;
+  z-index: 100000;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: rgba(0,0,0,.96);
+  color: var(--nexus-brand-lime, #55ff00);
+}
+
+.nexus-auth-loader-mark {
+  position: relative;
+  width: min(64vw, 260px);
+  aspect-ratio: 240 / 130;
+  display: grid;
+  place-items: center;
+  transform-origin: center;
+}
+
+.nexus-auth-loader-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  filter: drop-shadow(0 0 7px rgba(85,255,0,.45));
+}
+
+.nexus-auth-loader-mark img {
+  width: 57%;
+  height: auto;
+  display: block;
+}
+
+@media (max-width: 560px) {
+  .nexus-auth-surface--dialog,
+  .nexus-auth-surface--page { padding: 16px; }
+  .nexus-auth-dialog,
+  .nexus-auth-dialog--page { padding: 22px; border-radius: 18px; }
+  .nexus-auth-brand--intro { min-height: 190px; }
+  .nexus-auth-brand--intro img { width: 132px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nexus-auth-surface *,
+  .nexus-auth-loader * {
+    animation: none !important;
+    scroll-behavior: auto !important;
+    transition-duration: .01ms !important;
+  }
+}

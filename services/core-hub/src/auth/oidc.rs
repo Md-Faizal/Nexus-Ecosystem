@@ -1,5 +1,6 @@
 use crate::auth::crypto::{sha256_hash, sign_jwt, TokenClaims};
 use crate::auth::middleware::AuthenticatedUser;
+use crate::auth::pages::{nexus_auth_brand, nexus_auth_transition, SHARED_STYLES};
 use crate::state::SharedState;
 use axum::{
     async_trait,
@@ -225,72 +226,89 @@ pub struct OidcAuthorizeQuery {
 
 fn render_oidc_login_page(app_name: &str) -> Html<String> {
     let safe_name = html_escape(app_name);
-    Html(format!(
-        r#"<!DOCTYPE html>
+    let html = r#"<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Sign in with Nexus — {safe_name}</title>
+  <title>Sign in with Nexus — __APP_NAME__</title>
   <style>
-    body {{ margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #09090b; color: #f4f4f5; display: grid; place-items: center; min-height: 100vh; }}
-    .card {{ width: 100%; max-width: 380px; background: #18181b; border: 1px solid #27272a; border-radius: 16px; padding: 28px; box-sizing: border-box; }}
-    h1 {{ font-size: 18px; margin: 0 0 6px; }}
-    p {{ font-size: 13px; color: #a1a1aa; margin: 0 0 20px; }}
-    label {{ display: block; font-size: 12px; color: #a1a1aa; margin-bottom: 6px; }}
-    input {{ width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 8px; border: 1px solid #3f3f46; background: #09090b; color: #fff; margin-bottom: 14px; font-size: 14px; }}
-    button {{ width: 100%; padding: 11px; border-radius: 8px; border: 0; background: #89ff00; color: #09090b; font-weight: 700; cursor: pointer; font-size: 14px; }}
-    button:disabled {{ opacity: 0.6; cursor: wait; }}
-    .err {{ color: #f87171; font-size: 12px; margin-bottom: 12px; min-height: 16px; }}
+    __SHARED_STYLES__
+    .card { position: relative; min-height: 300px; padding-top: 32px; transition: min-height .6s ease; }
+    .brand { position: absolute; z-index: 1; top: 50%; left: 50%; margin: 0; transform: translate(-50%, -50%); transition: top .65s cubic-bezier(.16,1,.3,1), transform .65s cubic-bezier(.16,1,.3,1); }
+    .monogram-frame { width: 160px; transition: width .65s cubic-bezier(.16,1,.3,1); }
+    .auth-ready .card { min-height: 480px; }
+    .auth-ready .brand { top: 24px; transform: translateX(-50%); }
+    .auth-ready .monogram-frame { width: 100px; }
+    #authContent { padding-top: 135px; opacity: 0; transform: translateY(12px); transition: opacity .35s ease, transform .35s ease; }
+    .auth-ready #authContent { opacity: 1; transform: translateY(0); transition-delay: .32s; }
+    #authContent h1 { margin: 0 0 6px; font-size: 20px; }
+    #authContent p { margin: 0 0 20px; }
+    #authContent button { border-radius: 12px; }
+    .auth-ready .card { padding-top: 28px; }
+    @media (max-width: 480px) { .auth-ready .card { min-height: 460px; } }
   </style>
 </head>
 <body>
   <div class="card">
-    <h1>Sign in with Nexus</h1>
-    <p>Authorize access to <strong>{safe_name}</strong></p>
+    __BRAND__
+    <div id="authContent">
+    <h1>Sign in</h1>
+    <p>Continue to <strong>__APP_NAME__</strong></p>
     <div id="err" class="err"></div>
     <form id="f">
-      <label for="id">Email or Username</label>
+      <label for="id">Email or username</label>
       <input id="id" name="identifier" autocomplete="username" required />
       <label for="pw">Password</label>
       <input id="pw" name="password" type="password" autocomplete="current-password" required />
       <button id="btn" type="submit">Continue</button>
     </form>
+    </div>
   </div>
+  __TRANSITION__
   <script>
+    window.setTimeout(() => document.body.classList.add('auth-ready'), 850);
     const f = document.getElementById('f');
     const err = document.getElementById('err');
     const btn = document.getElementById('btn');
-    f.addEventListener('submit', async (e) => {{
+    f.addEventListener('submit', async (e) => {
       e.preventDefault();
       err.textContent = '';
       btn.disabled = true;
-      try {{
-        const res = await fetch('/api/auth/login', {{
+      window.showNexusAuthLoader();
+      try {
+        const res = await fetch('/api/auth/login', {
           method: 'POST',
-          headers: {{ 'Content-Type': 'application/json' }},
+          headers: { 'Content-Type': 'application/json' },
           credentials: 'same-origin',
-          body: JSON.stringify({{
+          body: JSON.stringify({
             identifier: document.getElementById('id').value.trim(),
             password: document.getElementById('pw').value
-          }})
-        }});
-        const data = await res.json().catch(() => ({{}}));
-        if (!res.ok || data.success === false) {{
+          })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.success === false) {
+          document.getElementById('authLoader').classList.remove('is-active');
           err.textContent = data.error || 'Authentication failed';
           btn.disabled = false;
           return;
-        }}
-        window.location.reload();
-      }} catch (ex) {{
+        }
+        window.showNexusAuthComplete();
+        window.setTimeout(() => window.location.reload(), 850);
+      } catch (ex) {
+        document.getElementById('authLoader').classList.remove('is-active');
         err.textContent = 'Network error';
         btn.disabled = false;
-      }}
-    }});
+      }
+    });
   </script>
 </body>
 </html>"#
-    ))
+        .replace("__SHARED_STYLES__", SHARED_STYLES)
+        .replace("__BRAND__", &nexus_auth_brand())
+        .replace("__TRANSITION__", &nexus_auth_transition())
+        .replace("__APP_NAME__", &safe_name);
+    Html(html)
 }
 
 /// OAuth 2.0 / OIDC Authorization Endpoint (GET /oauth/authorize)
