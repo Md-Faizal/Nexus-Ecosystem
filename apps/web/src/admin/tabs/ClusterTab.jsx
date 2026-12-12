@@ -75,6 +75,11 @@ export default function ClusterTab({ cluster, onOpenReportPreview }) {
   const [quorumData, setQuorumData] = useState(null);
   const [quorumBusy, setQuorumBusy] = useState(false);
   const [quorumNotice, setQuorumNotice] = useState('');
+  const quorumLeases = Array.isArray(quorumData?.leases)
+    ? quorumData.leases
+    : quorumData?.leases && typeof quorumData.leases === 'object'
+    ? Object.values(quorumData.leases)
+    : [];
 
   const getAuthHeaders = () => {
     const token = localStorage.getItem('nexus_auth_token') || localStorage.getItem('admin_token') || '';
@@ -233,7 +238,7 @@ export default function ClusterTab({ cluster, onOpenReportPreview }) {
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
           {(quorumData?.candidates || []).map((c) => {
-            const isLeader = (quorumData?.leases || []).some((l) => l.scope === 'cluster_leader' && l.leader_id === c.node_id);
+            const isLeader = quorumLeases.some((l) => l.scope === 'cluster_leader' && l.leader_id === c.node_id);
             return (
               <div
                 key={c.node_id}

@@ -9,18 +9,17 @@ export default function OciProvisionerCard() {
   const [mailFeedback, setMailFeedback] = useState(null);
   const [showHistory, setShowHistory] = useState(false);
 
+  const getAuthHeaders = () => {
+    const token = localStorage.getItem('nexus_auth_token') || localStorage.getItem('admin_token') || '';
+    const authHeader = (token.startsWith('eyJ') || token.startsWith('nex_live_')) ? `Bearer ${token}` : token;
+    return { Authorization: authHeader };
+  };
+
   const fetchStatus = async () => {
     try {
-      // Priority 1: Direct public assets state file
-      let res = await fetch('/assets/oci_state.json?t=' + Date.now());
-      if (res.ok) {
-        const json = await res.json();
-        setData(json);
-        setLoading(false);
-        return;
-      }
-      // Priority 2: API route fallback
-      res = await fetch('/api/oci-allocator/status?t=' + Date.now());
+      const res = await fetch('/api/oci-allocator/status?t=' + Date.now(), {
+        headers: getAuthHeaders(),
+      });
       if (res.ok) {
         const json = await res.json();
         setData(json);
@@ -126,7 +125,7 @@ export default function OciProvisionerCard() {
     ? 'APPLY IN PROGRESS'
     : 'SEARCHING CAPACITY';
 
-  const recentAttempts = data.recent_attempts || [];
+  const recentAttempts = Array.isArray(data.recent_attempts) ? data.recent_attempts : [];
 
   return (
     <div
