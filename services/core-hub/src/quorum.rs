@@ -593,6 +593,7 @@ mod tests {
             smtp_tls: "none".into(),
             sender_name: "Test".into(),
             sender_email: "test@faizal.uk".into(),
+            auth_sender_email: "nexus-auth@faizal.uk".into(),
             resend_api_key: "re_test_key".into(),
             node_role: node_role.into(),
             node_name: node_name.into(),

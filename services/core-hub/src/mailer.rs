@@ -496,8 +496,10 @@ pub async fn send_auth_email(
     html_body: String,
     message_type: &str,
 ) -> Result<(), String> {
+    let mut auth_config = config.clone();
+    auth_config.sender_email = config.auth_sender_email.clone();
     dispatch_resilient_email_with_sender_and_text(
-        config,
+        &auth_config,
         db,
         recipient,
         subject,
@@ -519,8 +521,10 @@ pub async fn send_auth_email_with_text(
     text_body: String,
     message_type: &str,
 ) -> Result<(), String> {
+    let mut auth_config = config.clone();
+    auth_config.sender_email = config.auth_sender_email.clone();
     dispatch_resilient_email_with_sender_and_text(
-        config,
+        &auth_config,
         db,
         recipient,
         subject,

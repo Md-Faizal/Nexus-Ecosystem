@@ -27,6 +27,7 @@ services:
       - SMTP_TLS=${SMTP_TLS:-starttls}
       - SENDER_EMAIL=${SENDER_EMAIL:-}
       - SENDER_NAME=${SENDER_NAME:-Nexus Health Monitor}
+      - NEXUS_AUTH_SENDER_EMAIL=${NEXUS_AUTH_SENDER_EMAIL:-nexus-auth@faizal.uk}
     volumes:
       # Pre-compiled CI binary & SPA assets (zero docker build on VMs)
       - /home/ubuntu/stack/apps/personal-site/personal-site-rust:/app/personal-site-rust:ro

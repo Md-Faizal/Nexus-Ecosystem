@@ -12,6 +12,8 @@ import {
   AlertTriangle
 } from 'lucide-react';
 
+const getReleaseAssets = (release) => Array.isArray(release?.assets) ? release.assets : [];
+
 export default function MobileReleasesTab({ showToast }) {
   const [releases, setReleases] = useState([]);
   const [githubReleases, setGithubReleases] = useState([]);
@@ -35,7 +37,7 @@ export default function MobileReleasesTab({ showToast }) {
         const ghData = await ghRes.value.json();
         if (Array.isArray(ghData)) {
           const mobileOnly = ghData.filter(
-            (r) => r.tag_name?.startsWith('mobile-') || r.assets?.some((a) => a.name.endsWith('.apk'))
+            (r) => r.tag_name?.startsWith('mobile-') || getReleaseAssets(r).some((a) => a.name?.endsWith('.apk'))
           );
           setGithubReleases(mobileOnly);
         }
@@ -171,7 +173,7 @@ export default function MobileReleasesTab({ showToast }) {
           </h3>
           <div className="space-y-3">
             {githubReleases.map((rel) => {
-              const apkAsset = rel.assets?.find((a) => a.name.endsWith('.apk'));
+              const apkAsset = getReleaseAssets(rel).find((a) => a.name?.endsWith('.apk'));
               return (
                 <div
                   key={rel.id}

@@ -9,6 +9,17 @@ export class NexusAuthClient {
     this.baseUrl = options.baseUrl || '';
     this.storageKey = options.storageKey || 'nexus_auth_token';
     this.userKey = options.userKey || 'nexus_auth_user';
+    const nextTarget = typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get('next') || ''
+      : '';
+    this.clientProductName = options.clientProductName || (
+      nextTarget.includes('mail.faizal.uk') ||
+      (typeof window !== 'undefined' && window.location.hostname.toLowerCase() === 'mail.faizal.uk')
+        ? 'Stalwart Mail'
+        : typeof window !== 'undefined' && window.location.pathname.toLowerCase().includes('admin')
+          ? 'Nexus Admin Console'
+          : 'Faizal.uk Portfolio'
+    );
     this.onStateChange = options.onStateChange || null;
     this.token = this.getStoredToken();
     this.user = this.getStoredUser();
@@ -94,6 +105,7 @@ export class NexusAuthClient {
   async login(identifier, password, deviceName = 'Web Browser') {
     const data = await this.request('/api/auth/login', {
       method: 'POST',
+      headers: { 'X-Nexus-Product': this.clientProductName },
       body: JSON.stringify({ identifier, password, device_name: deviceName })
     });
 

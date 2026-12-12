@@ -14,7 +14,7 @@ use crate::auth::security_questions::{is_valid_question_key, STANDARD_SECURITY_Q
 use crate::state::SharedState;
 use axum::{
     extract::{Path, Query, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode, Uri},
     response::IntoResponse,
     routing::{delete, get, post, put},
     Json, Router,
@@ -24,6 +24,124 @@ use rusqlite::params;
 use serde::Deserialize;
 use serde_json::json;
 use tracing::{error, info, warn};
+
+fn describe_user_agent(user_agent: Option<&str>) -> String {
+    let Some(user_agent) = user_agent.map(str::trim).filter(|value| !value.is_empty()) else {
+        return "Browser or device not identified".to_string();
+    };
+    let user_agent: String = user_agent.chars().take(512).collect();
+    let Some(parsed) = woothee::parser::Parser::new().parse(&user_agent) else {
+        return "Browser or device not identified".to_string();
+    };
+
+    let browser = match (parsed.name, parsed.version) {
+        ("UNKNOWN", _) | ("", _) => "Browser".to_string(),
+        (name, "UNKNOWN") | (name, "") => name.to_string(),
+        (name, version) => format!("{} {}", name, version),
+    };
+    match parsed.os {
+        "UNKNOWN" | "" => browser,
+        operating_system => format!("{} on {}", browser, operating_system),
+    }
+}
+
+fn describe_client_product(headers: &HeaderMap, legacy_device_name: Option<&str>) -> String {
+    if let Some(referer) = headers
+        .get(axum::http::header::REFERER)
+        .or_else(|| headers.get(axum::http::header::ORIGIN))
+        .and_then(|value| value.to_str().ok())
+    {
+        if let Ok(uri) = referer.parse::<Uri>() {
+            let is_mail_target = uri
+                .host()
+                .is_some_and(|host| host.eq_ignore_ascii_case("mail.faizal.uk"))
+                || uri
+                    .query()
+                    .is_some_and(|query| query.contains("mail.faizal.uk"));
+            if is_mail_target {
+                return "Stalwart Mail".to_string();
+            }
+        }
+    }
+
+    if let Some(product) = headers
+        .get("x-nexus-product")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        return product
+            .chars()
+            .filter(|character| !character.is_control())
+            .take(80)
+            .collect();
+    }
+
+    if let Some(referer) = headers
+        .get(axum::http::header::REFERER)
+        .or_else(|| headers.get(axum::http::header::ORIGIN))
+        .and_then(|value| value.to_str().ok())
+    {
+        if let Ok(uri) = referer.parse::<Uri>() {
+            if uri.path().to_ascii_lowercase().contains("admin") {
+                return "Nexus Admin Console".to_string();
+            }
+            if let Some(host) = uri.host().filter(|host| !host.is_empty()) {
+                return format!("{} website", host);
+            }
+        }
+    }
+
+    match legacy_device_name.map(str::trim) {
+        Some("Web Admin") => "Nexus Admin Console".to_string(),
+        Some(name) if !name.is_empty() => name.chars().take(80).collect(),
+        _ => "Nexus application".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod login_metadata_tests {
+    use super::{describe_client_product, describe_user_agent};
+    use axum::http::{HeaderMap, HeaderValue};
+
+    #[test]
+    fn identifies_browser_and_platform_from_user_agent() {
+        let label = describe_user_agent(Some(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36",
+        ));
+
+        assert!(label.contains("Chrome"));
+        assert!(label.contains("Windows"));
+    }
+
+    #[test]
+    fn resolves_product_from_explicit_header_or_admin_referer() {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-nexus-product", HeaderValue::from_static("Nexus Admin Console"));
+        assert_eq!(
+            describe_client_product(&headers, None),
+            "Nexus Admin Console"
+        );
+
+        headers.remove("x-nexus-product");
+        headers.insert(
+            axum::http::header::REFERER,
+            HeaderValue::from_static("https://faizal.uk/admin.html"),
+        );
+        assert_eq!(
+            describe_client_product(&headers, None),
+            "Nexus Admin Console"
+        );
+
+        headers.insert(
+            axum::http::header::REFERER,
+            HeaderValue::from_static(
+                "https://faizal.uk/admin?next=https%3A%2F%2Fmail.faizal.uk%2Fadmin%2F",
+            ),
+        );
+        assert_eq!(describe_client_product(&headers, None), "Stalwart Mail");
+    }
+}
 
 pub fn auth_router() -> Router<SharedState> {
     Router::new()
@@ -206,9 +324,16 @@ async fn register(
 
 async fn login(
     State(state): State<SharedState>,
+    headers: HeaderMap,
     Json(payload): Json<LoginRequest>,
 ) -> impl IntoResponse {
     let identifier = payload.identifier.trim().to_lowercase();
+    let alert_device_name = describe_user_agent(
+        headers
+            .get(axum::http::header::USER_AGENT)
+            .and_then(|value| value.to_str().ok()),
+    );
+    let alert_product_name = describe_client_product(&headers, payload.device_name.as_deref());
     let conn = state.db.lock().await;
 
     let user_row = conn.query_row(
@@ -285,10 +410,6 @@ async fn login(
 
     let conn = state.db.lock().await;
 
-    let alert_device_name = payload
-        .device_name
-        .clone()
-        .unwrap_or_else(|| "Unrecognized device".to_string());
     let device_id = if let Some(dname) = payload.device_name {
         let dev_id = format!("dev_{}", uuid::Uuid::new_v4().simple());
         let _ = conn.execute(
@@ -332,6 +453,7 @@ async fn login(
             &recipient,
             &name,
             &alert_device_name,
+            &alert_product_name,
             &login_time,
         )
         .await

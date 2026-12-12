@@ -19,6 +19,7 @@ pub struct AppConfig {
     pub smtp_tls: String,
     pub sender_name: String,
     pub sender_email: String,
+    pub auth_sender_email: String,
     // ── Resend Cloud ESMTP / API (Port 443 HTTPS bypasses OCI/GCP port 25 block) ─
     pub resend_api_key: String,
     // ── Cluster Topology & Role (dynamic, zero hardcoded hostnames) ──────────
@@ -142,6 +143,10 @@ impl AppConfig {
                 .unwrap_or_else(|_| "Faizal VM Health Monitor".into()),
             sender_email: std::env::var("SENDER_EMAIL")
                 .unwrap_or_else(|_| "reports@faizal.uk".into()),
+            auth_sender_email: std::env::var("NEXUS_AUTH_SENDER_EMAIL")
+                .ok()
+                .filter(|email| email.contains('@'))
+                .unwrap_or_else(|| "nexus-auth@faizal.uk".into()),
             resend_api_key: std::env::var("RESEND_API_KEY")
                 .unwrap_or_default(),
             node_role,

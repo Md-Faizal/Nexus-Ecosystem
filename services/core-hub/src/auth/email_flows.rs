@@ -18,7 +18,8 @@ fn render_auth_email(title: &str, content: &str) -> String {
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{}</title></head>
 <body style="margin:0;padding:24px 12px;background:#090b0d;color:#eef2f4;font-family:Arial,Helvetica,sans-serif;">
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;margin:0 auto;background:#121619;border:1px solid #293137;border-radius:8px;">
-    <tr><td style="padding:28px 28px 0;color:#a8ff35;font-size:13px;font-weight:bold;letter-spacing:1px;">NEXUS AUTH</td></tr>
+    <tr><td style="padding:24px 28px 0;"><img src="https://faizal.uk/images/mail/fz_logo.png" width="56" height="32" alt="FZ monogram" style="display:block;width:56px;height:32px;object-fit:contain;"></td></tr>
+    <tr><td style="padding:10px 28px 0;color:#a8ff35;font-size:13px;font-weight:bold;letter-spacing:1px;">NEXUS AUTH</td></tr>
     <tr><td style="padding:18px 28px 4px;"><h1 style="margin:0;color:#f5f7f8;font-size:22px;line-height:1.35;">{}</h1></td></tr>
     <tr><td style="padding:8px 28px 28px;color:#c0c8cc;font-size:15px;line-height:1.65;">{}</td></tr>
     <tr><td style="padding:16px 28px;border-top:1px solid #293137;color:#89949a;font-size:12px;line-height:1.5;">Nexus Central Auth · <a href="https://faizal.uk" style="color:#a8ff35;text-decoration:none;">faizal.uk</a></td></tr>
@@ -60,11 +61,17 @@ pub fn render_password_reset_email(reset_url: &str, magic_login_url: &str) -> St
     render_auth_email("Get back into your account", &content)
 }
 
-pub fn render_login_alert_email(name: &str, device_name: &str, login_time: &str) -> String {
+pub fn render_login_alert_email(
+    name: &str,
+    device_name: &str,
+    product_name: &str,
+    login_time: &str,
+) -> String {
     let content = format!(
-        "<p>Hello {}, a successful sign-in was detected for your Nexus account.</p><p><strong>Device:</strong> {}<br><strong>Time:</strong> {}</p><p>If this wasn't you, change your password and review your active sessions.</p>",
+        "<p>Hello {}, a successful sign-in was detected for your Nexus account.</p><table role=\"presentation\" cellspacing=\"0\" cellpadding=\"0\" style=\"width:100%;margin:20px 0;border-collapse:collapse;\"><tr><td style=\"padding:10px 0;border-bottom:1px solid #293137;color:#89949a;\">Device / browser</td><td style=\"padding:10px 0;border-bottom:1px solid #293137;color:#f5f7f8;text-align:right;\">{}</td></tr><tr><td style=\"padding:10px 0;border-bottom:1px solid #293137;color:#89949a;\">App / website</td><td style=\"padding:10px 0;border-bottom:1px solid #293137;color:#f5f7f8;text-align:right;\">{}</td></tr><tr><td style=\"padding:10px 0;color:#89949a;\">Time</td><td style=\"padding:10px 0;color:#f5f7f8;text-align:right;\">{}</td></tr></table><p>If this wasn't you, change your password and review your active sessions.</p>",
         escape_html(name),
         escape_html(device_name),
+        escape_html(product_name),
         escape_html(login_time)
     );
     render_auth_email("New sign-in to your account", &content)
@@ -76,13 +83,14 @@ pub async fn send_login_alert_email(
     recipient: &str,
     name: &str,
     device_name: &str,
+    product_name: &str,
     login_time: &str,
 ) -> Result<(), String> {
     let subject = "New sign-in to your Nexus account";
-    let html = render_login_alert_email(name, device_name, login_time);
+    let html = render_login_alert_email(name, device_name, product_name, login_time);
     let text = format!(
-        "Hello {}, a successful Nexus sign-in was detected.\nDevice: {}\nTime: {}\n\nIf this wasn't you, change your password and review your active sessions.",
-        name, device_name, login_time
+        "Hello {}, a successful Nexus sign-in was detected.\nDevice / browser: {}\nApp / website: {}\nTime: {}\n\nIf this wasn't you, change your password and review your active sessions.",
+        name, device_name, product_name, login_time
     );
     mailer::send_auth_email_with_text(
         config,
@@ -102,13 +110,19 @@ mod tests {
 
     #[test]
     fn auth_emails_share_branding_and_escape_dynamic_content() {
-        let alert = render_login_alert_email("<User>", "<img src=x>", "2026-12-12 10:00 UTC");
+        let alert = render_login_alert_email(
+            "<User>",
+            "Chrome on Windows",
+            "<Nexus Admin>",
+            "2026-12-12 10:00 UTC",
+        );
         let otp = render_otp_email("123456");
         let magic_link = render_magic_link_email("https://faizal.uk/auth?token=abc&next=x");
 
         assert!(alert.contains("&lt;User&gt;"));
-        assert!(alert.contains("&lt;img src=x&gt;"));
-        assert!(!alert.contains("<img src=x>"));
+        assert!(alert.contains("&lt;Nexus Admin&gt;"));
+        assert!(alert.contains("Device / browser"));
+        assert!(alert.contains("App / website"));
         assert!(otp.contains("NEXUS AUTH"));
         assert!(otp.contains("#a8ff35"));
         assert!(magic_link.contains("token=abc&amp;next=x"));
