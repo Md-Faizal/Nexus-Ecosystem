@@ -587,8 +587,6 @@ jobs:
                 "$TARGET_DIR/infra/" :"$TARGET_DIR/infra/" 2>/dev/null || true
               rsync -az --delete -e "$PEER_CMD" \
                 "$TARGET_DIR/frontend/dist/" :"$TARGET_DIR/frontend/dist/"
-              rsync -az --delete -e "$PEER_CMD" \
-                "$TARGET_DIR/public/" :"$TARGET_DIR/public/"
               $PEER_CMD "cd $TARGET_DIR && chmod +x personal-site-rust infra/scripts/*.sh 2>/dev/null || true && bash infra/scripts/seed-cluster-config.sh --merge .env && NODE_ROLE=peer docker compose up -d --no-build --force-recreate --remove-orphans && sleep 4 && curl -sf http://127.0.0.1:3002/api/maintenance-status" || echo "⚠️ Peer sync/health warning on $PEER_CMD"
             fi
           done
