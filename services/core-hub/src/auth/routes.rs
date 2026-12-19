@@ -743,7 +743,7 @@ async fn sso_login_page(
         }
     }
 
-    let dest = format!("/admin?next={}", url_encode_param(&next_url));
+    let dest = format!("/login?next={}", url_encode_param(&next_url));
     axum::response::Redirect::to(&dest).into_response()
 }
 

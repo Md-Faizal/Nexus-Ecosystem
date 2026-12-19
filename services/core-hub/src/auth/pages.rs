@@ -367,3 +367,121 @@ pub async fn device_approval_page(Query(q): Query<DeviceQuery>) -> impl IntoResp
         .replace("__CODE__", &code);
     Html(html)
 }
+
+/// Minimal centralized SSO sign-in page (GET /login?next=...)
+/// Modeled after accounts.google.com — authenticates via /api/auth/login,
+/// establishes the shared .faizal.uk SSO cookie via /api/auth/sso-session,
+/// and redirects back to the requested subdomain.
+pub async fn sso_login_form_page() -> Html<String> {
+    let html = r##"<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow, noarchive" />
+  <title>Sign in — Nexus Central Auth</title>
+  <style>__STYLES__</style>
+</head>
+<body>
+  __TRANSITION__
+  <div class="card">
+    __BRAND__
+    <h1>Sign in</h1>
+    <p id="destSubtitle" class="sub">Continue to your faizal.uk workspace</p>
+    <div id="status" class="status"></div>
+    <form id="loginForm">
+      <label for="identifier">Email or Username</label>
+      <input id="identifier" type="text" autocomplete="username" required placeholder="you@faizal.uk" />
+      <label for="password">Password</label>
+      <input id="password" type="password" autocomplete="current-password" required placeholder="Enter your password" />
+      <button type="submit" class="btn btn-primary" id="submitBtn">Sign in</button>
+    </form>
+    <a class="btn btn-secondary" href="/admin">Open Nexus Console</a>
+  </div>
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const rawNext = params.get("next") || "/admin";
+    function safeNext(url) {
+      try {
+        if (url.startsWith("/") && !url.startsWith("//")) return url;
+        const parsed = new URL(url);
+        if (parsed.protocol === "https:" && (parsed.hostname === "faizal.uk" || parsed.hostname.endsWith(".faizal.uk"))) {
+          return parsed.toString();
+        }
+      } catch (_) {}
+      return "/admin";
+    }
+    const nextUrl = safeNext(rawNext);
+    try {
+      const parsed = nextUrl.startsWith("http") ? new URL(nextUrl) : null;
+      if (parsed) {
+        document.getElementById("destSubtitle").textContent = "Continue to " + parsed.hostname;
+      }
+    } catch (_) {}
+
+    const status = document.getElementById("status");
+    const submitBtn = document.getElementById("submitBtn");
+
+    (async () => {
+      const existing = localStorage.getItem("nexus_auth_token");
+      if (!existing) return;
+      try {
+        const ssoRes = await fetch("/api/auth/sso-session", {
+          method: "POST",
+          credentials: "include",
+          headers: { "Authorization": "Bearer " + existing }
+        });
+        if (ssoRes.ok) {
+          window.location.replace(nextUrl);
+        }
+      } catch (_) {}
+    })();
+
+    document.getElementById("loginForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      status.className = "status";
+      status.textContent = "";
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Signing in…";
+      if (window.showNexusAuthLoader) window.showNexusAuthLoader();
+      try {
+        const identifier = document.getElementById("identifier").value.trim();
+        const password = document.getElementById("password").value;
+        const res = await fetch("/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ identifier, password, device_name: "Nexus Central SSO" })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success || !data.token) {
+          throw new Error(data.error || "Invalid email/username or password");
+        }
+        localStorage.setItem("nexus_auth_token", data.token);
+        const ssoRes = await fetch("/api/auth/sso-session", {
+          method: "POST",
+          credentials: "include",
+          headers: { "Authorization": "Bearer " + data.token }
+        });
+        if (!ssoRes.ok) {
+          const ssoErr = await ssoRes.json().catch(() => ({}));
+          throw new Error(ssoErr.error || "Admin privileges required for this site");
+        }
+        if (window.showNexusAuthComplete) window.showNexusAuthComplete();
+        window.location.replace(nextUrl);
+      } catch (err) {
+        const loader = document.getElementById("authLoader");
+        if (loader) loader.classList.remove("is-active");
+        status.className = "status err";
+        status.textContent = err.message || "Sign in failed";
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Sign in";
+      }
+    });
+  </script>
+</body>
+</html>"##
+        .replace("__STYLES__", SHARED_STYLES)
+        .replace("__BRAND__", &nexus_auth_brand())
+        .replace("__TRANSITION__", &nexus_auth_transition());
+    Html(html)
+}

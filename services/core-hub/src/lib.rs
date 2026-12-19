@@ -261,6 +261,7 @@ pub async fn run_server(config: AppConfig) -> Result<(), Box<dyn std::error::Err
             "/admin-assets",
             ServeDir::new(config.public_dir.join("admin-assets")),
         )
+        .route("/login", get(auth::pages::sso_login_form_page))
         .route("/admin", get(serve_admin_entry))
         .route("/admin.html", get(serve_admin_entry))
         .route("/admin/auth/verify", get(auth::pages::magic_link_page))
