@@ -140,7 +140,7 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
-    fetch('https://faizal.uk/api/auth/me', { credentials: 'include' })
+    fetch('/api/auth/me', { credentials: 'include' })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (!active || !data) return;
@@ -163,7 +163,7 @@ export default function App() {
     setQuorumError(null);
     try {
       const token = localStorage.getItem('nexus_auth_token');
-      const res = await fetch('https://faizal.uk/api/quorum/status', {
+      const res = await fetch('/api/quorum/status', {
         credentials: 'include',
         headers: token ? { Authorization: `Bearer ${token}` } : undefined,
       });
