@@ -765,7 +765,7 @@ async fn sso_logout(
         .next
         .as_deref()
         .filter(|u| is_safe_sso_redirect(u))
-        .unwrap_or("https://mail.faizal.uk/admin/")
+        .unwrap_or("/admin")
         .to_string();
 
     let dest = format!("/admin?logout=1&next={}", url_encode_param(&next_url));

@@ -309,9 +309,11 @@ export default function App() {
             }}
             className="flex items-center gap-2.5 min-w-0 pl-1"
           >
-            <span className="h-8 w-8 rounded-full bg-[#89ff00]/12 border border-[#89ff00]/35 flex items-center justify-center font-mono-code text-xs font-bold text-[#89ff00] shrink-0">
-              N
-            </span>
+            <img
+              src="/favicon.svg"
+              alt="FZ"
+              className="h-6 w-auto shrink-0 drop-shadow-[0_0_12px_rgba(137,255,0,0.28)]"
+            />
             <span className="hidden sm:flex items-center gap-2 min-w-0">
               <span className="text-sm font-semibold text-white truncate">docs.faizal.uk</span>
               <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-mono-code bg-[#89ff00]/12 text-[#89ff00] border border-[#89ff00]/25">

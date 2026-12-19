@@ -25,26 +25,23 @@ function getSafeNextUrl() {
 
 async function syncSsoCookieAndRedirect(nextUrl) {
   const token = localStorage.getItem('nexus_auth_token');
-  if (token) {
-    try {
-      const res = await fetch('/api/auth/sso-session', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-        credentials: 'include',
-      });
-      if (res.ok) {
-        window.location.href = nextUrl;
-        return;
-      }
-      // If stored token is expired/invalid, clear it so the user gets the Nexus login modal
-      if (res.status === 401) {
-        localStorage.removeItem('nexus_auth_token');
-        localStorage.removeItem('nexus_auth_user');
-        return false;
-      }
-    } catch {
-      // Fallback: still attempt redirect if network transient
+  try {
+    const res = await fetch('/api/auth/sso-session', {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      credentials: 'include',
+    });
+    if (res.ok) {
+      window.location.replace(nextUrl);
+      return true;
     }
+    if (res.status === 401 || res.status === 403) {
+      localStorage.removeItem('nexus_auth_token');
+      localStorage.removeItem('nexus_auth_user');
+      return false;
+    }
+  } catch {
+    return false;
   }
   return false;
 }
@@ -59,6 +56,11 @@ function StandaloneAdminApp() {
       localStorage.removeItem('nexus_auth_token');
       localStorage.removeItem('nexus_auth_user');
       localStorage.removeItem('faizal_admin_pin');
+      // Strip ?logout=1 immediately so refreshing after re-login does not log the user back out
+      const cleanParams = new URLSearchParams(window.location.search);
+      cleanParams.delete('logout');
+      const qs = cleanParams.toString();
+      window.history.replaceState({}, '', `${window.location.pathname}${qs ? `?${qs}` : ''}`);
       return false;
     }
     const token = localStorage.getItem('nexus_auth_token');
@@ -83,21 +85,11 @@ function StandaloneAdminApp() {
     setAuthenticated(true);
   };
 
-  const handleLogout = async () => {
-    const token = localStorage.getItem('nexus_auth_token');
-    try {
-      await fetch('/api/auth/logout', {
-        method: 'POST',
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-        credentials: 'include',
-      });
-    } catch {
-      // Ignore logout network errors
-    }
+  const handleLogout = () => {
     localStorage.removeItem('nexus_auth_token');
     localStorage.removeItem('nexus_auth_user');
     localStorage.removeItem('faizal_admin_pin');
-    setAuthenticated(false);
+    window.location.replace('/api/auth/sso-logout?next=/admin');
   };
 
   if (!authenticated) {

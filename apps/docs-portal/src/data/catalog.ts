@@ -116,7 +116,6 @@ export const LIVE_SITES: LiveSite[] = [
   { id: 'mac', name: 'MacOS Suite', url: 'https://mac.faizal.uk', pingUrl: 'https://mac.faizal.uk/health/suite', category: 'core', auth: 'App', summary: 'Web desktop + API.' },
   { id: 'mail', name: 'Stalwart Mail', url: 'https://mail.faizal.uk', pingUrl: 'https://mail.faizal.uk/health', category: 'auth', auth: 'Nexus', summary: 'WebAdmin, JMAP, DAV.' },
   { id: 'mine', name: 'Mine Service', url: 'https://mine.faizal.uk', category: 'ops', auth: 'App', summary: 'Auxiliary service.' },
-  { id: 'nexus', name: 'Nexus Hub', url: 'https://nexus.faizal.uk', category: 'auth', auth: 'Nexus', summary: 'Nexus web interface.' },
   { id: 'uca', name: 'Customer Portal', url: 'https://uca.faizal.uk', pingUrl: 'https://uca.faizal.uk/health', category: 'public', auth: 'Public', summary: 'Public ledger portal.' },
   { id: 'utkal', name: 'Utkal Chemical', url: 'https://utkal.faizal.uk', pingUrl: 'https://utkal.faizal.uk/', category: 'public', auth: 'Public', summary: 'Brand & compliance site.' },
   { id: 'erp', name: 'Zentra ERP', url: 'https://erp.faizal.uk', pingUrl: 'https://erp.faizal.uk/', category: 'core', auth: 'App', summary: 'React ERP dashboard.' },
@@ -130,7 +129,7 @@ export const BETTERSTACK_MONITORS: BetterStackMonitor[] = [
 
 export const QUICK_LINKS: QuickLink[] = [
   { name: 'Better Stack', url: 'https://uptime.betterstack.com/', group: 'Cloud', meta: 'Uptime & alerts', brand: 'betterstack' },
-  { name: 'Cloudflare', url: 'https://dash.cloudflare.com/', group: 'Cloud', meta: 'DNS, SSL, cache', brand: 'cloudflare' },
+  { name: 'Cloudflare Dashboard', url: 'https://dash.cloudflare.com/', group: 'Cloud', meta: 'DNS, SSL, cache', brand: 'cloudflare' },
   { name: 'Zero Trust Tunnels', url: 'https://one.dash.cloudflare.com/', group: 'Cloud', meta: 'Tunnels & policies', brand: 'zerotrust' },
   { name: 'MacOS-Web-and-App', url: 'https://github.com/Md-Faizal/MacOS-Web-and-App', group: 'Repositories', meta: 'Suite monorepo', brand: 'github' },
   { name: 'Nexus-Ecosystem', url: 'https://github.com/Md-Faizal/Nexus-Ecosystem', group: 'Repositories', meta: 'Auth, mesh, docs hub', brand: 'github' },
