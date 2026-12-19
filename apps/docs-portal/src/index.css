@@ -2,11 +2,48 @@
 
 :root {
   color-scheme: dark;
+  --nexus-bg: #06080b;
+  --nexus-surface: #0c1016;
+  --nexus-surface-muted: #11161f;
+  --nexus-border: rgba(255, 255, 255, 0.085);
+  --nexus-lime: #89ff00;
+  --nexus-lime-soft: rgba(137, 255, 0, 0.14);
+  --nexus-text: #f4f7fb;
+  --nexus-text-muted: #94a3b8;
 }
 
 body {
-  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family: "Inter", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background-color: var(--nexus-bg);
+  color: var(--nexus-text);
   background-image:
-    radial-gradient(ellipse 80% 50% at 50% -20%, rgba(16, 185, 129, 0.08), transparent),
-    radial-gradient(ellipse 60% 40% at 90% 10%, rgba(56, 189, 248, 0.06), transparent);
+    radial-gradient(ellipse 75% 45% at 50% -15%, rgba(137, 255, 0, 0.09), transparent),
+    radial-gradient(ellipse 55% 35% at 95% 8%, rgba(56, 189, 248, 0.05), transparent);
+  min-height: 100vh;
+}
+
+.font-mono-code {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.squircle-surface {
+  background-color: var(--nexus-surface);
+  border: 1px solid var(--nexus-border);
+  border-radius: 22px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35), 0 18px 42px -18px rgba(0, 0, 0, 0.7);
+}
+
+.floating-dock {
+  background: rgba(12, 16, 22, 0.78);
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow:
+    0 12px 36px -8px rgba(0, 0, 0, 0.75),
+    0 0 0 1px rgba(137, 255, 0, 0.06) inset;
+}
+
+::selection {
+  background-color: rgba(137, 255, 0, 0.25);
+  color: #e9ffcf;
 }

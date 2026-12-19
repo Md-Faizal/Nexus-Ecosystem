@@ -60,7 +60,14 @@ server {
         return 301 /pdf/;
     }
 
-    # React Docs Hub compiled shell CSS/JS only (no secrets/data; keeps CSS/JS reliable behind SSO)
+    # React Docs Hub compiled shell CSS/JS & favicon (no secrets/data; keeps UI reliable behind SSO)
+    location = /favicon.svg {
+        try_files $uri =404;
+        expires 7d;
+        add_header Cache-Control "public, max-age=604800";
+        add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
+    }
+
     location ~* ^/assets/.*\.(?:css|js)$ {
         try_files $uri =404;
         expires 1h;
