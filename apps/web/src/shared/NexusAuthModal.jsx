@@ -287,7 +287,7 @@ export default function NexusAuthModal({
         const data = await res.json();
         if (data && data.success) {
           localStorage.setItem('faizal_admin_pin', pinCode);
-          handleAuthSuccess(pinCode, { full_name: 'Administrator' });
+          handleAuthSuccess(data.token || null, { full_name: 'Administrator' });
         } else {
           setErrorMsg('Invalid legacy PIN.');
           setPinDigits(['', '', '', '']);

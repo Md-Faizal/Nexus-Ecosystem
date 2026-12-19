@@ -23,13 +23,17 @@ function getSafeNextUrl() {
   return null;
 }
 
+function isSignedNexusToken(t) {
+  return typeof t === 'string' && (t.startsWith('eyJ') || t.startsWith('nex_live_'));
+}
+
 async function syncSsoCookieAndRedirect(nextUrl, explicitToken) {
-  const token = explicitToken || localStorage.getItem('nexus_auth_token');
-  if (!token) return false;
+  const candidate = explicitToken || localStorage.getItem('nexus_auth_token');
+  if (!isSignedNexusToken(candidate)) return false;
   try {
     const res = await fetch('/api/auth/sso-session', {
       method: 'POST',
-      headers: { Authorization: `Bearer ${token}` },
+      headers: { Authorization: `Bearer ${candidate}` },
       credentials: 'include',
     });
     if (res.ok) {
@@ -79,15 +83,16 @@ function StandaloneAdminApp() {
   }, [authenticated, nextUrl]);
 
   const handleSuccess = async (passedToken) => {
-    if (typeof passedToken === 'string' && passedToken.trim()) {
-      localStorage.setItem('nexus_auth_token', passedToken.trim());
+    const cleanToken = isSignedNexusToken(passedToken) ? passedToken.trim() : null;
+    if (cleanToken) {
+      localStorage.setItem('nexus_auth_token', cleanToken);
     }
     if (nextUrl) {
-      const ok = await syncSsoCookieAndRedirect(nextUrl, typeof passedToken === 'string' ? passedToken.trim() : undefined);
+      const ok = await syncSsoCookieAndRedirect(nextUrl, cleanToken || undefined);
       if (!ok) setAuthenticated(false);
       return;
     }
-    setAuthenticated(true);
+    setAuthenticated(Boolean(cleanToken || localStorage.getItem('faizal_admin_pin')));
   };
 
   const handleLogout = () => {
