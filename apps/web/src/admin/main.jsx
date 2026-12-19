@@ -23,12 +23,13 @@ function getSafeNextUrl() {
   return null;
 }
 
-async function syncSsoCookieAndRedirect(nextUrl) {
-  const token = localStorage.getItem('nexus_auth_token');
+async function syncSsoCookieAndRedirect(nextUrl, explicitToken) {
+  const token = explicitToken || localStorage.getItem('nexus_auth_token');
+  if (!token) return false;
   try {
     const res = await fetch('/api/auth/sso-session', {
       method: 'POST',
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      headers: { Authorization: `Bearer ${token}` },
       credentials: 'include',
     });
     if (res.ok) {
@@ -77,9 +78,13 @@ function StandaloneAdminApp() {
     }
   }, [authenticated, nextUrl]);
 
-  const handleSuccess = async () => {
+  const handleSuccess = async (passedToken) => {
+    if (typeof passedToken === 'string' && passedToken.trim()) {
+      localStorage.setItem('nexus_auth_token', passedToken.trim());
+    }
     if (nextUrl) {
-      await syncSsoCookieAndRedirect(nextUrl);
+      const ok = await syncSsoCookieAndRedirect(nextUrl, typeof passedToken === 'string' ? passedToken.trim() : undefined);
+      if (!ok) setAuthenticated(false);
       return;
     }
     setAuthenticated(true);
