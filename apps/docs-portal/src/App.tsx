@@ -141,7 +141,24 @@ export default function App() {
   useEffect(() => {
     let active = true;
     fetch('/api/auth/me', { credentials: 'include' })
-      .then((r) => (r.ok ? r.json() : null))
+      .then((r) => {
+        if (!active) return null;
+        if (r.status === 401 || r.status === 403) {
+          const bounced = sessionStorage.getItem('nexus_docs_auth_bounce');
+          if (!bounced) {
+            sessionStorage.setItem('nexus_docs_auth_bounce', '1');
+            window.location.replace(
+              `https://faizal.uk/api/auth/sso-login?next=${encodeURIComponent(window.location.href)}`
+            );
+          }
+          return null;
+        }
+        if (r.ok) {
+          sessionStorage.removeItem('nexus_docs_auth_bounce');
+          return r.json();
+        }
+        return null;
+      })
       .then((data) => {
         if (!active || !data) return;
         const u = data.user || data.data || data;
@@ -180,10 +197,10 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (tab === 'infra' && !quorum && !quorumLoading) {
+    if (tab === 'infra' && profile && !quorum && !quorumLoading) {
       void fetchQuorum();
     }
-  }, [tab]);
+  }, [tab, profile]);
 
   const toggleAdvanced = () => {
     const next = !advanced;
@@ -310,7 +327,7 @@ export default function App() {
             className="flex items-center gap-2.5 min-w-0 pl-1"
           >
             <img
-              src="/favicon.svg"
+              src="/favicon.svg?v=fz"
               alt="FZ"
               className="h-6 w-auto shrink-0 drop-shadow-[0_0_12px_rgba(137,255,0,0.28)]"
             />
