@@ -51,6 +51,36 @@ async function syncSsoCookieAndRedirect(nextUrl, explicitToken) {
   return false;
 }
 
+function getProductNameForNext(nextUrl) {
+  if (!nextUrl) return 'Nexus Admin Console';
+  try {
+    const parsed = nextUrl.startsWith('http') ? new URL(nextUrl) : null;
+    const host = parsed ? parsed.hostname.toLowerCase() : '';
+    const known = {
+      'mail.faizal.uk': 'Stalwart Mail',
+      'docs.faizal.uk': 'Nexus Docs Hub',
+      'mac.faizal.uk': 'MacOS Business Suite',
+      'erp.faizal.uk': 'Zentra ERP',
+      'uca.faizal.uk': 'Customer Portal',
+      'utkal.faizal.uk': 'Utkal Chemical',
+      'cockpit.faizal.uk': 'Server Cockpit',
+    };
+    if (known[host]) return known[host];
+    if (host.endsWith('.faizal.uk')) {
+      const sub = host.slice(0, -'.faizal.uk'.length);
+      const titled = sub
+        .split(/[-_.]/)
+        .filter(Boolean)
+        .map((p) => p.charAt(0).toUpperCase() + p.slice(1))
+        .join(' ');
+      if (titled) return `Nexus ${titled}`;
+    }
+  } catch {
+    // ignore
+  }
+  return 'Nexus Admin Console';
+}
+
 function StandaloneAdminApp() {
   const nextUrl = getSafeNextUrl();
   const isLogout = new URLSearchParams(window.location.search).get('logout') === '1';
@@ -107,7 +137,7 @@ function StandaloneAdminApp() {
       <div className="min-h-screen bg-[#050507] text-white flex flex-col items-center justify-center p-4 relative overflow-hidden font-sans">
         <PasscodeModal
           isOpen={true}
-          productName="Nexus Admin Console"
+          productName={getProductNameForNext(nextUrl)}
           onClose={() => {
             window.location.href = '/';
           }}

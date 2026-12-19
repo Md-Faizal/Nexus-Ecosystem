@@ -70,21 +70,95 @@ fn describe_user_agent(user_agent: Option<&str>, platform_version: Option<&str>)
     }
 }
 
+fn friendly_product_from_host(host: &str) -> Option<String> {
+    let h = host.trim().to_ascii_lowercase();
+    if h.is_empty() || h == "faizal.uk" || h == "www.faizal.uk" {
+        return None;
+    }
+    let known = match h.as_str() {
+        "mail.faizal.uk" => Some("Stalwart Mail"),
+        "docs.faizal.uk" => Some("Nexus Docs Hub"),
+        "mac.faizal.uk" => Some("MacOS Business Suite"),
+        "erp.faizal.uk" => Some("Zentra ERP"),
+        "uca.faizal.uk" => Some("Customer Portal"),
+        "utkal.faizal.uk" => Some("Utkal Chemical"),
+        "cockpit.faizal.uk" => Some("Server Cockpit"),
+        _ => None,
+    };
+    if let Some(name) = known {
+        return Some(name.to_string());
+    }
+    if let Some(sub) = h.strip_suffix(".faizal.uk") {
+        let titled = sub
+            .split(|c: char| c == '-' || c == '_' || c == '.')
+            .filter(|part| !part.is_empty())
+            .map(|part| {
+                let mut chars = part.chars();
+                match chars.next() {
+                    Some(first) => format!("{}{}", first.to_ascii_uppercase(), chars.as_str()),
+                    None => String::new(),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        if !titled.is_empty() {
+            return Some(format!("Nexus {}", titled));
+        }
+    }
+    None
+}
+
+fn percent_decode_simple(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(h), Some(l)) = (
+                (bytes[i + 1] as char).to_digit(16),
+                (bytes[i + 2] as char).to_digit(16),
+            ) {
+                out.push(((h << 4) | l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        if bytes[i] == b'+' {
+            out.push(b' ');
+        } else {
+            out.push(bytes[i]);
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
 fn describe_client_product(headers: &HeaderMap, legacy_device_name: Option<&str>) -> String {
+    // 1. Dynamically resolve SSO target from Referer/Origin `next=` query parameter or host
     if let Some(referer) = headers
         .get(axum::http::header::REFERER)
         .or_else(|| headers.get(axum::http::header::ORIGIN))
         .and_then(|value| value.to_str().ok())
     {
         if let Ok(uri) = referer.parse::<Uri>() {
-            let is_mail_target = uri
-                .host()
-                .is_some_and(|host| host.eq_ignore_ascii_case("mail.faizal.uk"))
-                || uri
-                    .query()
-                    .is_some_and(|query| query.contains("mail.faizal.uk"));
-            if is_mail_target {
-                return "Stalwart Mail".to_string();
+            if let Some(query) = uri.query() {
+                for pair in query.split('&') {
+                    if let Some(raw_next) = pair.strip_prefix("next=") {
+                        let decoded = percent_decode_simple(raw_next);
+                        if let Ok(next_uri) = decoded.parse::<Uri>() {
+                            if let Some(host) = next_uri.host() {
+                                if let Some(name) = friendly_product_from_host(host) {
+                                    return name;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(host) = uri.host() {
+                if let Some(name) = friendly_product_from_host(host) {
+                    return name;
+                }
             }
         }
     }
