@@ -7,7 +7,6 @@
   --nexus-surface-muted: #11161f;
   --nexus-border: rgba(255, 255, 255, 0.085);
   --nexus-lime: #89ff00;
-  --nexus-lime-soft: rgba(137, 255, 0, 0.14);
   --nexus-text: #f4f7fb;
   --nexus-text-muted: #94a3b8;
 }
@@ -17,8 +16,8 @@ body {
   background-color: var(--nexus-bg);
   color: var(--nexus-text);
   background-image:
-    radial-gradient(ellipse 75% 45% at 50% -15%, rgba(137, 255, 0, 0.09), transparent),
-    radial-gradient(ellipse 55% 35% at 95% 8%, rgba(56, 189, 248, 0.05), transparent);
+    radial-gradient(ellipse 75% 45% at 50% -15%, rgba(137, 255, 0, 0.085), transparent),
+    radial-gradient(ellipse 50% 32% at 95% 8%, rgba(56, 189, 248, 0.045), transparent);
   min-height: 100vh;
 }
 
@@ -35,12 +34,37 @@ body {
 
 .floating-dock {
   background: rgba(12, 16, 22, 0.78);
-  backdrop-filter: blur(22px) saturate(160%);
-  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  backdrop-filter: blur(22px) saturate(165%);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
   border: 1px solid rgba(255, 255, 255, 0.11);
   box-shadow:
     0 12px 36px -8px rgba(0, 0, 0, 0.75),
     0 0 0 1px rgba(137, 255, 0, 0.06) inset;
+}
+
+.page-in {
+  animation: portalPageIn 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.content-in {
+  animation: portalContentIn 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes portalPageIn {
+  from { opacity: 0; transform: translateY(10px) scale(0.992); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes portalContentIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-in,
+  .content-in {
+    animation: none;
+  }
 }
 
 ::selection {
