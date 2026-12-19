@@ -1,12 +1,26 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
+  color-scheme: light;
+  --nexus-bg: #f4f6f8;
+  --nexus-surface: #ffffff;
+  --nexus-border: rgba(15, 23, 42, 0.09);
+  --nexus-dock-bg: rgba(255, 255, 255, 0.78);
+  --nexus-dock-border: rgba(15, 23, 42, 0.11);
+  --nexus-lime: #89ff00;
+  --nexus-text: #0f172a;
+  --nexus-text-muted: #64748b;
+}
+
+.dark {
   color-scheme: dark;
   --nexus-bg: #06080b;
   --nexus-surface: #0c1016;
-  --nexus-surface-muted: #11161f;
   --nexus-border: rgba(255, 255, 255, 0.085);
-  --nexus-lime: #89ff00;
+  --nexus-dock-bg: rgba(12, 16, 22, 0.78);
+  --nexus-dock-border: rgba(255, 255, 255, 0.11);
   --nexus-text: #f4f7fb;
   --nexus-text-muted: #94a3b8;
 }
@@ -16,9 +30,16 @@ body {
   background-color: var(--nexus-bg);
   color: var(--nexus-text);
   background-image:
+    radial-gradient(ellipse 75% 45% at 50% -15%, rgba(137, 255, 0, 0.12), transparent),
+    radial-gradient(ellipse 50% 32% at 95% 8%, rgba(56, 189, 248, 0.06), transparent);
+  min-height: 100vh;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.dark body {
+  background-image:
     radial-gradient(ellipse 75% 45% at 50% -15%, rgba(137, 255, 0, 0.085), transparent),
     radial-gradient(ellipse 50% 32% at 95% 8%, rgba(56, 189, 248, 0.045), transparent);
-  min-height: 100vh;
 }
 
 .font-mono-code {
@@ -29,17 +50,89 @@ body {
   background-color: var(--nexus-surface);
   border: 1px solid var(--nexus-border);
   border-radius: 22px;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04), 0 14px 34px -16px rgba(15, 23, 42, 0.08);
+  transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.dark .squircle-surface {
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35), 0 18px 42px -18px rgba(0, 0, 0, 0.7);
 }
 
 .floating-dock {
-  background: rgba(12, 16, 22, 0.78);
+  background: var(--nexus-dock-bg);
   backdrop-filter: blur(22px) saturate(165%);
   -webkit-backdrop-filter: blur(22px) saturate(165%);
-  border: 1px solid rgba(255, 255, 255, 0.11);
+  border: 1px solid var(--nexus-dock-border);
+  box-shadow: 0 12px 32px -10px rgba(15, 23, 42, 0.16);
+}
+
+.dark .floating-dock {
   box-shadow:
     0 12px 36px -8px rgba(0, 0, 0, 0.75),
     0 0 0 1px rgba(137, 255, 0, 0.06) inset;
+}
+
+/* Light mode text/surface harmonization for Tailwind slate/white utilities inside dark-first cards */
+:root:not(.dark) .text-white {
+  color: #0f172a;
+}
+:root:not(.dark) .text-slate-100 {
+  color: #0f172a;
+}
+:root:not(.dark) .text-slate-200 {
+  color: #1e293b;
+}
+:root:not(.dark) .text-slate-300 {
+  color: #334155;
+}
+:root:not(.dark) .text-slate-400 {
+  color: #475569;
+}
+:root:not(.dark) .text-slate-500 {
+  color: #64748b;
+}
+:root:not(.dark) .text-slate-600 {
+  color: #94a3b8;
+}
+:root:not(.dark) .text-\[\#89ff00\] {
+  color: #3f7d00;
+}
+:root:not(.dark) .border-white\/\[0\.06\],
+:root:not(.dark) .border-white\/\[0\.07\],
+:root:not(.dark) .border-white\/\[0\.08\],
+:root:not(.dark) .border-white\/\[0\.09\],
+:root:not(.dark) .border-white\/\[0\.1\],
+:root:not(.dark) .border-white\/10 {
+  border-color: rgba(15, 23, 42, 0.1);
+}
+:root:not(.dark) .divide-white\/\[0\.05\] > :not(:first-child),
+:root:not(.dark) .divide-white\/\[0\.06\] > :not(:first-child) {
+  border-color: rgba(15, 23, 42, 0.08);
+}
+:root:not(.dark) .bg-white\/\[0\.02\],
+:root:not(.dark) .bg-white\/\[0\.03\],
+:root:not(.dark) .bg-white\/\[0\.04\],
+:root:not(.dark) .bg-white\/\[0\.05\],
+:root:not(.dark) .bg-white\/\[0\.06\],
+:root:not(.dark) .bg-black\/35,
+:root:not(.dark) .bg-black\/40,
+:root:not(.dark) .bg-black\/50 {
+  background-color: rgba(15, 23, 42, 0.045);
+}
+:root:not(.dark) .hover\:bg-white\/\[0\.03\]:hover,
+:root:not(.dark) .hover\:bg-white\/\[0\.06\]:hover,
+:root:not(.dark) .hover\:bg-white\/\[0\.08\]:hover,
+:root:not(.dark) .hover\:bg-white\/\[0\.1\]:hover {
+  background-color: rgba(15, 23, 42, 0.07);
+}
+:root:not(.dark) .bg-slate-900 {
+  background-color: #f8fafc;
+}
+:root:not(.dark) .text-rose-300 {
+  color: #be123c;
+}
+:root:not(.dark) .text-sky-300 {
+  color: #0369a1;
 }
 
 .page-in {
@@ -69,5 +162,8 @@ body {
 
 ::selection {
   background-color: rgba(137, 255, 0, 0.25);
+  color: #1a2e05;
+}
+.dark ::selection {
   color: #e9ffcf;
 }

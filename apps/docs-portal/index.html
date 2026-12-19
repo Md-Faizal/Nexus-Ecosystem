@@ -7,8 +7,18 @@
     <meta name="theme-color" content="#06080b" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=fz" />
     <title>Nexus Docs Hub — faizal.uk</title>
+    <script>
+      (function () {
+        try {
+          var mode = localStorage.getItem('nexus_docs_theme') || 'system';
+          var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          var isDark = mode === 'dark' || (mode === 'system' && prefersDark);
+          document.documentElement.classList.toggle('dark', isDark);
+        } catch (e) {}
+      })();
+    </script>
   </head>
-  <body class="bg-[#06080b] text-slate-100 antialiased">
+  <body class="antialiased">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

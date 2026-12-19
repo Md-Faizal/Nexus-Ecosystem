@@ -15,12 +15,15 @@ import {
   HardDrive,
   Lock,
   LogOut,
+  Monitor,
+  Moon,
   Radio,
   RefreshCw,
   Search,
   Server,
   Settings2,
   SlidersHorizontal,
+  Sun,
   User,
 } from 'lucide-react';
 import {
@@ -37,6 +40,7 @@ import { AnimatedSegmentedSlider } from './components/AnimatedSegmentedSlider';
 import { BetterStackLogo, CloudflareLogo, GitHubLogo } from './components/BrandLogos';
 
 type Tab = 'docs' | 'sites' | 'infra' | 'links' | 'agent';
+type ThemeMode = 'system' | 'light' | 'dark';
 type PingState = { status: 'idle' | 'pinging' | 'up' | 'error'; ms?: number };
 
 interface AuthProfile {
@@ -100,6 +104,41 @@ export default function App() {
       return false;
     }
   });
+  const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
+    try {
+      const saved = localStorage.getItem('nexus_docs_theme');
+      if (saved === 'light' || saved === 'dark' || saved === 'system') return saved;
+    } catch {
+      // ignore
+    }
+    return 'system';
+  });
+
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const apply = () => {
+      const isDark = themeMode === 'dark' || (themeMode === 'system' && mq.matches);
+      document.documentElement.classList.toggle('dark', isDark);
+    };
+    apply();
+    try {
+      localStorage.setItem('nexus_docs_theme', themeMode);
+    } catch {
+      // ignore
+    }
+    if (themeMode === 'system') {
+      mq.addEventListener('change', apply);
+      return () => mq.removeEventListener('change', apply);
+    }
+    return undefined;
+  }, [themeMode]);
+
+  const cycleTheme = () => {
+    const order: ThemeMode[] = ['system', 'light', 'dark'];
+    setThemeMode((prev) => order[(order.indexOf(prev) + 1) % order.length]);
+  };
+
+  const ThemeIcon = themeMode === 'light' ? Sun : themeMode === 'dark' ? Moon : Monitor;
   const [pings, setPings] = useState<Record<string, PingState>>({});
   const [copiedPrompt, setCopiedPrompt] = useState(false);
 
@@ -892,6 +931,17 @@ export default function App() {
           />
 
           <div className="mx-1 h-5 w-px bg-white/10" />
+
+          <button
+            type="button"
+            onClick={cycleTheme}
+            title={`Theme: ${themeMode} (click to switch)`}
+            aria-label={`Theme: ${themeMode}`}
+            className="flex items-center gap-1 rounded-full px-2.5 py-2 text-xs font-medium text-slate-400 hover:bg-white/[0.08] hover:text-white transition"
+          >
+            <ThemeIcon className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline capitalize">{themeMode}</span>
+          </button>
 
           <button
             type="button"
