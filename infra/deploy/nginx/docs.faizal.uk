@@ -1,0 +1,79 @@
+# docs.faizal.uk — Central Nexus Docs & Infrastructure Hub
+# Owned by: Md-Faizal/Nexus-Ecosystem (infra/deploy/nginx/docs.faizal.uk)
+# Protected end-to-end by Nexus Central Auth (same pattern as mail.faizal.uk).
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name docs.faizal.uk;
+
+    root /home/ubuntu/MacOS-Production/apps/docs-portal/dist;
+    index index.html;
+
+    # Prevent search engine indexing
+    add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
+    add_header X-Content-Type-Options "nosniff" always;
+
+    location = /_nexus_auth {
+        internal;
+        proxy_pass http://127.0.0.1:3002/api/auth/verify-admin;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header Authorization "";
+        proxy_set_header Cookie $http_cookie;
+        proxy_set_header X-Original-URI $request_uri;
+    }
+
+    location @nexus_login {
+        return 302 https://faizal.uk/api/auth/sso-login?next=https://docs.faizal.uk$request_uri;
+    }
+
+    # MacOS Business Suite Engineering Handbook (published by MacOS-Web-and-App)
+    location ^~ /macos/ {
+        auth_request /_nexus_auth;
+        error_page 401 403 = @nexus_login;
+        alias /home/ubuntu/MacOS-Production/docs/handbook/site/;
+        index index.html;
+        try_files $uri $uri/ $uri.html /macos/index.html;
+        add_header Cache-Control "private, max-age=3600";
+        add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
+        add_header X-Content-Type-Options "nosniff" always;
+    }
+
+    location = /macos {
+        return 301 /macos/;
+    }
+
+    # Generated PDF handbook & volumes (published by MacOS-Web-and-App)
+    location ^~ /pdf/ {
+        auth_request /_nexus_auth;
+        error_page 401 403 = @nexus_login;
+        alias /home/ubuntu/MacOS-Production/artifacts/documentation/;
+        autoindex on;
+        expires 1h;
+        add_header Cache-Control "private, max-age=3600";
+        add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
+        add_header X-Content-Type-Options "nosniff" always;
+    }
+
+    location = /pdf {
+        return 301 /pdf/;
+    }
+
+    # React Docs Hub SPA (published by Nexus-Ecosystem apps/docs-portal)
+    location / {
+        auth_request /_nexus_auth;
+        error_page 401 403 = @nexus_login;
+        try_files $uri $uri/ /index.html;
+    }
+
+    location ~* \.(?:css|js|json|png|jpg|jpeg|svg|webp|woff2?)$ {
+        auth_request /_nexus_auth;
+        error_page 401 403 = @nexus_login;
+        try_files $uri =404;
+        expires 1h;
+        add_header Cache-Control "private, max-age=3600";
+        add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
+        add_header X-Content-Type-Options "nosniff" always;
+    }
+}

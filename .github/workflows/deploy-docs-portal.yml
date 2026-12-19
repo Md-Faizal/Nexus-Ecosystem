@@ -1,0 +1,149 @@
+name: Deploy Docs Portal (docs.faizal.uk)
+
+on:
+  push:
+    branches: [master, main]
+    paths:
+      - 'apps/docs-portal/**'
+      - 'infra/deploy/nginx/docs.faizal.uk'
+      - '.github/workflows/deploy-docs-portal.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-docs-portal
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Nexus Docs Hub
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install, Typecheck & Build
+        run: |
+          npm --prefix apps/docs-portal install
+          npm --prefix apps/docs-portal run lint
+          npm --prefix apps/docs-portal run build
+          test -s apps/docs-portal/dist/index.html
+
+      - name: Upload dist + nginx vhost
+        uses: actions/upload-artifact@v4
+        with:
+          name: docs-portal-dist
+          path: |
+            apps/docs-portal/dist/
+            infra/deploy/nginx/docs.faizal.uk
+          retention-days: 7
+
+  deploy:
+    name: Deploy to my-mac & cos
+    needs: [build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: docs-portal-dist
+          path: .
+
+      - name: Configure SSH
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_KEY: ${{ secrets.SSH_KEY }}
+          SSH_HOST_VM2: ${{ secrets.SSH_HOST_VM2 }}
+          SSH_USER_VM2: ${{ secrets.SSH_USER_VM2 }}
+          SSH_KEY_VM2: ${{ secrets.SSH_KEY_VM2 }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          if echo "$SSH_KEY" | grep -q "^LS0t"; then
+            echo "$SSH_KEY" | base64 -d > ~/.ssh/deploy_key
+          elif echo "$SSH_KEY" | grep -q "BEGIN"; then
+            echo "$SSH_KEY" | tr -d '\r' > ~/.ssh/deploy_key
+          else
+            echo "$SSH_KEY" | base64 -d > ~/.ssh/deploy_key 2>/dev/null || echo "$SSH_KEY" > ~/.ssh/deploy_key
+          fi
+          chmod 600 ~/.ssh/deploy_key
+
+          if [ -n "$SSH_KEY_VM2" ]; then
+            if echo "$SSH_KEY_VM2" | grep -q "^LS0t"; then
+              echo "$SSH_KEY_VM2" | base64 -d > ~/.ssh/deploy_key_vm2
+            elif echo "$SSH_KEY_VM2" | grep -q "BEGIN"; then
+              echo "$SSH_KEY_VM2" | tr -d '\r' > ~/.ssh/deploy_key_vm2
+            else
+              echo "$SSH_KEY_VM2" | base64 -d > ~/.ssh/deploy_key_vm2 2>/dev/null || echo "$SSH_KEY_VM2" > ~/.ssh/deploy_key_vm2
+            fi
+          else
+            cp ~/.ssh/deploy_key ~/.ssh/deploy_key_vm2
+          fi
+          chmod 600 ~/.ssh/deploy_key_vm2
+
+          SSH_HOST_VM2="${SSH_HOST_VM2:-129.154.32.125}"
+          VM2_USER="${SSH_USER_VM2:-ubuntu}"
+
+          cat <<SSHEOF > ~/.ssh/config
+          Host production
+            HostName $SSH_HOST
+            User $SSH_USER
+            IdentityFile ~/.ssh/deploy_key
+            Port 22
+            StrictHostKeyChecking no
+            UserKnownHostsFile /dev/null
+            PubkeyAcceptedKeyTypes +ssh-rsa,rsa-sha2-256,rsa-sha2-512
+            HostkeyAlgorithms +ssh-rsa,rsa-sha2-256,rsa-sha2-512
+            ServerAliveInterval 30
+            ServerAliveCountMax 3
+
+          Host vm2
+            HostName $SSH_HOST_VM2
+            User $VM2_USER
+            IdentityFile ~/.ssh/deploy_key_vm2
+            Port 22
+            StrictHostKeyChecking no
+            UserKnownHostsFile /dev/null
+            PubkeyAcceptedKeyTypes +ssh-rsa,rsa-sha2-256,rsa-sha2-512
+            HostkeyAlgorithms +ssh-rsa,rsa-sha2-256,rsa-sha2-512
+            ServerAliveInterval 30
+            ServerAliveCountMax 3
+          SSHEOF
+          chmod 600 ~/.ssh/config
+
+      - name: Rsync docs portal & reload Nginx
+        env:
+          SSH_HOST_VM2: ${{ secrets.SSH_HOST_VM2 }}
+        run: |
+          TARGET_DIR="/home/ubuntu/MacOS-Production"
+
+          deploy_to() {
+            local host="$1"
+            echo "Deploying apps/docs-portal to $host..."
+            ssh "$host" "
+              sudo mkdir -p $TARGET_DIR/apps/docs-portal/dist $TARGET_DIR/docs/handbook/site $TARGET_DIR/artifacts/documentation
+              sudo chown -R \$(id -u):\$(id -g) $TARGET_DIR/apps/docs-portal/dist
+            "
+            rsync -avz --delete --no-owner --no-group --omit-dir-times \
+              apps/docs-portal/dist/ "$host:$TARGET_DIR/apps/docs-portal/dist/"
+            scp infra/deploy/nginx/docs.faizal.uk "$host:/tmp/docs.faizal.uk"
+            ssh "$host" "
+              sudo cp /tmp/docs.faizal.uk /etc/nginx/sites-available/docs.faizal.uk
+              sudo ln -sf /etc/nginx/sites-available/docs.faizal.uk /etc/nginx/sites-enabled/docs.faizal.uk
+              sudo rm -f /tmp/docs.faizal.uk
+              sudo nginx -t && sudo systemctl reload nginx
+            "
+            echo "Deployed docs portal to $host."
+          }
+
+          deploy_to production
+          if [ -n "$SSH_HOST_VM2" ]; then
+            deploy_to vm2
+          fi
