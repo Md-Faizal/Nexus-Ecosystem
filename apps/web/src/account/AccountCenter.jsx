@@ -456,13 +456,16 @@ export default function AccountCenter() {
 
   if (signedOut) {
     return (
-      <NexusAuthModal
-        isOpen
-        fullPage
-        productName="Nexus Account"
-        onClose={() => window.location.assign('/')}
-        onSuccess={loadAccount}
-      />
+      <div className="nexus-account-root relative min-h-screen">
+        <DynamicHalftoneBackground />
+        <NexusAuthModal
+          isOpen
+          fullPage
+          productName="Nexus Account"
+          onClose={() => window.location.assign('/')}
+          onSuccess={loadAccount}
+        />
+      </div>
     );
   }
 

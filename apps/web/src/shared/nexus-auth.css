@@ -45,9 +45,7 @@
   place-items: center;
   overflow-y: auto;
   padding: 24px;
-  background:
-    radial-gradient(ellipse at 50% 20%, rgba(85,255,0,.045), transparent 28rem),
-    var(--auth-bg);
+  background: transparent;
 }
 
 .nexus-auth-dialog--page {
