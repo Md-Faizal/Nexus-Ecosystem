@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
-  ArrowLeft,
   BookOpen,
   Bot,
   Check,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Cloud,
   Copy,
@@ -591,7 +591,7 @@ export default function App() {
                 }
               }}
               placeholder="Search docs, PDFs, sites, links... (Ctrl+K)"
-              className="w-full pl-8 pr-8 py-1.5 text-xs rounded-full bg-white/[0.05] border border-white/[0.08] text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-[#89ff00]/45 transition"
+              className="liquid-glass-pill w-full pl-8 pr-8 py-1.5 text-xs rounded-full text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-[#89ff00]/50"
             />
             {query && (
               <button
@@ -611,7 +611,7 @@ export default function App() {
             )}
 
             {searchOpen && q.length > 0 && (
-              <div className="absolute left-0 right-0 mt-2.5 squircle-surface p-1.5 z-50 content-in max-h-80 overflow-y-auto no-scrollbar">
+              <div className="absolute left-0 right-0 mt-2.5 liquid-glass-panel p-1.5 z-50 content-in max-h-80 overflow-y-auto no-scrollbar">
                 {searchResults.length === 0 ? (
                   <div className="px-3 py-4 text-center text-xs text-slate-500">
                     No matches for "{query}"
@@ -651,7 +651,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setProfileOpen((v) => !v)}
-              className="flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full bg-white/[0.04] border border-white/[0.08] hover:border-[#89ff00]/35 transition"
+              className="liquid-glass-pill flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full"
             >
               <span className="h-6 w-6 rounded-full bg-[#89ff00]/15 border border-[#89ff00]/35 flex items-center justify-center text-[10px] font-mono-code font-bold text-[#89ff00]">
                 {initials}
@@ -663,7 +663,7 @@ export default function App() {
             </button>
 
             {profileOpen && (
-              <div className="absolute right-0 mt-2.5 w-64 squircle-surface p-2 z-50 content-in">
+              <div className="absolute right-0 mt-2.5 w-64 liquid-glass-panel p-2 z-50 content-in">
                 <div className="px-3 py-2 border-b border-white/[0.08] flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <div className="text-xs font-semibold text-white truncate">{profile?.name || 'Nexus Admin'}</div>
@@ -677,7 +677,7 @@ export default function App() {
                     rel="noreferrer"
                     title="Open Nexus Account"
                     aria-label="Open Nexus Account"
-                    className="h-7 w-7 rounded-full bg-white/[0.05] border border-white/[0.1] hover:border-[#89ff00]/45 hover:text-[#89ff00] flex items-center justify-center text-slate-300 shrink-0 transition"
+                    className="liquid-glass-circle h-7 w-7 text-slate-200 hover:text-[#89ff00] shrink-0"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
                   </a>
@@ -785,10 +785,14 @@ export default function App() {
             <button
               type="button"
               onClick={() => setSelectedDocId(null)}
-              className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-white transition"
+              aria-label="Back to all docs"
+              title="All docs"
+              className="inline-flex items-center gap-2 text-xs font-medium text-slate-300 hover:text-white transition group"
             >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              All docs
+              <span className="liquid-glass-circle h-9 w-9 text-white group-hover:text-[#89ff00]">
+                <ChevronLeft className="w-4 h-4 -ml-0.5" />
+              </span>
+              <span>All docs</span>
             </button>
 
             <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
@@ -899,7 +903,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={pingAll}
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs bg-white/[0.04] border border-white/[0.1] hover:border-[#89ff00]/40 text-slate-200 transition"
+                className="liquid-glass-pill inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium text-slate-200"
               >
                 <Radio className="w-3.5 h-3.5 text-[#89ff00]" />
                 Ping All
@@ -1067,7 +1071,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => void fetchQuorum()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs bg-white/[0.04] border border-white/[0.1] hover:border-[#89ff00]/40 text-slate-200 transition"
+                  className="liquid-glass-pill inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium text-slate-200"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 text-[#89ff00] ${quorumLoading ? 'animate-spin' : ''}`} />
                   Refresh

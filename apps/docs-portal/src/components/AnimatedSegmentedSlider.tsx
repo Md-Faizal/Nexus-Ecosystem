@@ -117,7 +117,7 @@ export function AnimatedSegmentedSlider<T extends string>({
             transform: `translateX(${activeLeft}px)`,
             width: indicator.width,
           }}
-          className={`pointer-events-none absolute top-0 bottom-0 left-0 rounded-full bg-[#89ff00] shadow-[0_0_20px_-4px_rgba(137,255,0,0.65)] ${
+          className={`pointer-events-none absolute top-0 bottom-0 left-0 rounded-full liquid-glass-active ${
             dragging ? 'transition-none cursor-grabbing' : 'transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]'
           }`}
         />

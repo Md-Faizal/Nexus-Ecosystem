@@ -96,6 +96,143 @@ body {
     0 18px 44px -10px rgba(0, 0, 0, 0.85);
 }
 
+/* Beveled liquid-glass capsule for search bar, profile chip, and action pills */
+.liquid-glass-pill {
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.86) 0%,
+    rgba(241, 245, 249, 0.72) 55%,
+    rgba(255, 255, 255, 0.82) 100%
+  );
+  backdrop-filter: blur(20px) saturate(170%);
+  -webkit-backdrop-filter: blur(20px) saturate(170%);
+  border: 1px solid rgba(15, 23, 42, 0.13);
+  box-shadow:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.92),
+    inset -1px -1px 0 rgba(15, 23, 42, 0.07),
+    0 2px 6px -2px rgba(15, 23, 42, 0.1);
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, background 0.18s ease, transform 0.15s ease;
+}
+
+.liquid-glass-pill:hover {
+  border-color: rgba(15, 23, 42, 0.22);
+}
+
+.dark .liquid-glass-pill {
+  background: linear-gradient(
+    145deg,
+    rgba(46, 50, 58, 0.68) 0%,
+    rgba(24, 27, 34, 0.68) 55%,
+    rgba(36, 40, 48, 0.72) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.22),
+    inset -1px -1px 0 rgba(255, 255, 255, 0.06),
+    inset 0 6px 14px -10px rgba(255, 255, 255, 0.15),
+    0 4px 12px -4px rgba(0, 0, 0, 0.55);
+}
+
+.dark .liquid-glass-pill:hover {
+  border-color: rgba(137, 255, 0, 0.32);
+}
+
+/* Circular beveled liquid-glass icon/back button (matches user reference) */
+.liquid-glass-circle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.9) 0%,
+    rgba(241, 245, 249, 0.76) 55%,
+    rgba(255, 255, 255, 0.85) 100%
+  );
+  backdrop-filter: blur(22px) saturate(175%);
+  -webkit-backdrop-filter: blur(22px) saturate(175%);
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  box-shadow:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.95),
+    inset -1px -1px 0 rgba(15, 23, 42, 0.08),
+    0 2px 8px -2px rgba(15, 23, 42, 0.12);
+  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.liquid-glass-circle:hover {
+  transform: scale(1.04);
+  border-color: rgba(15, 23, 42, 0.24);
+}
+
+.liquid-glass-circle:active {
+  transform: scale(0.96);
+}
+
+.dark .liquid-glass-circle {
+  background: linear-gradient(
+    145deg,
+    rgba(50, 54, 62, 0.84) 0%,
+    rgba(26, 29, 36, 0.82) 55%,
+    rgba(38, 42, 50, 0.86) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.17);
+  box-shadow:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.28),
+    inset -1px -1px 0 rgba(255, 255, 255, 0.07),
+    inset 0 6px 14px -10px rgba(255, 255, 255, 0.2),
+    0 4px 14px -4px rgba(0, 0, 0, 0.65);
+}
+
+.dark .liquid-glass-circle:hover {
+  border-color: rgba(137, 255, 0, 0.4);
+}
+
+/* Raised beveled lime indicator pill inside bottom dock */
+.liquid-glass-active {
+  background: linear-gradient(
+    145deg,
+    rgba(162, 255, 48, 0.96) 0%,
+    rgba(137, 255, 0, 0.92) 55%,
+    rgba(122, 235, 0, 0.95) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  box-shadow:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.65),
+    inset -1px -1px 0 rgba(0, 0, 0, 0.14),
+    0 0 22px -4px rgba(137, 255, 0, 0.6),
+    0 4px 12px -4px rgba(0, 0, 0, 0.45);
+}
+
+/* Raised beveled dropdown surface (search & profile popovers) */
+.liquid-glass-panel {
+  background: linear-gradient(
+    150deg,
+    rgba(255, 255, 255, 0.93) 0%,
+    rgba(244, 247, 251, 0.88) 100%
+  );
+  backdrop-filter: blur(30px) saturate(185%);
+  -webkit-backdrop-filter: blur(30px) saturate(185%);
+  border: 1px solid rgba(15, 23, 42, 0.13);
+  border-radius: 22px;
+  box-shadow:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.96),
+    inset -1px -1px 0 rgba(15, 23, 42, 0.06),
+    0 20px 44px -14px rgba(15, 23, 42, 0.22);
+}
+
+.dark .liquid-glass-panel {
+  background: linear-gradient(
+    150deg,
+    rgba(36, 40, 48, 0.88) 0%,
+    rgba(16, 19, 25, 0.9) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  box-shadow:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.22),
+    inset -1px -1px 0 rgba(255, 255, 255, 0.06),
+    0 24px 52px -14px rgba(0, 0, 0, 0.85);
+}
+
 /* Light mode text/surface harmonization */
 :root:not(.dark) .text-white { color: #0f172a; }
 :root:not(.dark) .text-slate-100 { color: #0f172a; }
