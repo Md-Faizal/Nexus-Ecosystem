@@ -54,22 +54,22 @@ body {
     0 18px 42px -18px rgba(0, 0, 0, 0.78);
 }
 
-/* Frosted liquid-glass beveled docks with subtle theme-specific tint & angular specular highlight */
+/* Frosted neutral liquid-glass beveled docks with crisp angular specular highlight */
 .floating-dock {
   background:
     linear-gradient(
       140deg,
-      rgba(255, 255, 255, 0.9) 0%,
-      rgba(244, 248, 240, 0.82) 52%,
-      rgba(255, 255, 255, 0.88) 100%
+      rgba(255, 255, 255, 0.92) 0%,
+      rgba(246, 248, 251, 0.84) 52%,
+      rgba(255, 255, 255, 0.9) 100%
     );
   backdrop-filter: blur(30px) saturate(185%);
   -webkit-backdrop-filter: blur(30px) saturate(185%);
   border: 1px solid rgba(15, 23, 42, 0.12);
   box-shadow:
-    inset 1px 1px 0 rgba(255, 255, 255, 0.96),
-    inset -1px -1px 0 rgba(63, 125, 0, 0.08),
-    inset 0 8px 18px -12px rgba(255, 255, 255, 0.88),
+    inset 1px 1px 0 rgba(255, 255, 255, 0.98),
+    inset -1px -1px 0 rgba(15, 23, 42, 0.06),
+    inset 0 8px 18px -12px rgba(255, 255, 255, 0.9),
     0 1px 2px rgba(15, 23, 42, 0.06),
     0 16px 38px -10px rgba(15, 23, 42, 0.18);
 }
@@ -78,62 +78,62 @@ body {
   background:
     linear-gradient(
       140deg,
-      rgba(22, 28, 23, 0.86) 0%,
-      rgba(12, 15, 18, 0.84) 50%,
-      rgba(18, 24, 20, 0.88) 100%
+      rgba(32, 34, 39, 0.88) 0%,
+      rgba(15, 17, 21, 0.86) 50%,
+      rgba(24, 26, 31, 0.9) 100%
     );
-  border: 1px solid rgba(137, 255, 0, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   box-shadow:
-    inset 1px 1px 0 rgba(220, 255, 180, 0.2),
-    inset -1px -1px 0 rgba(137, 255, 0, 0.06),
-    inset 0 10px 22px -14px rgba(137, 255, 0, 0.09),
+    inset 1px 1px 0 rgba(255, 255, 255, 0.22),
+    inset -1px -1px 0 rgba(255, 255, 255, 0.05),
+    inset 0 10px 22px -14px rgba(255, 255, 255, 0.12),
     inset 0 -8px 16px -12px rgba(0, 0, 0, 0.6),
     0 2px 6px rgba(0, 0, 0, 0.55),
     0 18px 44px -10px rgba(0, 0, 0, 0.85);
 }
 
-/* Beveled liquid-glass capsule for search bar, profile chip, and action pills */
+/* Beveled neutral liquid-glass capsule for search bar, profile chip, and action pills */
 .liquid-glass-pill {
   background: linear-gradient(
     145deg,
-    rgba(255, 255, 255, 0.88) 0%,
-    rgba(244, 248, 240, 0.78) 55%,
-    rgba(255, 255, 255, 0.84) 100%
+    rgba(255, 255, 255, 0.9) 0%,
+    rgba(245, 247, 250, 0.8) 55%,
+    rgba(255, 255, 255, 0.86) 100%
   );
   backdrop-filter: blur(20px) saturate(170%);
   -webkit-backdrop-filter: blur(20px) saturate(170%);
-  border: 1px solid rgba(15, 23, 42, 0.12);
+  border: 1px solid rgba(15, 23, 42, 0.11);
   box-shadow:
-    inset 1px 1px 0 rgba(255, 255, 255, 0.94),
-    inset -1px -1px 0 rgba(63, 125, 0, 0.06),
-    0 2px 6px -2px rgba(15, 23, 42, 0.09);
+    inset 1px 1px 0 rgba(255, 255, 255, 0.96),
+    inset -1px -1px 0 rgba(15, 23, 42, 0.05),
+    0 2px 6px -2px rgba(15, 23, 42, 0.08);
   transition: border-color 0.18s ease, box-shadow 0.18s ease, background 0.18s ease, transform 0.15s ease;
 }
 
 .liquid-glass-pill:hover {
-  border-color: rgba(63, 125, 0, 0.3);
+  border-color: rgba(15, 23, 42, 0.22);
 }
 
 .dark .liquid-glass-pill {
   background: linear-gradient(
     145deg,
-    rgba(24, 30, 25, 0.76) 0%,
-    rgba(13, 16, 20, 0.76) 55%,
-    rgba(20, 25, 22, 0.8) 100%
+    rgba(36, 38, 44, 0.78) 0%,
+    rgba(17, 19, 24, 0.78) 55%,
+    rgba(28, 30, 36, 0.82) 100%
   );
-  border: 1px solid rgba(137, 255, 0, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.13);
   box-shadow:
-    inset 1px 1px 0 rgba(220, 255, 180, 0.16),
-    inset -1px -1px 0 rgba(137, 255, 0, 0.05),
-    inset 0 6px 14px -10px rgba(137, 255, 0, 0.07),
+    inset 1px 1px 0 rgba(255, 255, 255, 0.18),
+    inset -1px -1px 0 rgba(255, 255, 255, 0.04),
+    inset 0 6px 14px -10px rgba(255, 255, 255, 0.1),
     0 4px 12px -4px rgba(0, 0, 0, 0.55);
 }
 
 .dark .liquid-glass-pill:hover {
-  border-color: rgba(137, 255, 0, 0.34);
+  border-color: rgba(255, 255, 255, 0.24);
 }
 
-/* Circular beveled liquid-glass icon/back button (matches user reference) */
+/* Circular beveled neutral liquid-glass icon/back button */
 .liquid-glass-circle {
   display: inline-flex;
   align-items: center;
@@ -141,23 +141,23 @@ body {
   border-radius: 9999px;
   background: linear-gradient(
     145deg,
-    rgba(255, 255, 255, 0.92) 0%,
-    rgba(244, 248, 240, 0.8) 55%,
-    rgba(255, 255, 255, 0.86) 100%
+    rgba(255, 255, 255, 0.94) 0%,
+    rgba(245, 247, 250, 0.82) 55%,
+    rgba(255, 255, 255, 0.88) 100%
   );
   backdrop-filter: blur(22px) saturate(175%);
   -webkit-backdrop-filter: blur(22px) saturate(175%);
-  border: 1px solid rgba(15, 23, 42, 0.13);
+  border: 1px solid rgba(15, 23, 42, 0.12);
   box-shadow:
-    inset 1px 1px 0 rgba(255, 255, 255, 0.96),
-    inset -1px -1px 0 rgba(63, 125, 0, 0.08),
+    inset 1px 1px 0 rgba(255, 255, 255, 0.98),
+    inset -1px -1px 0 rgba(15, 23, 42, 0.06),
     0 2px 8px -2px rgba(15, 23, 42, 0.11);
   transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
 }
 
 .liquid-glass-circle:hover {
   transform: scale(1.04);
-  border-color: rgba(63, 125, 0, 0.32);
+  border-color: rgba(15, 23, 42, 0.24);
 }
 
 .liquid-glass-circle:active {
@@ -167,20 +167,20 @@ body {
 .dark .liquid-glass-circle {
   background: linear-gradient(
     145deg,
-    rgba(28, 34, 29, 0.86) 0%,
-    rgba(14, 17, 22, 0.84) 55%,
-    rgba(22, 28, 24, 0.88) 100%
+    rgba(40, 42, 49, 0.86) 0%,
+    rgba(18, 20, 25, 0.84) 55%,
+    rgba(30, 32, 39, 0.88) 100%
   );
-  border: 1px solid rgba(137, 255, 0, 0.15);
+  border: 1px solid rgba(255, 255, 255, 0.16);
   box-shadow:
-    inset 1px 1px 0 rgba(220, 255, 180, 0.22),
-    inset -1px -1px 0 rgba(137, 255, 0, 0.06),
-    inset 0 6px 14px -10px rgba(137, 255, 0, 0.1),
+    inset 1px 1px 0 rgba(255, 255, 255, 0.24),
+    inset -1px -1px 0 rgba(255, 255, 255, 0.06),
+    inset 0 6px 14px -10px rgba(255, 255, 255, 0.14),
     0 4px 14px -4px rgba(0, 0, 0, 0.65);
 }
 
 .dark .liquid-glass-circle:hover {
-  border-color: rgba(137, 255, 0, 0.42);
+  border-color: rgba(255, 255, 255, 0.28);
 }
 
 /* Raised beveled lime indicator pill inside bottom dock */
