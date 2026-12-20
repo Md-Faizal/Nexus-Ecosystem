@@ -137,6 +137,64 @@
 .nexus-auth-submit:active { transform: scale(.99); }
 .nexus-auth-submit:disabled { opacity: .55; cursor: wait; }
 
+.nexus-auth-social-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--auth-text);
+  background: var(--auth-raised);
+  border: 1px solid var(--auth-border);
+  transition: background .16s ease, border-color .16s ease, color .16s ease;
+  cursor: pointer;
+}
+
+.nexus-auth-social-btn:hover {
+  border-color: rgba(137, 255, 0, .38);
+  filter: brightness(1.06);
+}
+
+/* Light-mode harmonization for NexusAuthModal */
+:root:not(.dark) .nexus-auth-surface {
+  --auth-bg: #f3f5f8;
+  --auth-card: rgba(255, 255, 255, 0.94);
+  --auth-raised: rgba(15, 23, 42, 0.045);
+  --auth-border: rgba(15, 23, 42, 0.12);
+  --auth-text: #0f172a;
+  --auth-muted: #64748b;
+}
+
+:root:not(.dark) .nexus-auth-form input {
+  background-color: rgba(15, 23, 42, 0.035) !important;
+  border-color: rgba(15, 23, 42, 0.14) !important;
+  color: #0f172a !important;
+}
+
+:root:not(.dark) .nexus-auth-form label {
+  color: #334155;
+}
+
+:root:not(.dark) .nexus-auth-social-btn {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.14);
+  color: #0f172a;
+}
+
+:root:not(.dark) .nexus-auth-social-btn:hover {
+  background: #f8fafc;
+  border-color: rgba(15, 23, 42, 0.28);
+  filter: none;
+}
+
+:root:not(.dark) .nexus-auth-loader {
+  background: rgba(243, 245, 248, 0.96);
+  color: #3f7d00;
+}
+
 .nexus-auth-loader {
   position: fixed;
   z-index: 100000;

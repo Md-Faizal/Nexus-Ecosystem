@@ -388,10 +388,15 @@ pub async fn oauth_authorize(
     let code_hash = sha256_hash(&auth_code);
     let expires_at = (Utc::now() + chrono::Duration::minutes(10)).to_rfc3339();
 
+    let requested_scope = query.scope.unwrap_or_else(|| "openid profile email".into());
+    let grant_scopes: Vec<String> = requested_scope
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
     let meta = serde_json::json!({
         "client_id": app_id,
         "redirect_uri": redirect_uri,
-        "scope": query.scope.unwrap_or_else(|| "openid profile email".into()),
+        "scope": requested_scope,
         "code_challenge": query.code_challenge,
         "code_challenge_method": query.code_challenge_method,
     })
@@ -404,6 +409,10 @@ pub async fn oauth_authorize(
         "#,
         params![auth_code, user.email, code_hash, meta, expires_at],
     );
+
+    if let Err(err) = crate::auth::routes::upsert_user_app_grant(&conn, &user.user_id, &app_id, &grant_scopes) {
+        warn!("Failed to record OAuth grant for user '{}' -> app '{}': {}", user.user_id, app_id, err);
+    }
 
     let state_param = query.state.map(|s| format!("&state={}", url_encode(&s))).unwrap_or_default();
     let separator = if redirect_uri.contains('?') { "&" } else { "?" };

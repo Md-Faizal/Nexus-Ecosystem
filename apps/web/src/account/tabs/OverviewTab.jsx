@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { StatusPill, formatRelativeTime, readableEvent } from '../components/ui';
 
-export function OverviewTab({ user, data, advanced, accountUrl, onCopy, onNavigate }) {
+export function OverviewTab({ user, data, advanced, onCopy, onNavigate }) {
   const securityChecks = [
     {
       id: 'password',
@@ -45,6 +45,13 @@ export function OverviewTab({ user, data, advanced, accountUrl, onCopy, onNaviga
   const otherSessions = data.sessions.filter((s) => !s.is_current).length;
   const alertCount = data.activity.filter((a) => a.status !== 'success').length;
 
+  const displayRole =
+    user.role && user.role.toLowerCase() === 'owner'
+      ? 'ADMIN'
+      : user.role
+      ? user.role.toUpperCase()
+      : null;
+
   return (
     <div className="space-y-5">
       {/* Identity Card */}
@@ -70,25 +77,27 @@ export function OverviewTab({ user, data, advanced, accountUrl, onCopy, onNaviga
             <p className="text-sm text-slate-400 truncate">{user.email}</p>
             <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] font-mono-code text-slate-400">
               {user.username && <span>@{user.username}</span>}
-              {user.role && (
+              {displayRole && (
                 <span className="px-2 py-0.5 rounded-full bg-white/[0.05] border border-white/[0.08] uppercase text-slate-300">
-                  {user.role}
+                  {displayRole}
                 </span>
               )}
               {advanced && <span className="text-slate-500">id: {user.id}</span>}
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => onCopy(user.id, 'Account ID copied')}
-              className="liquid-glass-pill inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium text-slate-200 cursor-pointer"
-            >
-              <Copy className="w-3.5 h-3.5 text-[#89ff00]" />
-              Copy ID
-            </button>
-          </div>
+          {advanced && (
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => onCopy(user.id, 'Account ID copied')}
+                className="liquid-glass-pill inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium text-slate-200 cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5 text-[#89ff00]" />
+                Copy ID
+              </button>
+            </div>
+          )}
         </div>
       </section>
 
@@ -252,24 +261,6 @@ export function OverviewTab({ user, data, advanced, accountUrl, onCopy, onNaviga
           </div>
         </section>
       )}
-
-      {/* Account URL */}
-      <section className="squircle-surface px-5 py-3.5 flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <div className="text-[11px] font-mono-code uppercase tracking-wider text-slate-500">
-            Account URL
-          </div>
-          <div className="text-xs font-mono-code text-slate-200 truncate mt-0.5">{accountUrl}</div>
-        </div>
-        <button
-          type="button"
-          onClick={() => onCopy(accountUrl, 'Account URL copied')}
-          className="liquid-glass-pill inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium text-slate-200 cursor-pointer shrink-0"
-        >
-          <Copy className="w-3.5 h-3.5 text-[#89ff00]" />
-          Copy
-        </button>
-      </section>
     </div>
   );
 }

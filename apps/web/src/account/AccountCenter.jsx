@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
-  ArrowLeft,
   BookOpen,
   Check,
   ChevronDown,
@@ -26,7 +25,6 @@ import {
 import { monogramComplete } from '../assets';
 import { nexusAuth } from '../sdk/nexus-auth';
 import NexusAuthModal from '../shared/NexusAuthModal';
-import NexusAuthLoader from '../shared/NexusAuthLoader';
 import { AnimatedSegmentedSlider } from './components/AnimatedSegmentedSlider';
 import { DynamicHalftoneBackground } from './components/DynamicHalftoneBackground';
 import { readableEvent } from './components/ui';
@@ -449,7 +447,6 @@ export default function AccountCenter() {
     }
   };
 
-  const accountUrl = new URL('/account', window.location.origin).toString();
   const initials = (user?.full_name || user?.email || 'MF')
     .split(/\s+/)
     .map((p) => p[0])
@@ -476,34 +473,24 @@ export default function AccountCenter() {
       {/* Floating Glass Header Dock (copied from docs portal) */}
       <div className="fixed top-4 left-1/2 z-40 -translate-x-1/2 w-[calc(100%-24px)] max-w-4xl">
         <header className="floating-dock rounded-full px-2.5 sm:px-3.5 py-1.5 flex items-center justify-between gap-2 sm:gap-3">
-          <div className="flex items-center gap-2 min-w-0">
-            <a
-              href="/"
-              aria-label="Back to Nexus"
-              title="Back to Nexus"
-              className="liquid-glass-circle h-8 w-8 text-slate-300 hover:text-[#89ff00] shrink-0"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-            </a>
-            <button
-              type="button"
-              onClick={() => navigateTab('overview')}
-              className="flex items-center gap-2.5 min-w-0 cursor-pointer"
-            >
-              <img
-                src={monogramComplete}
-                alt="FZ"
-                className="h-5 w-auto shrink-0 drop-shadow-[0_0_12px_rgba(137,255,0,0.28)]"
-              />
-              <span className="hidden sm:flex items-center gap-2 min-w-0">
-                <span className="text-sm font-semibold text-white truncate">Account</span>
-                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-mono-code bg-[#89ff00]/12 text-[#89ff00] border border-[#89ff00]/25">
-                  <Lock className="w-2.5 h-2.5" />
-                  SSO
-                </span>
+          <button
+            type="button"
+            onClick={() => navigateTab('overview')}
+            className="flex items-center gap-2.5 min-w-0 pl-1 cursor-pointer"
+          >
+            <img
+              src={monogramComplete}
+              alt="FZ"
+              className="h-5 w-auto shrink-0 drop-shadow-[0_0_12px_rgba(137,255,0,0.28)]"
+            />
+            <span className="hidden sm:flex items-center gap-2 min-w-0">
+              <span className="text-sm font-semibold text-white truncate">Account</span>
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-mono-code bg-[#89ff00]/12 text-[#89ff00] border border-[#89ff00]/25">
+                <Lock className="w-2.5 h-2.5" />
+                SSO
               </span>
-            </button>
-          </div>
+            </span>
+          </button>
 
           <div className="relative flex-1 max-w-sm" ref={searchRef}>
             <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -724,8 +711,21 @@ export default function AccountCenter() {
         className="relative z-10 page-in flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-6 space-y-5"
       >
         {loading && !user ? (
-          <div className="min-h-[50vh] flex items-center justify-center">
-            <NexusAuthLoader mode="loading" />
+          <div className="space-y-4">
+            <section className="squircle-surface p-6 animate-pulse space-y-3">
+              <div className="flex items-center gap-4">
+                <div className="h-16 w-16 rounded-full bg-white/[0.06]" />
+                <div className="space-y-2 flex-1">
+                  <div className="h-5 w-44 rounded-lg bg-white/[0.06]" />
+                  <div className="h-3.5 w-60 rounded-lg bg-white/[0.05]" />
+                </div>
+              </div>
+            </section>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="squircle-surface p-5 h-28 animate-pulse" />
+              ))}
+            </div>
           </div>
         ) : user ? (
           <>
@@ -734,7 +734,6 @@ export default function AccountCenter() {
                 user={user}
                 data={data}
                 advanced={advanced}
-                accountUrl={accountUrl}
                 onCopy={copyText}
                 onNavigate={navigateTab}
               />
@@ -747,6 +746,21 @@ export default function AccountCenter() {
                 advanced={advanced}
                 busyAction={busyAction}
                 onRetry={loadAccount}
+                onGrant={(app) =>
+                  runAction(
+                    `grant-add:${app.id}`,
+                    () =>
+                      requestJson(`/api/auth/grants/${encodeURIComponent(app.id)}`, {
+                        method: 'POST',
+                        body: JSON.stringify({
+                          scopes: Array.isArray(app.allowed_scopes) && app.allowed_scopes.length > 0
+                            ? app.allowed_scopes
+                            : ['profile:read'],
+                        }),
+                      }),
+                    `Authorized ${app.name}.`
+                  )
+                }
                 onRevoke={(grant) =>
                   runAction(
                     `grant:${grant.app_id}`,

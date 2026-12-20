@@ -305,7 +305,7 @@ pub fn auth_router() -> Router<SharedState> {
         .route("/sessions/:id", delete(revoke_user_session))
         // User App Grants & Delegated Permissions
         .route("/grants", get(list_user_grants))
-        .route("/grants/:app_id", delete(revoke_user_grant))
+        .route("/grants/:app_id", post(grant_user_app).delete(revoke_user_grant))
         // Zero-Downtime JIT Account Migration & Device Sync (Internal)
         .route("/internal/migrate-user", post(crate::auth::migration::migrate_user))
         .route("/internal/sync-device", post(crate::auth::migration::sync_device))
@@ -2373,6 +2373,40 @@ async fn revoke_all_sessions(
 
 // ─── Connected App Grants & Delegated Permissions ─────────────────────────────
 
+#[derive(Debug, Deserialize, Default)]
+struct GrantAppRequest {
+    scopes: Option<Vec<String>>,
+}
+
+pub fn upsert_user_app_grant(
+    conn: &rusqlite::Connection,
+    user_id: &str,
+    app_id: &str,
+    scopes: &[String],
+) -> Result<(), rusqlite::Error> {
+    let grant_id = format!("grt_{}", uuid::Uuid::new_v4().simple());
+    let normalized_scopes: Vec<String> = if scopes.is_empty() {
+        vec!["profile:read".to_string()]
+    } else {
+        scopes.iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
+    };
+    let scopes_json = serde_json::to_string(&normalized_scopes)
+        .unwrap_or_else(|_| "[\"profile:read\"]".to_string());
+
+    conn.execute(
+        r#"
+        INSERT INTO auth_user_grants (id, user_id, app_id, granted_scopes, is_revoked, last_used_at)
+        VALUES (?1, ?2, ?3, ?4, 0, CURRENT_TIMESTAMP)
+        ON CONFLICT(user_id, app_id) DO UPDATE SET
+            granted_scopes = excluded.granted_scopes,
+            is_revoked = 0,
+            last_used_at = CURRENT_TIMESTAMP
+        "#,
+        params![grant_id, user_id, app_id, scopes_json],
+    )?;
+    Ok(())
+}
+
 async fn list_user_grants(
     State(state): State<SharedState>,
     auth: AuthenticatedUser,
@@ -2413,6 +2447,82 @@ async fn list_user_grants(
         .unwrap_or_default();
 
     (StatusCode::OK, Json(json!({ "success": true, "grants": grants })))
+}
+
+async fn grant_user_app(
+    State(state): State<SharedState>,
+    auth: AuthenticatedUser,
+    Path(app_id): Path<String>,
+    payload: Option<Json<GrantAppRequest>>,
+) -> impl IntoResponse {
+    let conn = state.db.lock().await;
+    let app_row: Result<(String, String, String, i64), _> = conn.query_row(
+        "SELECT id, name, allowed_scopes, is_enabled FROM auth_registered_apps WHERE id = ?1 OR slug = ?1 LIMIT 1",
+        params![app_id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+    );
+
+    let (resolved_id, app_name, allowed_scopes_raw, is_enabled) = match app_row {
+        Ok(r) => r,
+        Err(_) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "success": false, "error": "Application not found" })),
+            );
+        }
+    };
+
+    if is_enabled == 0 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "success": false, "error": "Application is currently disabled" })),
+        );
+    }
+
+    let allowed_scopes: Vec<String> = serde_json::from_str(&allowed_scopes_raw).unwrap_or_default();
+    let requested = payload.and_then(|Json(body)| body.scopes).unwrap_or_default();
+    let allows_all = allowed_scopes.iter().any(|s| s == "*");
+
+    let granted_scopes: Vec<String> = if requested.is_empty() {
+        if allowed_scopes.is_empty() {
+            vec!["profile:read".to_string()]
+        } else {
+            allowed_scopes
+        }
+    } else if allows_all {
+        requested
+    } else {
+        requested
+            .into_iter()
+            .filter(|s| allowed_scopes.iter().any(|a| a == s))
+            .collect()
+    };
+
+    if let Err(e) = upsert_user_app_grant(&conn, &auth.user_id, &resolved_id, &granted_scopes) {
+        error!("Failed to upsert app grant for {} -> {}: {}", auth.user_id, resolved_id, e);
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "success": false, "error": "Failed to save app authorization" })),
+        );
+    }
+
+    record_auth_event(
+        &conn,
+        &auth.user_id,
+        "app_access_granted",
+        "success",
+        Some(&app_name),
+    );
+
+    (
+        StatusCode::OK,
+        Json(json!({
+            "success": true,
+            "app_id": resolved_id,
+            "granted_scopes": granted_scopes,
+            "message": format!("Authorized {}", app_name)
+        })),
+    )
 }
 
 async fn revoke_user_grant(
