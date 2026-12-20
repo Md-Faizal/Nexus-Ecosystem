@@ -571,7 +571,7 @@ export default function App() {
   }
 
   return (
-    <div className={`relative min-h-screen flex flex-col pt-20 pb-28 ${dashExiting ? 'animate-dashboard-exit' : 'animate-dashboard-enter'}`}>
+    <div className="relative min-h-screen flex flex-col pt-20 pb-28">
       <DynamicHalftoneBackground />
       {/* Floating Glass Header Dock */}
       <div className="fixed top-4 left-1/2 z-40 -translate-x-1/2 w-[calc(100%-24px)] max-w-4xl">
@@ -768,7 +768,7 @@ export default function App() {
       </div>
 
       {/* Main Content with utkal/uca Page Transition */}
-      <main key={`${tab}-${selectedDocId ?? 'list'}`} className="relative z-10 page-in flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-6 space-y-5">
+      <main key={`${tab}-${selectedDocId ?? 'list'}`} className={`relative z-10 flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-6 space-y-5 ${dashExiting ? 'animate-dashboard-exit' : 'animate-dashboard-enter'}`}>
         {/* DOCS: Uniform List -> Detail View */}
         {tab === 'docs' && !selectedDoc && (
           <section className="squircle-surface p-3 sm:p-4">

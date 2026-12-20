@@ -119,15 +119,13 @@ function AuthHostApp() {
     <div className="relative min-h-screen" style={{ backgroundColor: 'var(--nexus-bg)', color: 'var(--nexus-text)' }}>
       <DynamicHalftoneBackground />
       {checked && (
-        <div className={exiting ? 'animate-login-exit' : 'animate-login-enter'}>
-          <NexusAuthModal
-            isOpen
-            fullPage
-            productName={productName}
-            onClose={() => window.location.assign(nextUrl)}
-            onSuccess={handleSuccess}
-          />
-        </div>
+        <NexusAuthModal
+          isOpen
+          fullPage
+          productName={productName}
+          onClose={() => window.location.assign(nextUrl)}
+          onSuccess={handleSuccess}
+        />
       )}
     </div>
   );

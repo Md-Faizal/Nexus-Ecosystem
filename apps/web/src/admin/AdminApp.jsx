@@ -320,7 +320,7 @@ export default function AdminApp({ user, onLogout }) {
     .toUpperCase();
 
   return (
-    <div className={`nexus-admin-root relative min-h-screen flex flex-col pt-20 pb-28 ${dashExiting ? 'animate-dashboard-exit' : 'animate-dashboard-enter'}`}>
+    <div className="nexus-admin-root relative min-h-screen flex flex-col pt-20 pb-28">
       <DynamicHalftoneBackground />
 
       {/* Floating Glass Header Dock (exact match to Docs & Account) */}
@@ -538,7 +538,7 @@ export default function AdminApp({ user, onLogout }) {
       )}
 
       {/* Main Content */}
-      <main key={tab} className="relative z-10 page-in flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-6 space-y-5">
+      <main key={tab} className={`relative z-10 flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-6 space-y-5 ${dashExiting ? 'animate-dashboard-exit' : 'animate-dashboard-enter'}`}>
         {tab === 'overview' && (
           <OverviewPage
             quorum={quorum}

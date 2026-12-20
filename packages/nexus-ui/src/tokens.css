@@ -330,24 +330,20 @@ body {
 }
 
 .animate-dashboard-enter {
-  animation: dashboard-enter 0.75s cubic-bezier(0.16, 1, 0.3, 1) both;
-  will-change: transform, opacity, filter;
+  animation: dashboard-enter 0.75s cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
 
 .animate-dashboard-exit {
-  animation: dashboard-exit 0.65s cubic-bezier(0.16, 1, 0.3, 1) both;
-  will-change: transform, opacity, filter;
+  animation: dashboard-exit 0.65s cubic-bezier(0.16, 1, 0.3, 1) forwards;
   pointer-events: none;
 }
 
 .animate-login-enter {
-  animation: login-enter 0.7s cubic-bezier(0.16, 1, 0.3, 1) both;
-  will-change: transform, opacity, filter;
+  animation: login-enter 0.7s cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
 
 .animate-login-exit {
-  animation: login-section-exit 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
-  will-change: transform, opacity, filter;
+  animation: login-section-exit 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
   pointer-events: none;
 }
 

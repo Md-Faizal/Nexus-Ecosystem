@@ -471,7 +471,7 @@ export default function AccountCenter() {
   }
 
   return (
-    <div className={`nexus-account-root relative min-h-screen flex flex-col pt-20 pb-28 ${dashExiting ? 'animate-dashboard-exit' : 'animate-dashboard-enter'}`}>
+    <div className="nexus-account-root relative min-h-screen flex flex-col pt-20 pb-28">
       <DynamicHalftoneBackground />
 
       {/* Floating Glass Header Dock (copied from docs portal) */}
@@ -712,7 +712,7 @@ export default function AccountCenter() {
       {/* Main Content with Docs Portal Transition */}
       <main
         key={tab}
-        className="relative z-10 page-in flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-6 space-y-5"
+        className={`relative z-10 flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-6 space-y-5 ${dashExiting ? 'animate-dashboard-exit' : 'animate-dashboard-enter'}`}
       >
         {tab === 'overview' && (
           <OverviewTab
