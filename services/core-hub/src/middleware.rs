@@ -74,7 +74,25 @@ pub async fn require_admin_middleware(
             }
         });
 
+    let cookie_token = req
+        .headers()
+        .get("cookie")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|cookie_str| {
+            cookie_str.split(';').find_map(|s| {
+                let mut parts = s.trim().splitn(2, '=');
+                let name = parts.next()?.trim();
+                let val = parts.next()?.trim();
+                if name == "auth_token" && !val.is_empty() {
+                    Some(val.to_string())
+                } else {
+                    None
+                }
+            })
+        });
+
     let raw_token = auth_header
+        .or(cookie_token)
         .or_else(|| {
             req.headers()
                 .get("x-admin-pin")

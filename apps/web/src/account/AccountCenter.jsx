@@ -79,8 +79,8 @@ function requestJson(path, options) {
 function AccountCenterContent() {
   const [user, setUser] = useState(null);
   const [data, setData] = useState(EMPTY_DATA);
-  const [loading, setLoading] = useState(() => Boolean(nexusAuth.getAccessToken()));
-  const [signedOut, setSignedOut] = useState(() => !nexusAuth.getAccessToken());
+  const [loading, setLoading] = useState(true);
+  const [signedOut, setSignedOut] = useState(false);
   const [activeSection, setActiveSection] = useState('overview');
   const [notice, setNotice] = useState(null);
   const [busyAction, setBusyAction] = useState('');
@@ -90,18 +90,25 @@ function AccountCenterContent() {
   const [createdToken, setCreatedToken] = useState(null);
 
   const loadAccount = useCallback(async () => {
-    if (!nexusAuth.getAccessToken()) {
-      setLoading(false);
-      setSignedOut(true);
-      return;
-    }
-
     setLoading(true);
     setSignedOut(false);
     try {
-      const profile = await nexusAuth.getProfile();
+      const meRes = await fetch('/api/auth/me', {
+        credentials: 'include',
+        headers: nexusAuth.getAccessToken()
+          ? { Authorization: `Bearer ${nexusAuth.getAccessToken()}` }
+          : undefined,
+      });
+      if (meRes.status === 401 || meRes.status === 403) {
+        setLoading(false);
+        setSignedOut(true);
+        return;
+      }
+      const profile = await meRes.json();
       if (!profile.success || !profile.user) {
-        throw new Error(profile.error || 'Your account profile could not be loaded.');
+        setLoading(false);
+        setSignedOut(true);
+        return;
       }
       setUser(profile.user);
 

@@ -25,6 +25,7 @@ import {
   SlidersHorizontal,
   Sun,
   User,
+  X,
 } from 'lucide-react';
 import {
   AI_ONBOARDING_PROMPT,
@@ -468,6 +469,7 @@ export default function App() {
 
   const runSearchHit = (hit: SearchHit) => {
     setSearchOpen(false);
+    setQuery('');
     hit.onSelect();
   };
 
@@ -514,9 +516,29 @@ export default function App() {
               value={query}
               onFocus={() => setSearchOpen(true)}
               onChange={(e) => {
-                setQuery(e.target.value);
+                const next = e.target.value;
+                setQuery(next);
                 setSearchIdx(0);
                 setSearchOpen(true);
+                // Live-sync active view when user searches for a specific site or doc section
+                const lq = next.trim().toLowerCase();
+                if (lq.length >= 2) {
+                  const hasDoc = DOC_PROJECTS.some(
+                    (d) =>
+                      d.name.toLowerCase().includes(lq) ||
+                      d.summary.toLowerCase().includes(lq) ||
+                      (d.volumes || []).some((v) => v.title.toLowerCase().includes(lq))
+                  );
+                  const hasSite = LIVE_SITES.some(
+                    (s) => s.name.toLowerCase().includes(lq) || s.url.toLowerCase().includes(lq)
+                  );
+                  if (!hasDoc && hasSite && tab === 'docs') {
+                    setSelectedDocId(null);
+                    setTab('sites');
+                  } else if (hasDoc && !hasSite && tab === 'sites') {
+                    setTab('docs');
+                  }
+                }
               }}
               onKeyDown={(e) => {
                 if (e.key === 'ArrowDown') {
@@ -532,11 +554,25 @@ export default function App() {
                 }
               }}
               placeholder="Search docs, PDFs, sites, links... (Ctrl+K)"
-              className="w-full pl-8 pr-3 py-1.5 text-xs rounded-full bg-white/[0.05] border border-white/[0.08] text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-[#89ff00]/45 transition"
+              className="w-full pl-8 pr-8 py-1.5 text-xs rounded-full bg-white/[0.05] border border-white/[0.08] text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-[#89ff00]/45 transition"
             />
+            {query && (
+              <button
+                type="button"
+                aria-label="Clear search"
+                onClick={() => {
+                  setQuery('');
+                  setSearchIdx(0);
+                  searchInputRef.current?.focus();
+                }}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-white transition"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
 
             {searchOpen && (
-              <div className="absolute left-0 right-0 mt-2.5 squircle-surface p-1.5 z-50 content-in max-h-96 overflow-y-auto">
+              <div className="absolute left-0 right-0 mt-2.5 squircle-surface p-1.5 pr-1 z-50 content-in max-h-80 overflow-y-auto docs-scroll">
                 {searchResults.length === 0 ? (
                   <div className="px-3 py-4 text-center text-xs text-slate-500">
                     No matches for "{query}"

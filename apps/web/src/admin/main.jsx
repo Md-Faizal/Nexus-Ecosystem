@@ -102,6 +102,34 @@ function StandaloneAdminApp() {
     return Boolean(token && (token.startsWith('eyJ') || token.startsWith('nex_live_')));
   });
 
+  const [checkingCookie, setCheckingCookie] = useState(() => {
+    if (isLogout) return false;
+    const token = localStorage.getItem('nexus_auth_token');
+    return !Boolean(token && (token.startsWith('eyJ') || token.startsWith('nex_live_')));
+  });
+
+  useEffect(() => {
+    if (authenticated || isLogout) return;
+    let active = true;
+    fetch('/api/auth/me', { credentials: 'include' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active) return;
+        const user = data?.user || data?.data;
+        if (data?.success && user && (user.role === 'owner' || user.role === 'admin' || user.is_admin)) {
+          localStorage.setItem('nexus_auth_user', JSON.stringify(user));
+          setAuthenticated(true);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setCheckingCookie(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [authenticated, isLogout]);
+
   useEffect(() => {
     if (authenticated && nextUrl) {
       syncSsoCookieAndRedirect(nextUrl).then((redirected) => {
@@ -131,6 +159,14 @@ function StandaloneAdminApp() {
     localStorage.removeItem('faizal_admin_pin');
     window.location.replace('/api/auth/sso-logout?next=/admin');
   };
+
+  if (checkingCookie && !authenticated) {
+    return (
+      <div className="min-h-screen bg-[#050507] text-slate-200 flex flex-col items-center justify-center p-6 font-sans">
+        <div className="h-8 w-8 rounded-full border-2 border-[#89ff00]/30 border-t-[#89ff00] animate-spin" />
+      </div>
+    );
+  }
 
   if (!authenticated) {
     return (
