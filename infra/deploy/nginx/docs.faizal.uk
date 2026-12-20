@@ -25,7 +25,7 @@ server {
     }
 
     location @nexus_login {
-        return 302 https://faizal.uk/api/auth/sso-login?next=https://docs.faizal.uk$request_uri;
+        return 302 https://auth.faizal.uk/?next=https://docs.faizal.uk$request_uri;
     }
 
     # Same-origin proxy to Nexus Core API (avoids CORS errors with credentials: include)

@@ -24,7 +24,6 @@ on:
       - '.github/workflows/deploy-docs-portal.yml'
       - '.github/workflows/deploy-auth.yml'
       - '.github/workflows/deploy-portfolio.yml'
-      - '.github/workflows/deploy-account.yml'
       - '.github/workflows/deploy-admin.yml'
       - 'assets/design/**'
       - 'archive/**'

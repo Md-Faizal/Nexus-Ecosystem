@@ -1,15 +1,18 @@
-name: Deploy Central Auth (auth.faizal.uk)
+name: Deploy Auth & Account (auth.faizal.uk)
 
 on:
   push:
     branches: [master, main]
     paths:
       - 'apps/web/src/auth/**'
+      - 'apps/web/src/account/**'
       - 'apps/web/src/shared/**'
       - 'apps/web/src/sdk/**'
       - 'apps/web/src/assets/**'
       - 'apps/web/auth.html'
+      - 'apps/web/account.html'
       - 'apps/web/vite.auth.config.js'
+      - 'apps/web/vite.account.config.js'
       - 'apps/web/package.json'
       - 'apps/web/package-lock.json'
       - 'packages/nexus-ui/**'
@@ -26,7 +29,7 @@ permissions:
 
 jobs:
   build:
-    name: Build Nexus Central Auth
+    name: Build Auth & Account Apps
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -39,32 +42,36 @@ jobs:
           cache: 'npm'
           cache-dependency-path: 'apps/web/package-lock.json'
 
-      - name: Install & Build Auth
+      - name: Install & Build Auth + Account
         run: |
           cd apps/web
           npm ci --prefer-offline --no-audit --no-fund
           npm run build:auth
+          npm run build:account
           test -s dist-auth/auth.html
+          test -s dist-account/account.html
           sed -i -E "s#(/auth-assets/[^\"?]+)(\")#\\1?deploy=${GITHUB_SHA}\\2#g" dist-auth/auth.html
+          sed -i -E "s#(/account-assets/[^\"?]+)(\")#\\1?deploy=${GITHUB_SHA}\\2#g" dist-account/account.html
 
-      - name: Upload dist-auth + nginx vhost
+      - name: Upload dist-auth, dist-account & nginx vhost
         uses: actions/upload-artifact@v4
         with:
-          name: auth-dist
+          name: auth-account-dist
           path: |
             apps/web/dist-auth/
+            apps/web/dist-account/
             infra/deploy/nginx/auth.faizal.uk
           retention-days: 3
 
   deploy:
-    name: Deploy Auth to cluster
+    name: Deploy Auth & Account to cluster
     needs: [build]
     runs-on: ubuntu-latest
     steps:
       - name: Download artifact
         uses: actions/download-artifact@v4
         with:
-          name: auth-dist
+          name: auth-account-dist
           path: .
 
       - name: Configure SSH
@@ -98,7 +105,7 @@ jobs:
           SSHEOF
           chmod 600 ~/.ssh/config
 
-      - name: Rsync Auth assets & HTML (no backend restart)
+      - name: Rsync Auth & Account assets (no backend restart)
         env:
           CLUSTER_PEERS: ${{ secrets.CLUSTER_PEERS }}
         run: |
@@ -106,16 +113,21 @@ jobs:
           deploy_peer() {
             local host="$1"
             ssh -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key "$host" \
-              "mkdir -p $PUBLIC_DIR/auth-assets"
-            rsync -az --delete --no-owner --no-group --omit-dir-times \
+              "mkdir -p $PUBLIC_DIR/auth-assets $PUBLIC_DIR/account-assets"
+            rsync -az --delete-after --delay-updates --no-owner --no-group --omit-dir-times \
               -e "ssh -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key" \
               apps/web/dist-auth/auth-assets/ "$host:$PUBLIC_DIR/auth-assets/"
+            rsync -az --delete-after --delay-updates --no-owner --no-group --omit-dir-times \
+              -e "ssh -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key" \
+              apps/web/dist-account/account-assets/ "$host:$PUBLIC_DIR/account-assets/"
             scp -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key \
               apps/web/dist-auth/auth.html "$host:$PUBLIC_DIR/auth.html"
             scp -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key \
+              apps/web/dist-account/account.html "$host:$PUBLIC_DIR/account.html"
+            scp -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key \
               infra/deploy/nginx/auth.faizal.uk "$host:/tmp/auth.faizal.uk"
             ssh -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key "$host" "
-              chmod a+r $PUBLIC_DIR/auth.html && chmod -R a+rX $PUBLIC_DIR/auth-assets
+              chmod a+r $PUBLIC_DIR/auth.html $PUBLIC_DIR/account.html && chmod -R a+rX $PUBLIC_DIR/auth-assets $PUBLIC_DIR/account-assets
               sudo cp /tmp/auth.faizal.uk /etc/nginx/sites-available/auth.faizal.uk
               sudo ln -sf /etc/nginx/sites-available/auth.faizal.uk /etc/nginx/sites-enabled/auth.faizal.uk
               sudo rm -f /tmp/auth.faizal.uk
@@ -139,15 +151,19 @@ jobs:
           PUBLIC_DIR="/home/ubuntu/stack/apps/personal-site/public"
           PEER_CMD="ssh -o StrictHostKeyChecking=no -o ConnectTimeout=8 -i /home/ubuntu/.ssh/cockpit-container-of-souls ubuntu@10.0.0.195"
           if $PEER_CMD "echo PING" >/dev/null 2>&1; then
-            $PEER_CMD "mkdir -p $PUBLIC_DIR/auth-assets"
-            rsync -az --delete --no-owner --no-group --omit-dir-times -e "$PEER_CMD" \
+            $PEER_CMD "mkdir -p $PUBLIC_DIR/auth-assets $PUBLIC_DIR/account-assets"
+            rsync -az --delete-after --delay-updates --no-owner --no-group --omit-dir-times -e "$PEER_CMD" \
               "$PUBLIC_DIR/auth-assets/" :"$PUBLIC_DIR/auth-assets/"
+            rsync -az --delete-after --delay-updates --no-owner --no-group --omit-dir-times -e "$PEER_CMD" \
+              "$PUBLIC_DIR/account-assets/" :"$PUBLIC_DIR/account-assets/"
             scp -o StrictHostKeyChecking=no -i /home/ubuntu/.ssh/cockpit-container-of-souls \
               "$PUBLIC_DIR/auth.html" ubuntu@10.0.0.195:"$PUBLIC_DIR/auth.html"
             scp -o StrictHostKeyChecking=no -i /home/ubuntu/.ssh/cockpit-container-of-souls \
+              "$PUBLIC_DIR/account.html" ubuntu@10.0.0.195:"$PUBLIC_DIR/account.html"
+            scp -o StrictHostKeyChecking=no -i /home/ubuntu/.ssh/cockpit-container-of-souls \
               /etc/nginx/sites-available/auth.faizal.uk ubuntu@10.0.0.195:/tmp/auth.faizal.uk
-            $PEER_CMD "chmod a+r $PUBLIC_DIR/auth.html && chmod -R a+rX $PUBLIC_DIR/auth-assets && sudo cp /tmp/auth.faizal.uk /etc/nginx/sites-available/auth.faizal.uk && sudo ln -sf /etc/nginx/sites-available/auth.faizal.uk /etc/nginx/sites-enabled/auth.faizal.uk && sudo rm -f /tmp/auth.faizal.uk && sudo nginx -t && sudo systemctl reload nginx"
-            echo "Synced auth assets to cos."
+            $PEER_CMD "chmod a+r $PUBLIC_DIR/auth.html $PUBLIC_DIR/account.html && chmod -R a+rX $PUBLIC_DIR/auth-assets $PUBLIC_DIR/account-assets && sudo cp /tmp/auth.faizal.uk /etc/nginx/sites-available/auth.faizal.uk && sudo ln -sf /etc/nginx/sites-available/auth.faizal.uk /etc/nginx/sites-enabled/auth.faizal.uk && sudo rm -f /tmp/auth.faizal.uk && sudo nginx -t && sudo systemctl reload nginx"
+            echo "Synced auth & account assets to cos."
           else
             echo "Warning: cos not reachable via internal VCN."
           fi

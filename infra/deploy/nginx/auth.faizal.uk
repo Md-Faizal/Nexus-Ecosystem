@@ -1,4 +1,4 @@
-# auth.faizal.uk — Central Nexus Identity Provider (IdP) Login App
+# auth.faizal.uk — Central Nexus Identity Provider (IdP) & Account Center
 # Owned by: Md-Faizal/Nexus-Ecosystem (infra/deploy/nginx/auth.faizal.uk)
 
 server {
@@ -22,6 +22,39 @@ server {
         proxy_set_header X-Forwarded-Proto https;
     }
 
+    # Account Center (auth.faizal.uk/account)
+    location = /account {
+        try_files /account.html =404;
+        add_header Cache-Control "no-cache, no-store, must-revalidate";
+        add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
+        add_header X-Content-Type-Options "nosniff" always;
+    }
+    location = /account/ {
+        try_files /account.html =404;
+        add_header Cache-Control "no-cache, no-store, must-revalidate";
+        add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
+        add_header X-Content-Type-Options "nosniff" always;
+    }
+    location = /account.html {
+        try_files /account.html =404;
+        add_header Cache-Control "no-cache, no-store, must-revalidate";
+        add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
+        add_header X-Content-Type-Options "nosniff" always;
+    }
+    location = /accounts {
+        return 301 /account;
+    }
+    location = /accounts/ {
+        return 301 /account;
+    }
+    location ^~ /account-assets/ {
+        try_files $uri =404;
+        expires 30d;
+        add_header Cache-Control "public, immutable";
+        add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
+    }
+
+    # Auth Login App assets (auth.faizal.uk/)
     location ^~ /auth-assets/ {
         try_files $uri =404;
         expires 30d;

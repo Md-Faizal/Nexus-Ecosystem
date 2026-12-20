@@ -354,7 +354,14 @@ export default function App() {
   };
 
   const handleLogout = () => {
-    window.location.href = 'https://faizal.uk/api/auth/sso-logout?next=https://docs.faizal.uk/';
+    try {
+      localStorage.removeItem('nexus_auth_token');
+    } catch {
+      // ignore
+    }
+    window.location.href = `https://faizal.uk/api/auth/sso-logout?next=${encodeURIComponent(
+      `https://auth.faizal.uk/?next=${encodeURIComponent('https://docs.faizal.uk/')}`
+    )}`;
   };
 
   const q = query.trim().toLowerCase();
@@ -705,7 +712,7 @@ export default function App() {
                     </div>
                   </div>
                   <a
-                    href="https://faizal.uk/account"
+                    href="https://auth.faizal.uk/account"
                     target="_blank"
                     rel="noreferrer"
                     title="Open Nexus Account"

@@ -9,7 +9,7 @@ import NexusAuthModal from '../shared/NexusAuthModal.jsx';
 // Strictly validate ?next= to prevent open redirects
 function resolveSafeNext() {
   const raw = new URLSearchParams(window.location.search).get('next') || '';
-  if (!raw) return 'https://faizal.uk/account';
+  if (!raw) return 'https://auth.faizal.uk/account';
   if (raw.startsWith('/') && !raw.startsWith('//')) return `https://faizal.uk${raw}`;
   try {
     const parsed = new URL(raw);
@@ -20,7 +20,7 @@ function resolveSafeNext() {
   } catch {
     // ignore malformed URL
   }
-  return 'https://faizal.uk/account';
+  return 'https://auth.faizal.uk/account';
 }
 
 function resolveProductName(nextUrl) {
