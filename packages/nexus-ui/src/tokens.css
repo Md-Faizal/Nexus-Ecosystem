@@ -1,4 +1,6 @@
 @import "tailwindcss";
+@source "../../nexus-auth/src";
+@source ".";
 
 @custom-variant dark (&:where(.dark, .dark *));
 

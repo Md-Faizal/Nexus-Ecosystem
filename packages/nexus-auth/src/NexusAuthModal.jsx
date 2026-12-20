@@ -1,65 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { nexusAuth } from './nexus-auth.js';
-import {
-  fzMonogram,
-  getMorphTargetRect,
-  getTopDockLogoRect,
-  MORPH_SKELETON_VARIANTS,
-} from '@nexus/ui';
-
-function MorphSkeleton({ target }) {
-  const blocks = MORPH_SKELETON_VARIANTS[target] || MORPH_SKELETON_VARIANTS.account;
-  return (
-    <div className="nexus-auth-morph-skeleton" aria-hidden="true">
-      {blocks.map((kind, i) => {
-        if (kind === 'hero-row') {
-          return <div key={i} className="nexus-morph-block h-28 w-full" />;
-        }
-        if (kind === 'stat-row-4') {
-          return (
-            <div key={i} className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-              <div className="nexus-morph-block h-24" />
-              <div className="nexus-morph-block h-24" />
-              <div className="nexus-morph-block h-24" />
-              <div className="nexus-morph-block h-24" />
-            </div>
-          );
-        }
-        if (kind === 'grid-2') {
-          return (
-            <div key={i} className="grid grid-cols-1 sm:grid-cols-2 gap-4 flex-1 min-h-[120px]">
-              <div className="nexus-morph-block h-full" />
-              <div className="nexus-morph-block h-full" />
-            </div>
-          );
-        }
-        if (kind === 'list-header') {
-          return <div key={i} className="nexus-morph-block h-12 w-full" />;
-        }
-        if (kind === 'list-rows') {
-          return (
-            <div key={i} className="space-y-3 flex-1">
-              <div className="nexus-morph-block h-16 w-full" />
-              <div className="nexus-morph-block h-16 w-full" />
-              <div className="nexus-morph-block h-16 w-full" />
-              <div className="nexus-morph-block h-16 w-full" />
-            </div>
-          );
-        }
-        if (kind === 'split-rail') {
-          return (
-            <div key={i} className="grid grid-cols-[240px_1fr] gap-4 flex-1 min-h-[260px]">
-              <div className="nexus-morph-block h-full" />
-              <div className="nexus-morph-block h-full" />
-            </div>
-          );
-        }
-        return <div key={i} className="nexus-morph-block h-20 w-full" />;
-      })}
-    </div>
-  );
-}
+import { fzMonogram, getTopDockLogoRect } from '@nexus/ui';
 
 export default function NexusAuthModal({
   isOpen,
@@ -67,7 +9,6 @@ export default function NexusAuthModal({
   onSuccess,
   fullPage = false,
   productName = nexusAuth.clientProductName,
-  morphTarget = 'account',
   justLoggedOut = false,
 }) {
   const reduceMotion = useReducedMotion();
@@ -98,12 +39,9 @@ export default function NexusAuthModal({
   const [successMsg, setSuccessMsg] = useState(null);
   const [countdown, setCountdown] = useState(0);
   const [introReady, setIntroReady] = useState(!fullPage || reduceMotion || justLoggedOut);
-  const [authPhase, setAuthPhase] = useState(justLoggedOut ? 'locking' : 'idle'); // 'idle' | 'locking' | 'unlocking' | 'morphing'
-  const [dialogBox, setDialogBox] = useState(null);
-  const [isExpanded, setIsExpanded] = useState(false);
+  const [authPhase, setAuthPhase] = useState(justLoggedOut ? 'locking' : 'idle'); // 'idle' | 'locking' | 'unlocking' | 'exiting'
   const [flyingLogo, setFlyingLogo] = useState(null);
   const [flyingActive, setFlyingActive] = useState(false);
-  const dialogRef = useRef(null);
   const brandImgRef = useRef(null);
   const pendingAuthRef = useRef(null);
   const morphTimerRef = useRef(null);
@@ -121,8 +59,6 @@ export default function NexusAuthModal({
       setSuccessMsg(null);
       setLoading(false);
       setAuthPhase(justLoggedOut ? 'locking' : 'idle');
-      setDialogBox(null);
-      setIsExpanded(false);
       setFlyingLogo(null);
       setFlyingActive(false);
     }
@@ -165,64 +101,46 @@ export default function NexusAuthModal({
       return;
     }
 
-    // Phase 1 (0-220ms): Show centered green glow behind the real FZ monogram & blur-exit form
+    // Phase 1 (0-180ms): Centered green glow behind the FZ monogram + form blur-exit
     setAuthPhase('unlocking');
 
     if (fullPage) {
       window.setTimeout(() => {
-        const startDialog = dialogRef.current?.getBoundingClientRect();
         const startLogo = brandImgRef.current?.getBoundingClientRect();
-        if (!startDialog || !startLogo) {
-          finishAuthTransition();
-          return;
+        if (startLogo) {
+          const targetLogo = getTopDockLogoRect();
+          const targetScale = targetLogo.height / Math.max(1, startLogo.height);
+          setFlyingLogo({
+            left: startLogo.left,
+            top: startLogo.top,
+            width: startLogo.width,
+            dx: targetLogo.left - startLogo.left,
+            dy: targetLogo.top - startLogo.top,
+            scale: targetScale,
+          });
         }
 
-        const targetDialog = getMorphTargetRect(morphTarget);
-        const targetLogo = getTopDockLogoRect();
-        const targetScale = targetLogo.height / Math.max(1, startLogo.height);
-
-        setDialogBox({
-          start: {
-            left: startDialog.left,
-            top: startDialog.top,
-            width: startDialog.width,
-            height: startDialog.height,
-            borderRadius: 24,
-          },
-          target: targetDialog,
-        });
-
-        setFlyingLogo({
-          left: startLogo.left,
-          top: startLogo.top,
-          width: startLogo.width,
-          dx: targetLogo.left - startLogo.left,
-          dy: targetLogo.top - startLogo.top,
-          scale: targetScale,
-        });
-
-        // Phase 2 (220-700ms): Swap to independent fixed morph shell + flying FZ monogram
-        setAuthPhase('morphing');
+        // Phase 2 (180-620ms): Fade modal out & fly FZ monogram to top-dock left edge
+        setAuthPhase('exiting');
         requestAnimationFrame(() => {
           requestAnimationFrame(() => {
-            setIsExpanded(true);
             setFlyingActive(true);
           });
         });
 
         morphTimerRef.current = window.setTimeout(() => {
           finishAuthTransition();
-        }, 500);
-      }, 220);
+        }, 440);
+      }, 180);
     } else {
       morphTimerRef.current = window.setTimeout(() => {
         finishAuthTransition();
-      }, 320);
+      }, 300);
     }
   };
 
   const brandAuthState =
-    authPhase === 'unlocking' || authPhase === 'morphing'
+    authPhase === 'unlocking' || authPhase === 'exiting'
       ? 'unlocking'
       : authPhase === 'locking'
         ? 'locking'
@@ -467,11 +385,12 @@ export default function NexusAuthModal({
           }}
         >
           <div
-            ref={dialogRef}
             className={`nexus-auth-dialog${fullPage ? ' nexus-auth-dialog--page' : ''}${fullPage && !introReady ? ' is-intro' : ''}`}
             style={{
-              opacity: authPhase === 'morphing' ? 0 : 1,
-              transition: 'opacity 0.14s ease',
+              opacity: authPhase === 'exiting' ? 0 : 1,
+              transform: authPhase === 'exiting' ? 'scale(0.97) translateY(-10px)' : 'scale(1) translateY(0)',
+              filter: authPhase === 'exiting' ? 'blur(8px)' : 'none',
+              transition: 'opacity 0.28s ease, transform 0.36s cubic-bezier(0.16, 1, 0.3, 1), filter 0.28s ease',
             }}
           >
             <div
@@ -482,6 +401,7 @@ export default function NexusAuthModal({
                 ref={brandImgRef}
                 src={fzMonogram}
                 alt="FZ monogram"
+                className={flyingLogo ? 'is-flying-source' : undefined}
               />
               {introReady && (
                 <span>
@@ -496,7 +416,7 @@ export default function NexusAuthModal({
 
             {(!fullPage || introReady) && (
               <div
-                className={`nexus-auth-form${authPhase === 'unlocking' || authPhase === 'morphing' ? ' animate-login-exit' : ' content-in'}`}
+                className={`nexus-auth-form${authPhase === 'unlocking' || authPhase === 'exiting' ? ' animate-login-exit' : ' content-in'}`}
               >
                 <div className="flex items-center justify-between mb-6">
             <div className="flex items-center gap-3">
@@ -897,22 +817,6 @@ export default function NexusAuthModal({
           </div>
         </motion.div>
       </AnimatePresence>
-
-      {authPhase === 'morphing' && dialogBox && (
-        <div
-          aria-hidden="true"
-          className={`nexus-auth-morph-shell${isExpanded ? ' is-expanded' : ''}`}
-          style={{
-            left: `${(isExpanded ? dialogBox.target : dialogBox.start).left}px`,
-            top: `${(isExpanded ? dialogBox.target : dialogBox.start).top}px`,
-            width: `${(isExpanded ? dialogBox.target : dialogBox.start).width}px`,
-            height: `${(isExpanded ? dialogBox.target : dialogBox.start).height}px`,
-            borderRadius: `${(isExpanded ? dialogBox.target : dialogBox.start).borderRadius}px`,
-          }}
-        >
-          <MorphSkeleton target={morphTarget} />
-        </div>
-      )}
 
       {flyingLogo && (
         <img
