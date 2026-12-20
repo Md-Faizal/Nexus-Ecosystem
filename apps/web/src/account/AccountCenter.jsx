@@ -173,10 +173,8 @@ export default function AccountCenter() {
     setLoading(true);
     setSignedOut(false);
     try {
-      const token = nexusAuth.getAccessToken();
       const meRes = await fetch('/api/auth/me', {
         credentials: 'include',
-        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
       });
       if (meRes.status === 401 || meRes.status === 403) {
         setLoading(false);

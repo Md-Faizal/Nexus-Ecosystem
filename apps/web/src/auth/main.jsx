@@ -62,18 +62,8 @@ function AuthHostApp() {
 
   useEffect(() => {
     let active = true;
-    const token = (() => {
-      try {
-        return localStorage.getItem('nexus_auth_token');
-      } catch {
-        return null;
-      }
-    })();
 
-    fetch('/api/auth/me', {
-      credentials: 'include',
-      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-    })
+    fetch('/api/auth/me', { credentials: 'include' })
       .then((res) => {
         if (!active) return;
         if (res.ok) {

@@ -111,6 +111,26 @@ export class NexusAuthClient {
       headers
     });
 
+    // If a stale localStorage Bearer token failed, retry once using the .faizal.uk HttpOnly cookie
+    if (res.status === 401 && headers['Authorization']) {
+      this.setSession(null, null);
+      const retryHeaders = { ...headers };
+      delete retryHeaders['Authorization'];
+      const retryRes = await fetch(`${this.baseUrl}${path}`, {
+        credentials: 'include',
+        ...options,
+        headers: retryHeaders
+      });
+      const retryData = await retryRes.json().catch(() => ({}));
+      if (!retryRes.ok) {
+        const err = new Error(retryData.error || `HTTP ${retryRes.status}`);
+        err.status = retryRes.status;
+        err.account_exists = retryData.account_exists;
+        throw err;
+      }
+      return retryData;
+    }
+
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       const err = new Error(data.error || `HTTP ${res.status}`);

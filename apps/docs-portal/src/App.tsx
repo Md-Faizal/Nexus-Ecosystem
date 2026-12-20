@@ -223,11 +223,7 @@ export default function App() {
   };
 
   const loadProfile = () => {
-    const token = localStorage.getItem('nexus_auth_token');
-    fetch('/api/auth/me', {
-      credentials: 'include',
-      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-    })
+    fetch('/api/auth/me', { credentials: 'include' })
       .then((r) => {
         if (r.status === 401 || r.status === 403) {
           setSignedOut(true);
