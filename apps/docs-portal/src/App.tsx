@@ -37,9 +37,9 @@ import {
   type LiveSite,
   type QuickLink,
 } from './data/catalog';
-import { AnimatedSegmentedSlider } from './components/AnimatedSegmentedSlider';
+import { AnimatedSegmentedSlider } from '@nexus/ui/AnimatedSegmentedSlider.jsx';
+import { DynamicHalftoneBackground } from '@nexus/ui/DynamicHalftoneBackground.jsx';
 import { BetterStackLogo, CloudflareLogo, GitHubLogo } from './components/BrandLogos';
-import { DynamicHalftoneBackground } from './components/DynamicHalftoneBackground';
 
 type Tab = 'docs' | 'sites' | 'infra' | 'links' | 'agent';
 type ThemeMode = 'system' | 'light' | 'dark';
