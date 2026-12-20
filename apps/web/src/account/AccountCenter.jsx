@@ -5,14 +5,21 @@ import {
   BookOpen,
   Check,
   ChevronDown,
+  ChevronRight,
+  ExternalLink,
   KeyRound,
   Laptop,
   Layers3,
+  Lock,
   LogOut,
+  Monitor,
+  Moon,
   RefreshCw,
   Search,
   Server,
   Shield,
+  SlidersHorizontal,
+  Sun,
   UserRound,
   X,
 } from 'lucide-react';
@@ -20,17 +27,15 @@ import { monogramComplete } from '../assets';
 import { nexusAuth } from '../sdk/nexus-auth';
 import NexusAuthModal from '../shared/NexusAuthModal';
 import NexusAuthLoader from '../shared/NexusAuthLoader';
-import DynamicHalftoneBackground from '../shared/DynamicHalftoneBackground';
-import ThemeModeToggle from '../shared/ThemeModeToggle';
-import AnimatedSegmentedSlider from '../shared/AnimatedSegmentedSlider';
+import { AnimatedSegmentedSlider } from './components/AnimatedSegmentedSlider';
+import { DynamicHalftoneBackground } from './components/DynamicHalftoneBackground';
+import { readableEvent } from './components/ui';
 import { OverviewTab } from './tabs/OverviewTab';
 import { AppsTab } from './tabs/AppsTab';
 import { DevicesTab } from './tabs/DevicesTab';
 import { SecurityTab } from './tabs/SecurityTab';
 import { ActivityTab } from './tabs/ActivityTab';
-import { readableEvent } from './accountHelpers';
-import '../shared/tokens.css';
-import './account-center.css';
+import './account.css';
 
 const TABS = [
   { id: 'overview', label: 'Overview', icon: UserRound },
@@ -42,6 +47,7 @@ const TABS = [
 
 const EMPTY_DATA = {
   grants: [],
+  apps: [],
   sessions: [],
   tokens: [],
   activity: [],
@@ -63,22 +69,82 @@ function getInitialTab() {
 }
 
 export default function AccountCenter() {
+  const [tab, setTab] = useState(getInitialTab);
   const [user, setUser] = useState(null);
   const [data, setData] = useState(EMPTY_DATA);
   const [loading, setLoading] = useState(true);
   const [signedOut, setSignedOut] = useState(false);
-  const [tab, setTab] = useState(getInitialTab);
-  const [notice, setNotice] = useState(null);
   const [busyAction, setBusyAction] = useState('');
+  const [notice, setNotice] = useState(null);
 
-  // Search state
+  // Basic / Advanced toggle (matches docs portal)
+  const [advanced, setAdvanced] = useState(() => {
+    try {
+      return localStorage.getItem('nexus_account_advanced') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  // Theme mode (matches docs portal: system / light / dark)
+  const [themeMode, setThemeMode] = useState(() => {
+    try {
+      const saved =
+        localStorage.getItem('nexus_account_theme') ||
+        localStorage.getItem('nexus_theme_mode');
+      if (saved === 'light' || saved === 'dark' || saved === 'system') return saved;
+    } catch {
+      // ignore
+    }
+    return 'system';
+  });
+
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const apply = () => {
+      const isDark = themeMode === 'dark' || (themeMode === 'system' && mq.matches);
+      document.documentElement.classList.toggle('dark', isDark);
+    };
+    apply();
+    try {
+      localStorage.setItem('nexus_account_theme', themeMode);
+      localStorage.setItem('nexus_theme_mode', themeMode);
+    } catch {
+      // ignore
+    }
+    if (themeMode === 'system') {
+      mq.addEventListener('change', apply);
+      return () => mq.removeEventListener('change', apply);
+    }
+    return undefined;
+  }, [themeMode]);
+
+  const cycleTheme = () => {
+    const order = ['system', 'light', 'dark'];
+    setThemeMode((prev) => order[(order.indexOf(prev) + 1) % order.length]);
+  };
+
+  const toggleAdvanced = () => {
+    const next = !advanced;
+    setAdvanced(next);
+    try {
+      localStorage.setItem('nexus_account_advanced', String(next));
+    } catch {
+      // ignore
+    }
+  };
+
+  const ThemeIcon = themeMode === 'light' ? Sun : themeMode === 'dark' ? Moon : Monitor;
+
+  // Search state (docs portal pattern: auto-tab switch + cancel-restore + arrow keys)
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
+  const [searchIdx, setSearchIdx] = useState(0);
   const searchRef = useRef(null);
   const searchInputRef = useRef(null);
   const preSearchTabRef = useRef(null);
 
-  // Profile dropdown state
+  // Profile dropdown
   const [profileOpen, setProfileOpen] = useState(false);
   const profileRef = useRef(null);
 
@@ -86,15 +152,34 @@ export default function AccountCenter() {
     setNotice({ type, text });
   }, []);
 
+  useEffect(() => {
+    if (!notice) return undefined;
+    const timer = window.setTimeout(() => setNotice(null), 4200);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  const navigateTab = useCallback((nextTab) => {
+    setTab(nextTab);
+    window.history.replaceState(null, '', `/account#${nextTab}`);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const restorePreSearchTab = useCallback(() => {
+    if (preSearchTabRef.current) {
+      setTab(preSearchTabRef.current);
+      window.history.replaceState(null, '', `/account#${preSearchTabRef.current}`);
+      preSearchTabRef.current = null;
+    }
+  }, []);
+
   const loadAccount = useCallback(async () => {
     setLoading(true);
     setSignedOut(false);
     try {
+      const token = nexusAuth.getAccessToken();
       const meRes = await fetch('/api/auth/me', {
         credentials: 'include',
-        headers: nexusAuth.getAccessToken()
-          ? { Authorization: `Bearer ${nexusAuth.getAccessToken()}` }
-          : undefined,
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
       });
       if (meRes.status === 401 || meRes.status === 403) {
         setLoading(false);
@@ -111,6 +196,7 @@ export default function AccountCenter() {
 
       const endpoints = [
         ['grants', '/api/auth/grants', 'grants'],
+        ['apps', '/api/auth/apps', 'apps'],
         ['sessions', '/api/auth/sessions', 'sessions'],
         ['tokens', '/api/auth/tokens', 'tokens'],
         ['activity', '/api/auth/activity', 'activity'],
@@ -120,8 +206,8 @@ export default function AccountCenter() {
       );
       const nextData = { ...EMPTY_DATA, errors: {} };
 
-      results.forEach((result, index) => {
-        const [key, , listKey] = endpoints[index];
+      results.forEach((result, idx) => {
+        const [key, , listKey] = endpoints[idx];
         if (result.status === 'fulfilled') {
           nextData[key] = result.value[listKey] || [];
         } else {
@@ -157,32 +243,9 @@ export default function AccountCenter() {
   }, [loadAccount]);
 
   useEffect(() => {
-    const syncHash = () => {
-      const next = getInitialTab();
-      setTab(next);
-    };
+    const syncHash = () => setTab(getInitialTab());
     window.addEventListener('hashchange', syncHash);
     return () => window.removeEventListener('hashchange', syncHash);
-  }, []);
-
-  useEffect(() => {
-    if (!notice) return undefined;
-    const timer = window.setTimeout(() => setNotice(null), 4500);
-    return () => window.clearTimeout(timer);
-  }, [notice]);
-
-  const navigateTab = useCallback((nextTab) => {
-    setTab(nextTab);
-    window.history.replaceState(null, '', `/account#${nextTab}`);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
-
-  const restorePreSearchTab = useCallback(() => {
-    if (preSearchTabRef.current) {
-      setTab(preSearchTabRef.current);
-      window.history.replaceState(null, '', `/account#${preSearchTabRef.current}`);
-      preSearchTabRef.current = null;
-    }
   }, []);
 
   useEffect(() => {
@@ -201,7 +264,7 @@ export default function AccountCenter() {
       } else if (e.key === 'Escape') {
         setSearchOpen(false);
         setProfileOpen(false);
-        if (query) {
+        if (preSearchTabRef.current) {
           setQuery('');
           restorePreSearchTab();
         }
@@ -213,98 +276,142 @@ export default function AccountCenter() {
       document.removeEventListener('mousedown', onOutside);
       document.removeEventListener('keydown', onKey);
     };
-  }, [query, restorePreSearchTab]);
+  }, [restorePreSearchTab]);
 
-  // Search index across all Account data
+  const q = query.trim().toLowerCase();
+
+  // Unified global search results (same structure as docs portal)
   const searchResults = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return [];
-    const items = [];
+    const hits = [];
+    const match = (s) => Boolean(s && String(s).toLowerCase().includes(q));
 
-    for (const grant of data.grants) {
-      const hay = `${grant.app_name || ''} ${grant.app_slug || ''} ${grant.description || ''}`.toLowerCase();
-      if (hay.includes(q)) {
-        items.push({
-          id: `grant-${grant.id}`,
-          tab: 'apps',
-          group: 'App',
-          title: grant.app_name,
-          sub: grant.description || grant.app_slug,
-          icon: Layers3,
+    if (!q || TABS.some((t) => match(t.label))) {
+      TABS.forEach((t) => {
+        if (!q || match(t.label)) {
+          hits.push({
+            id: `tab-${t.id}`,
+            group: 'Pages',
+            title: t.label,
+            meta: 'Switch view',
+            onSelect: () => navigateTab(t.id),
+          });
+        }
+      });
+    }
+
+    data.grants.forEach((g) => {
+      if (match(g.app_name) || match(g.app_slug) || match(g.description)) {
+        hits.push({
+          id: `grant-${g.id}`,
+          group: 'Authorized Apps',
+          title: g.app_name,
+          meta: g.app_slug || 'Connected app',
+          onSelect: () => navigateTab('apps'),
         });
       }
-    }
-    for (const session of data.sessions) {
-      const hay = `${session.device_name || ''} ${session.client_app || ''} ${session.ip_address || ''}`.toLowerCase();
-      if (hay.includes(q)) {
-        items.push({
-          id: `session-${session.id}`,
-          tab: 'devices',
-          group: 'Device',
-          title: session.device_name || session.client_app || 'Device',
-          sub: session.ip_address || session.device_type || 'Session',
-          icon: Laptop,
+    });
+
+    data.apps.forEach((a) => {
+      if (match(a.name) || match(a.slug) || match(a.description)) {
+        hits.push({
+          id: `app-${a.id}`,
+          group: 'Ecosystem Apps',
+          title: a.name,
+          meta: a.is_first_party ? 'First-party' : 'Third-party',
+          onSelect: () => navigateTab('apps'),
         });
       }
-    }
-    for (const token of data.tokens) {
-      const hay = `${token.name || ''} ${token.prefix || ''}`.toLowerCase();
-      if (hay.includes(q)) {
-        items.push({
-          id: `token-${token.id}`,
-          tab: 'security',
-          group: 'Token',
-          title: token.name,
-          sub: `${token.prefix}••••••`,
-          icon: KeyRound,
+    });
+
+    data.sessions.forEach((s) => {
+      if (match(s.device_name) || match(s.client_app) || match(s.ip_address) || match(s.device_type)) {
+        hits.push({
+          id: `session-${s.id}`,
+          group: 'Devices',
+          title: s.device_name || s.client_app || 'Device',
+          meta: s.is_current ? 'This device' : s.ip_address || 'Session',
+          onSelect: () => navigateTab('devices'),
         });
       }
-    }
-    for (const sec of ['Password', 'Security PIN', 'Recovery question', 'Tokens']) {
-      if (sec.toLowerCase().includes(q)) {
-        items.push({
-          id: `sec-${sec}`,
-          tab: 'security',
-          group: 'Security',
-          title: sec,
-          sub: 'Open Security settings',
-          icon: Shield,
+    });
+
+    data.tokens.forEach((t) => {
+      if (match(t.name) || match(t.prefix)) {
+        hits.push({
+          id: `token-${t.id}`,
+          group: 'Tokens',
+          title: t.name,
+          meta: `${t.prefix}••••••`,
+          onSelect: () => navigateTab('security'),
         });
       }
-    }
-    for (const ev of data.activity) {
+    });
+
+    ['Password reset', 'Security PIN', 'Recovery question', 'CLI device authorization'].forEach(
+      (label) => {
+        if (q && match(label)) {
+          hits.push({
+            id: `action-${label}`,
+            group: 'Security',
+            title: label,
+            meta: label.includes('CLI') ? 'Devices' : 'Security',
+            onSelect: () => navigateTab(label.includes('CLI') ? 'devices' : 'security'),
+          });
+        }
+      }
+    );
+
+    data.activity.forEach((ev) => {
       const title = readableEvent(ev.event);
-      const hay = `${title} ${ev.details || ''}`.toLowerCase();
-      if (hay.includes(q)) {
-        items.push({
+      if (q && (match(title) || match(ev.details))) {
+        hits.push({
           id: `act-${ev.id}`,
-          tab: 'activity',
           group: 'Activity',
           title,
-          sub: ev.details || 'Account event',
-          icon: Activity,
+          meta: ev.details || 'Account event',
+          onSelect: () => navigateTab('activity'),
         });
       }
-    }
-    return items.slice(0, 12);
-  }, [query, data]);
+    });
 
-  const handleQueryChange = (val) => {
-    if (!preSearchTabRef.current && val.trim().length > 0) {
+    return hits.slice(0, 12);
+  }, [q, data, navigateTab]);
+
+  // Auto-switch to the best matching tab while typing
+  useEffect(() => {
+    if (!q || q.length < 2) {
+      if (!q && preSearchTabRef.current) {
+        restorePreSearchTab();
+      }
+      return;
+    }
+    if (!preSearchTabRef.current) {
       preSearchTabRef.current = tab;
     }
-    setQuery(val);
-    setSearchOpen(val.trim().length > 0);
-    if (val.trim().length === 0) {
-      restorePreSearchTab();
+    const counts = {
+      overview: 'overview profile identity checkup email'.includes(q) ? 1 : 0,
+      apps:
+        data.grants.filter((g) => `${g.app_name} ${g.app_slug} ${g.description}`.toLowerCase().includes(q)).length +
+        data.apps.filter((a) => `${a.name} ${a.slug} ${a.description}`.toLowerCase().includes(q)).length,
+      devices:
+        data.sessions.filter((s) => `${s.device_name} ${s.client_app} ${s.ip_address}`.toLowerCase().includes(q)).length +
+        ('cli device authorize code'.includes(q) ? 1 : 0),
+      security:
+        data.tokens.filter((t) => `${t.name} ${t.prefix}`.toLowerCase().includes(q)).length +
+        ('password pin recovery question token pat'.includes(q) ? 1 : 0),
+      activity: data.activity.filter((ev) => `${readableEvent(ev.event)} ${ev.details}`.toLowerCase().includes(q)).length,
+    };
+    if (counts[tab] === 0) {
+      const next = TABS.map((t) => t.id).find((id) => counts[id] > 0);
+      if (next) setTab(next);
     }
-  };
+  }, [q, data, tab, restorePreSearchTab]);
 
-  const selectSearchResult = (item) => {
+  const runSearchHit = (hit) => {
     preSearchTabRef.current = null;
     setSearchOpen(false);
     setQuery('');
-    navigateTab(item.tab);
+    hit.onSelect();
   };
 
   const runAction = async (actionId, action, successText) => {
@@ -326,11 +433,11 @@ export default function AccountCenter() {
       await navigator.clipboard.writeText(text);
       notify('success', successText);
     } catch {
-      notify('error', 'Clipboard access is unavailable in this browser.');
+      notify('error', 'Clipboard access is unavailable.');
     }
   };
 
-  const signOut = async () => {
+  const handleLogout = async () => {
     setBusyAction('sign-out');
     setProfileOpen(false);
     try {
@@ -343,13 +450,12 @@ export default function AccountCenter() {
   };
 
   const accountUrl = new URL('/account', window.location.origin).toString();
-  const initials =
-    user?.full_name
-      ?.trim()
-      ?.split(/\s+/)
-      .slice(0, 2)
-      .map((s) => s[0]?.toUpperCase())
-      .join('') || 'N';
+  const initials = (user?.full_name || user?.email || 'MF')
+    .split(/\s+/)
+    .map((p) => p[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
 
   if (signedOut) {
     return (
@@ -364,180 +470,234 @@ export default function AccountCenter() {
   }
 
   return (
-    <main className="nexus-account-shell min-h-screen relative">
+    <div className="nexus-account-root relative min-h-screen flex flex-col pt-20 pb-28">
       <DynamicHalftoneBackground />
 
-      {/* ─── FLOATING TOP LIQUID-GLASS DOCK ─── */}
-      <div className="sticky top-3 z-40 px-3 sm:px-6 pt-3">
-        <header className="floating-dock max-w-3xl mx-auto h-14 px-2.5 sm:px-3 rounded-full flex items-center gap-2 sm:gap-3">
-          {/* Back button + FZ monogram */}
-          <div className="flex items-center gap-2 shrink-0">
+      {/* Floating Glass Header Dock (copied from docs portal) */}
+      <div className="fixed top-4 left-1/2 z-40 -translate-x-1/2 w-[calc(100%-24px)] max-w-4xl">
+        <header className="floating-dock rounded-full px-2.5 sm:px-3.5 py-1.5 flex items-center justify-between gap-2 sm:gap-3">
+          <div className="flex items-center gap-2 min-w-0">
             <a
               href="/"
               aria-label="Back to Nexus"
               title="Back to Nexus"
-              className="liquid-glass-circle w-9 h-9 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+              className="liquid-glass-circle h-8 w-8 text-slate-300 hover:text-[#89ff00] shrink-0"
             >
-              <ArrowLeft className="w-4 h-4" />
+              <ArrowLeft className="w-3.5 h-3.5" />
             </a>
-            <a
-              href="/account#overview"
-              onClick={(e) => {
-                e.preventDefault();
-                navigateTab('overview');
-              }}
-              className="hidden sm:inline-flex items-center px-1"
-              title="Nexus Account"
+            <button
+              type="button"
+              onClick={() => navigateTab('overview')}
+              className="flex items-center gap-2.5 min-w-0 cursor-pointer"
             >
-              <img src={monogramComplete} alt="FZ" className="h-5 w-auto block" />
-            </a>
+              <img
+                src={monogramComplete}
+                alt="FZ"
+                className="h-5 w-auto shrink-0 drop-shadow-[0_0_12px_rgba(137,255,0,0.28)]"
+              />
+              <span className="hidden sm:flex items-center gap-2 min-w-0">
+                <span className="text-sm font-semibold text-white truncate">Account</span>
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-mono-code bg-[#89ff00]/12 text-[#89ff00] border border-[#89ff00]/25">
+                  <Lock className="w-2.5 h-2.5" />
+                  SSO
+                </span>
+              </span>
+            </button>
           </div>
 
-          {/* Search bar */}
-          <div ref={searchRef} className="relative flex-1 min-w-0">
-            <div className="liquid-glass-pill h-9 px-3 rounded-full flex items-center gap-2">
-              <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-              <input
-                ref={searchInputRef}
-                type="text"
-                value={query}
-                onFocus={() => query.trim() && setSearchOpen(true)}
-                onChange={(e) => handleQueryChange(e.target.value)}
-                placeholder="Search apps, devices, tokens…"
-                className="w-full min-w-0 bg-transparent text-xs text-slate-900 dark:text-white placeholder:text-slate-400 outline-none"
-              />
-              {query ? (
-                <button
-                  type="button"
-                  onClick={() => handleQueryChange('')}
-                  aria-label="Clear search"
-                  className="text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              ) : (
-                <kbd className="hidden md:inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-mono text-slate-400 bg-slate-900/[0.05] dark:bg-white/[0.06]">
-                  Ctrl K
-                </kbd>
-              )}
-            </div>
+          <div className="relative flex-1 max-w-sm" ref={searchRef}>
+            <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              ref={searchInputRef}
+              value={query}
+              onFocus={() => {
+                if (query.trim().length > 0) setSearchOpen(true);
+              }}
+              onChange={(e) => {
+                const next = e.target.value;
+                setQuery(next);
+                setSearchIdx(0);
+                setSearchOpen(next.trim().length > 0);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  setSearchOpen(true);
+                  setSearchIdx((i) => (searchResults.length ? (i + 1) % searchResults.length : 0));
+                } else if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  setSearchIdx((i) =>
+                    searchResults.length ? (i - 1 + searchResults.length) % searchResults.length : 0
+                  );
+                } else if (e.key === 'Enter' && searchOpen && searchResults[searchIdx]) {
+                  e.preventDefault();
+                  runSearchHit(searchResults[searchIdx]);
+                }
+              }}
+              placeholder="Search apps, devices, tokens, activity... (Ctrl+K)"
+              className="liquid-glass-pill w-full pl-8 pr-8 py-1.5 text-xs rounded-full text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-[#89ff00]/50"
+            />
+            {query && (
+              <button
+                type="button"
+                aria-label="Clear search"
+                onClick={() => {
+                  setQuery('');
+                  setSearchIdx(0);
+                  setSearchOpen(false);
+                  restorePreSearchTab();
+                  searchInputRef.current?.focus();
+                }}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-white transition cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
 
-            {searchOpen && query.trim().length > 0 && (
-              <div className="liquid-glass-panel no-scrollbar absolute left-0 right-0 top-12 max-h-72 overflow-y-auto p-1.5 z-50">
+            {searchOpen && q.length > 0 && (
+              <div className="absolute left-0 right-0 mt-2.5 liquid-glass-panel p-1.5 z-50 content-in max-h-80 overflow-y-auto no-scrollbar">
                 {searchResults.length === 0 ? (
-                  <div className="px-3 py-4 text-center text-xs text-slate-500 dark:text-slate-400">
-                    No results for &ldquo;{query.trim()}&rdquo;
+                  <div className="px-3 py-4 text-center text-xs text-slate-500">
+                    No matches for &ldquo;{query}&rdquo;
                   </div>
                 ) : (
-                  searchResults.map((item) => {
-                    const Icon = item.icon;
-                    return (
+                  <div className="space-y-0.5">
+                    {searchResults.map((hit, idx) => (
                       <button
-                        key={item.id}
+                        key={hit.id}
                         type="button"
-                        onClick={() => selectSearchResult(item)}
-                        className="w-full flex items-center gap-3 px-3 py-2 rounded-2xl text-left hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
+                        onMouseEnter={() => setSearchIdx(idx)}
+                        onClick={() => runSearchHit(hit)}
+                        className={`w-full text-left px-3 py-2 rounded-xl flex items-center justify-between gap-3 transition cursor-pointer ${
+                          idx === searchIdx
+                            ? 'bg-[#89ff00]/14 text-white'
+                            : 'hover:bg-white/[0.05] text-slate-200'
+                        }`}
                       >
-                        <Icon className="w-4 h-4 text-[#3f7d00] dark:text-[#89ff00] shrink-0" />
-                        <div className="min-w-0 flex-1">
-                          <div className="text-xs font-medium text-slate-900 dark:text-white truncate">
-                            {item.title}
-                          </div>
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                            {item.sub}
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium truncate">{hit.title}</div>
+                          <div className="text-[10px] font-mono-code text-slate-500 truncate">
+                            {hit.group} · {hit.meta}
                           </div>
                         </div>
-                        <span className="text-[10px] font-mono uppercase text-slate-400 shrink-0">
-                          {item.group}
-                        </span>
+                        <ChevronRight className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                       </button>
-                    );
-                  })
+                    ))}
+                  </div>
                 )}
               </div>
             )}
           </div>
 
-          {/* Profile capsule */}
-          <div ref={profileRef} className="relative shrink-0">
+          <div className="relative" ref={profileRef}>
             <button
               type="button"
               onClick={() => setProfileOpen((v) => !v)}
-              className="liquid-glass-pill h-9 pl-1.5 pr-2.5 rounded-full flex items-center gap-1.5 cursor-pointer"
+              className="liquid-glass-pill flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full cursor-pointer"
             >
-              <span className="w-6 h-6 rounded-full bg-[#89ff00]/20 text-[#3f7d00] dark:text-[#89ff00] text-[11px] font-bold flex items-center justify-center overflow-hidden">
+              <span className="h-6 w-6 rounded-full bg-[#89ff00]/15 border border-[#89ff00]/35 flex items-center justify-center text-[10px] font-mono-code font-bold text-[#89ff00] overflow-hidden">
                 {user?.avatar_url ? (
                   <img src={user.avatar_url} alt="" className="w-full h-full object-cover" />
                 ) : (
                   initials
                 )}
               </span>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+              <span className="hidden sm:inline text-xs font-medium text-slate-200 max-w-[110px] truncate">
+                {user?.full_name || 'Account'}
+              </span>
+              <ChevronDown className="w-3 h-3 text-slate-400" />
             </button>
 
             {profileOpen && (
-              <div className="liquid-glass-panel absolute right-0 top-12 w-64 p-2 z-50 space-y-1">
-                <div className="px-3 py-2.5 border-b border-slate-900/[0.06] dark:border-white/[0.06]">
-                  <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">
-                    {user?.full_name || 'Account'}
-                  </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                    {user?.email || 'Loading account…'}
+              <div className="absolute right-0 mt-2.5 w-64 liquid-glass-panel p-2 z-50 content-in">
+                <div className="px-3 py-2 border-b border-white/[0.08] flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-white truncate">
+                      {user?.full_name || 'Account'}
+                    </div>
+                    <div className="text-[11px] font-mono-code text-slate-400 truncate">
+                      {user?.email || 'Loading account…'}
+                    </div>
                   </div>
                 </div>
-
-                <a
-                  href="https://docs.faizal.uk"
-                  className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.06] transition-colors"
-                >
-                  <BookOpen className="w-3.5 h-3.5 text-slate-400" />
-                  Docs
-                </a>
-                <a
-                  href="/admin"
-                  className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.06] transition-colors"
-                >
-                  <Server className="w-3.5 h-3.5 text-slate-400" />
-                  Admin console
-                </a>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setProfileOpen(false);
-                    loadAccount();
-                  }}
-                  disabled={loading}
-                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.06] transition-colors cursor-pointer disabled:opacity-50"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 text-slate-400 ${loading ? 'animate-spin' : ''}`} />
-                  Refresh data
-                </button>
-                {user && (
+                <div className="py-1 space-y-0.5">
+                  <a
+                    href="https://docs.faizal.uk"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex items-center justify-between px-3 py-2 rounded-xl text-xs text-slate-200 hover:bg-white/[0.06]"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <BookOpen className="w-3.5 h-3.5 text-[#89ff00]" />
+                      Docs Hub
+                    </span>
+                    <ExternalLink className="w-3 h-3 text-slate-500" />
+                  </a>
+                  <a
+                    href="/admin"
+                    className="flex items-center justify-between px-3 py-2 rounded-xl text-xs text-slate-200 hover:bg-white/[0.06]"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <Server className="w-3.5 h-3.5 text-slate-400" />
+                      Admin Console
+                    </span>
+                    <ChevronRight className="w-3 h-3 text-slate-500" />
+                  </a>
                   <button
                     type="button"
-                    onClick={signOut}
+                    onClick={() => {
+                      setProfileOpen(false);
+                      loadAccount();
+                    }}
+                    disabled={loading}
+                    className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs text-slate-200 hover:bg-white/[0.06] cursor-pointer disabled:opacity-50"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <RefreshCw className={`w-3.5 h-3.5 text-slate-400 ${loading ? 'animate-spin' : ''}`} />
+                      Refresh
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      toggleAdvanced();
+                      setProfileOpen(false);
+                    }}
+                    className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs text-slate-200 hover:bg-white/[0.06] cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400" />
+                      Mode
+                    </span>
+                    <span className="font-mono-code text-[10px] text-[#89ff00]">
+                      {advanced ? 'ADV' : 'BASIC'}
+                    </span>
+                  </button>
+                </div>
+                <div className="pt-1 border-t border-white/[0.08]">
+                  <button
+                    type="button"
+                    onClick={handleLogout}
                     disabled={busyAction === 'sign-out'}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs text-rose-600 dark:text-rose-300 hover:bg-rose-500/10 transition-colors cursor-pointer disabled:opacity-50"
+                    className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs text-rose-300 hover:bg-rose-500/10 cursor-pointer disabled:opacity-50"
                   >
                     <LogOut className="w-3.5 h-3.5" />
                     Sign out
                   </button>
-                )}
+                </div>
               </div>
             )}
           </div>
         </header>
       </div>
 
-      {/* ─── FLOATING NOTICE TOAST ─── */}
+      {/* Floating Notice Toast */}
       {notice && (
-        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 px-4 max-w-[92vw]">
+        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 px-4 max-w-[92vw] content-in">
           <div
             role="status"
-            className={`liquid-glass-panel inline-flex items-center gap-2.5 px-4 py-2.5 text-xs font-medium ${
-              notice.type === 'success'
-                ? 'text-emerald-700 dark:text-[#89ff00]'
-                : 'text-rose-600 dark:text-rose-300'
+            className={`liquid-glass-panel inline-flex items-center gap-2.5 px-4 py-2 text-xs font-medium ${
+              notice.type === 'success' ? 'text-[#89ff00]' : 'text-rose-300'
             }`}
           >
             {notice.type === 'success' ? (
@@ -550,7 +710,7 @@ export default function AccountCenter() {
               type="button"
               onClick={() => setNotice(null)}
               aria-label="Dismiss"
-              className="opacity-60 hover:opacity-100 cursor-pointer"
+              className="opacity-70 hover:opacity-100 cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -558,8 +718,11 @@ export default function AccountCenter() {
         </div>
       )}
 
-      {/* ─── MAIN CONTENT ─── */}
-      <div className="relative z-10 max-w-3xl mx-auto px-3 sm:px-6 pt-5 pb-28 page-in">
+      {/* Main Content with Docs Portal Transition */}
+      <main
+        key={tab}
+        className="relative z-10 page-in flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-6 space-y-5"
+      >
         {loading && !user ? (
           <div className="min-h-[50vh] flex items-center justify-center">
             <NexusAuthLoader mode="loading" />
@@ -570,6 +733,7 @@ export default function AccountCenter() {
               <OverviewTab
                 user={user}
                 data={data}
+                advanced={advanced}
                 accountUrl={accountUrl}
                 onCopy={copyText}
                 onNavigate={navigateTab}
@@ -578,7 +742,9 @@ export default function AccountCenter() {
             {tab === 'apps' && (
               <AppsTab
                 grants={data.grants}
-                error={data.errors.grants}
+                apps={data.apps}
+                errors={data.errors}
+                advanced={advanced}
                 busyAction={busyAction}
                 onRetry={loadAccount}
                 onRevoke={(grant) =>
@@ -597,7 +763,10 @@ export default function AccountCenter() {
               <DevicesTab
                 sessions={data.sessions}
                 error={data.errors.sessions}
+                advanced={advanced}
                 busyAction={busyAction}
+                requestJson={requestJson}
+                onNotify={notify}
                 onRetry={loadAccount}
                 onRevokeSession={(session) =>
                   runAction(
@@ -623,6 +792,7 @@ export default function AccountCenter() {
                 user={user}
                 tokens={data.tokens}
                 error={data.errors.tokens}
+                advanced={advanced}
                 busyAction={busyAction}
                 requestJson={requestJson}
                 onNotify={notify}
@@ -644,28 +814,55 @@ export default function AccountCenter() {
               <ActivityTab
                 activity={data.activity}
                 error={data.errors.activity}
+                advanced={advanced}
+                query={query}
                 onRetry={loadAccount}
               />
             )}
           </>
         ) : (
-          <div className="squircle-surface p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+          <section className="squircle-surface p-8 text-center text-sm text-slate-400">
             Account profile unavailable.
-          </div>
+          </section>
         )}
-      </div>
+      </main>
 
-      {/* ─── FLOATING BOTTOM LIQUID-GLASS DOCK ─── */}
-      <div className="fixed bottom-4 inset-x-0 z-40 px-3 flex justify-center pointer-events-none">
+      {/* Fixed Bottom Floating Glass Dock (copied from docs portal) */}
+      <div className="fixed bottom-5 left-1/2 z-50 -translate-x-1/2 px-3 max-w-full">
         <nav
-          aria-label="Account sections"
-          className="floating-dock pointer-events-auto rounded-full p-1.5 flex items-center gap-1.5 max-w-full overflow-x-auto no-scrollbar"
+          aria-label="Account Navigation Dock"
+          className="floating-dock flex items-center gap-1 rounded-full p-1.5"
         >
           <AnimatedSegmentedSlider options={TABS} value={tab} onChange={navigateTab} />
-          <div className="w-px h-5 bg-slate-900/10 dark:bg-white/10 shrink-0" />
-          <ThemeModeToggle />
+
+          <div className="mx-1 h-5 w-px bg-white/10" />
+
+          <button
+            type="button"
+            onClick={cycleTheme}
+            title={`Theme: ${themeMode} (click to switch)`}
+            aria-label={`Theme: ${themeMode}`}
+            className="flex items-center gap-1 rounded-full px-2.5 py-2 text-xs font-medium text-slate-400 hover:bg-white/[0.08] hover:text-white transition cursor-pointer"
+          >
+            <ThemeIcon className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline capitalize">{themeMode}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleAdvanced}
+            title="Toggle Basic / Advanced"
+            className={`flex items-center gap-1 rounded-full px-2.5 py-2 text-xs font-mono-code font-medium transition cursor-pointer ${
+              advanced
+                ? 'bg-[#89ff00]/15 text-[#89ff00] border border-[#89ff00]/30'
+                : 'text-slate-400 hover:bg-white/[0.08] hover:text-white'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">{advanced ? 'ADV' : 'BSC'}</span>
+          </button>
         </nav>
       </div>
-    </main>
+    </div>
   );
 }

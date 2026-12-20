@@ -1,7 +1,0 @@
-/* Minimal shell styling — all liquid-glass tokens live in ../shared/tokens.css */
-.nexus-account-shell {
-  background-color: var(--nexus-bg-void);
-  color: var(--nexus-text-primary);
-  font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  transition: background-color 0.25s ease, color 0.2s ease;
-}

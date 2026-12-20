@@ -1,68 +1,184 @@
 import React from 'react';
-import { Layers3, Trash2 } from 'lucide-react';
+import { ExternalLink, Globe, Layers3, Trash2 } from 'lucide-react';
 import {
-  ConfirmActionButton,
+  ConfirmButton,
   EmptyState,
   SectionError,
   formatDate,
   parseScopes,
-} from '../accountHelpers';
+  safeOriginFromUri,
+} from '../components/ui';
 
-export function AppsTab({ grants, error, busyAction, onRetry, onRevoke }) {
+export function AppsTab({ grants, apps, errors, advanced, busyAction, onRetry, onRevoke }) {
+  const firstPartyApps = apps.filter((a) => a.is_first_party);
+  const thirdPartyApps = apps.filter((a) => !a.is_first_party);
+
   return (
-    <div className="space-y-4 content-in">
-      <div className="flex items-center justify-between px-1">
-        <div>
-          <p className="text-[11px] font-mono uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">
-            Connected apps ({grants.length})
-          </p>
+    <div className="space-y-5">
+      {/* Connected Grants */}
+      <section className="squircle-surface p-3 sm:p-4 space-y-2">
+        <div className="flex items-center justify-between px-2 pb-2 border-b border-white/[0.06]">
+          <h2 className="text-xs font-mono-code uppercase tracking-wider text-slate-400">
+            Authorized apps ({grants.length})
+          </h2>
         </div>
-      </div>
 
-      <SectionError message={error} onRetry={onRetry} />
+        <SectionError message={errors.grants} onRetry={onRetry} />
 
-      {!error && grants.length === 0 ? (
-        <EmptyState
-          icon={Layers3}
-          title="No connected apps"
-          description="Apps you authorize with Nexus appear here with their scopes."
-        />
-      ) : (
-        <div className="squircle-surface overflow-hidden divide-y divide-slate-900/[0.06] dark:divide-white/[0.06]">
-          {grants.map((grant) => (
-            <article key={grant.id} className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4">
-              <div className="w-10 h-10 rounded-full liquid-glass-circle text-[#3f7d00] dark:text-[#89ff00] shrink-0 pointer-events-none">
-                <Layers3 className="w-4 h-4" />
-              </div>
+        {!errors.grants && grants.length === 0 ? (
+          <EmptyState
+            icon={Layers3}
+            title="No connected apps yet"
+            description="Apps you sign in to with Nexus SSO appear here with their delegated scopes."
+          />
+        ) : (
+          <div className="divide-y divide-white/[0.06]">
+            {grants.map((grant) => {
+              const scopes = parseScopes(grant.granted_scopes);
+              return (
+                <article
+                  key={grant.id}
+                  className="px-2 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="flex items-start gap-3 min-w-0">
+                    <span className="h-9 w-9 rounded-xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-center shrink-0 text-[#89ff00]">
+                      <Layers3 className="w-4 h-4" />
+                    </span>
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-sm font-semibold text-white truncate">
+                          {grant.app_name}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-mono-code shrink-0 border ${
+                            grant.is_first_party
+                              ? 'bg-[#89ff00]/10 border-[#89ff00]/30 text-[#89ff00]'
+                              : 'bg-sky-500/10 border-sky-500/25 text-sky-300'
+                          }`}
+                        >
+                          {grant.is_first_party ? 'FIRST-PARTY' : 'THIRD-PARTY'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-400 truncate">
+                        {grant.description || grant.app_slug}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                        {scopes.map((scope) => (
+                          <span
+                            key={scope}
+                            className="px-2 py-0.5 rounded-md text-[10px] font-mono-code bg-white/[0.04] border border-white/[0.07] text-slate-300"
+                          >
+                            {scope}
+                          </span>
+                        ))}
+                        <span className="text-[11px] font-mono-code text-slate-500 ml-1">
+                          Last used {formatDate(grant.last_used_at)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
 
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="text-sm font-semibold text-slate-900 dark:text-white truncate">
-                    {grant.app_name}
-                  </h3>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-mono uppercase bg-slate-900/[0.05] dark:bg-white/[0.06] text-slate-500 dark:text-slate-400">
-                    {grant.is_first_party ? 'First-party' : 'Third-party'}
-                  </span>
+                  <ConfirmButton
+                    label="Revoke"
+                    confirmLabel="Remove access"
+                    icon={Trash2}
+                    disabled={Boolean(busyAction)}
+                    onConfirm={() => onRevoke(grant)}
+                  />
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* Registered Ecosystem Apps */}
+      {(firstPartyApps.length > 0 || thirdPartyApps.length > 0 || errors.apps) && (
+        <section className="squircle-surface p-3 sm:p-4 space-y-3">
+          <div className="px-2 pb-2 border-b border-white/[0.06] flex items-center justify-between">
+            <h2 className="text-xs font-mono-code uppercase tracking-wider text-slate-400">
+              Nexus ecosystem apps ({apps.length})
+            </h2>
+          </div>
+
+          <SectionError message={errors.apps} onRetry={onRetry} />
+
+          {[
+            { id: 'first', label: 'First-party', items: firstPartyApps },
+            { id: 'third', label: 'Third-party', items: thirdPartyApps },
+          ].map((group) => {
+            if (group.items.length === 0) return null;
+            return (
+              <div key={group.id} className="space-y-1">
+                <div className="px-2 text-[10px] font-mono-code uppercase tracking-wider text-slate-500">
+                  {group.label}
                 </div>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-                  {grant.description || grant.app_slug}
-                </p>
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1.5 text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                  <span>Scopes: {parseScopes(grant.granted_scopes)}</span>
-                  <span>Last used: {formatDate(grant.last_used_at)}</span>
+                <div className="divide-y divide-white/[0.05]">
+                  {group.items.map((app) => {
+                    const launchUrl = (app.allowed_redirect_uris || [])
+                      .map((uri) => safeOriginFromUri(uri))
+                      .find(Boolean);
+                    return (
+                      <div
+                        key={app.id}
+                        className="px-2 py-2.5 flex items-center justify-between gap-3"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span className="h-8 w-8 rounded-xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-center shrink-0 text-slate-300 overflow-hidden">
+                            {app.icon_url ? (
+                              <img src={app.icon_url} alt="" className="w-full h-full object-cover" />
+                            ) : (
+                              <Globe className="w-4 h-4" />
+                            )}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="text-sm font-medium text-white truncate">
+                                {app.name}
+                              </span>
+                              <span
+                                className={`px-1.5 py-0.5 rounded-full text-[9px] font-mono-code border ${
+                                  app.is_enabled
+                                    ? 'bg-[#89ff00]/10 border-[#89ff00]/25 text-[#89ff00]'
+                                    : 'bg-white/[0.04] border-white/[0.08] text-slate-500'
+                                }`}
+                              >
+                                {app.is_enabled ? 'ENABLED' : 'PAUSED'}
+                              </span>
+                            </div>
+                            <div className="text-xs text-slate-500 truncate">
+                              {app.description || app.slug}
+                              {advanced && launchUrl && (
+                                <span className="font-mono-code text-slate-600"> · {launchUrl}</span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        {launchUrl ? (
+                          <a
+                            href={launchUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            aria-label={`Open ${app.name}`}
+                            className="liquid-glass-pill inline-flex items-center gap-1 px-3 py-1 rounded-full text-[11px] font-medium text-slate-200 shrink-0"
+                          >
+                            Open
+                            <ExternalLink className="w-3 h-3 text-slate-400" />
+                          </a>
+                        ) : (
+                          <span className="text-[11px] font-mono-code text-slate-600 shrink-0">
+                            SSO
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
-
-              <ConfirmActionButton
-                label="Revoke"
-                confirmLabel="Remove access"
-                icon={Trash2}
-                disabled={Boolean(busyAction)}
-                onConfirm={() => onRevoke(grant)}
-              />
-            </article>
-          ))}
-        </div>
+            );
+          })}
+        </section>
       )}
     </div>
   );

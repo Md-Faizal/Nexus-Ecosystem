@@ -1,31 +1,56 @@
 import React from 'react';
 import {
   Activity,
-  Check,
   ChevronRight,
   Copy,
   Fingerprint,
   KeyRound,
   Laptop,
   Layers3,
+  Lock,
   ShieldCheck,
+  Terminal,
   UserRound,
 } from 'lucide-react';
+import { StatusPill, formatRelativeTime, readableEvent } from '../components/ui';
 
-export function OverviewTab({ user, data, accountUrl, onCopy, onNavigate }) {
-  const securityItems = [
-    { label: 'Password', enabled: Boolean(user.has_password) },
-    { label: 'Security PIN', enabled: Boolean(user.has_pin) },
-    { label: 'Recovery question', enabled: Boolean(user.has_security_question) },
+export function OverviewTab({ user, data, advanced, accountUrl, onCopy, onNavigate }) {
+  const securityChecks = [
+    {
+      id: 'password',
+      label: 'Password',
+      detail: user.has_password ? 'Password sign-in enabled' : 'No password configured',
+      enabled: Boolean(user.has_password),
+      icon: Lock,
+    },
+    {
+      id: 'pin',
+      label: 'Security PIN',
+      detail: user.has_pin ? '4-digit quick verification active' : 'Add a 4-digit PIN',
+      enabled: Boolean(user.has_pin),
+      icon: Fingerprint,
+    },
+    {
+      id: 'question',
+      label: 'Recovery question',
+      detail: user.has_security_question ? 'Backup recovery ready' : 'Set a recovery backup',
+      enabled: Boolean(user.has_security_question),
+      icon: ShieldCheck,
+    },
   ];
-  const enabledCount = securityItems.filter((item) => item.enabled).length;
+
+  const configuredCount = securityChecks.filter((c) => c.enabled).length;
+  const securityPct = Math.round((configuredCount / securityChecks.length) * 100);
+  const recentEvents = data.activity.slice(0, 3);
+  const otherSessions = data.sessions.filter((s) => !s.is_current).length;
+  const alertCount = data.activity.filter((a) => a.status !== 'success').length;
 
   return (
-    <div className="space-y-4 content-in">
+    <div className="space-y-5">
       {/* Identity Card */}
-      <section className="squircle-surface p-5 sm:p-6">
-        <div className="flex items-start sm:items-center gap-4">
-          <div className="w-16 h-16 rounded-full overflow-hidden liquid-glass-circle text-[#3f7d00] dark:text-[#89ff00] text-2xl font-bold shrink-0 pointer-events-none">
+      <section className="squircle-surface p-5 sm:p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+          <div className="h-16 w-16 rounded-full bg-[#89ff00]/15 border border-[#89ff00]/35 flex items-center justify-center text-2xl font-bold text-[#89ff00] overflow-hidden shrink-0">
             {user.avatar_url ? (
               <img src={user.avatar_url} alt="" className="w-full h-full object-cover" />
             ) : (
@@ -33,145 +58,215 @@ export function OverviewTab({ user, data, accountUrl, onCopy, onNavigate }) {
             )}
           </div>
 
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-lg sm:text-xl font-semibold text-slate-900 dark:text-white truncate">
-                {user.full_name || 'Nexus User'}
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white truncate">
+                {user.full_name || 'Nexus Account'}
               </h1>
-              {user.status && (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium border border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 capitalize">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                  {user.status}
-                </span>
-              )}
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-mono-code font-semibold border bg-[#89ff00]/12 border-[#89ff00]/30 text-[#89ff00] uppercase">
+                {user.status || 'ACTIVE'}
+              </span>
             </div>
-            <p className="text-sm text-slate-500 dark:text-slate-400 truncate mt-0.5">
-              {user.email}
-            </p>
-            <div className="flex flex-wrap items-center gap-2 mt-2.5">
-              {user.username && (
-                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-slate-900/[0.05] dark:bg-white/[0.06] text-slate-600 dark:text-slate-300">
-                  @{user.username}
-                </span>
-              )}
+            <p className="text-sm text-slate-400 truncate">{user.email}</p>
+            <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] font-mono-code text-slate-400">
+              {user.username && <span>@{user.username}</span>}
               {user.role && (
-                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-mono uppercase bg-[#89ff00]/15 text-[#3f7d00] dark:text-[#89ff00]">
+                <span className="px-2 py-0.5 rounded-full bg-white/[0.05] border border-white/[0.08] uppercase text-slate-300">
                   {user.role}
                 </span>
               )}
-              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-slate-900/[0.05] dark:bg-white/[0.06] text-slate-500 dark:text-slate-400">
-                ID · {user.id}
-              </span>
+              {advanced && <span className="text-slate-500">id: {user.id}</span>}
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => onCopy(user.id, 'Account ID copied.')}
-            title="Copy account ID"
-            aria-label="Copy account ID"
-            className="liquid-glass-circle w-9 h-9 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer shrink-0"
-          >
-            <Copy className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => onCopy(user.id, 'Account ID copied')}
+              className="liquid-glass-pill inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium text-slate-200 cursor-pointer"
+            >
+              <Copy className="w-3.5 h-3.5 text-[#89ff00]" />
+              Copy ID
+            </button>
+          </div>
         </div>
       </section>
 
       {/* Summary Counters */}
-      <section className="grid grid-cols-3 gap-3">
+      <section className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         {[
-          { id: 'apps', icon: Layers3, label: 'Apps', value: data.grants.length, err: data.errors.grants },
-          { id: 'devices', icon: Laptop, label: 'Devices', value: data.sessions.length, err: data.errors.sessions },
-          { id: 'activity', icon: Activity, label: 'Activity', value: data.activity.length, err: data.errors.activity },
-        ].map(({ id, icon: Icon, label, value, err }) => (
+          {
+            id: 'apps',
+            icon: Layers3,
+            label: 'Connected apps',
+            value: data.errors.grants ? '—' : data.grants.length,
+            sub: data.apps.length > 0 ? `${data.apps.length} in ecosystem` : 'Authorized services',
+          },
+          {
+            id: 'devices',
+            icon: Laptop,
+            label: 'Signed-in devices',
+            value: data.errors.sessions ? '—' : data.sessions.length,
+            sub: otherSessions > 0 ? `${otherSessions} other active` : 'Only this device',
+          },
+          {
+            id: 'activity',
+            icon: Activity,
+            label: 'Recent events',
+            value: data.errors.activity ? '—' : data.activity.length,
+            sub: alertCount > 0 ? `${alertCount} alert${alertCount === 1 ? '' : 's'}` : 'No alerts',
+          },
+        ].map(({ id, icon: Icon, label, value, sub }) => (
           <button
             key={id}
             type="button"
             onClick={() => onNavigate(id)}
-            className="squircle-surface p-4 text-left hover:border-slate-900/20 dark:hover:border-white/20 transition-all cursor-pointer group"
+            className="squircle-surface p-4 text-left hover:border-[#89ff00]/35 transition group cursor-pointer"
           >
             <div className="flex items-center justify-between">
-              <Icon className="w-4 h-4 text-[#3f7d00] dark:text-[#89ff00]" />
-              <ChevronRight className="w-4 h-4 text-slate-400 group-hover:translate-x-0.5 transition-transform" />
+              <span className="h-8 w-8 rounded-xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-center text-[#89ff00]">
+                <Icon className="w-4 h-4" />
+              </span>
+              <ChevronRight className="w-4 h-4 text-slate-600 group-hover:text-[#89ff00] transition" />
             </div>
-            <div className="text-2xl font-semibold text-slate-900 dark:text-white mt-2.5 leading-none">
-              {err ? '—' : value}
-            </div>
-            <div className="text-xs text-slate-500 dark:text-slate-400 mt-1.5">{label}</div>
+            <div className="text-2xl font-bold tracking-tight text-white mt-3">{value}</div>
+            <div className="text-xs font-medium text-slate-300 mt-0.5">{label}</div>
+            <div className="text-[11px] font-mono-code text-slate-500 mt-0.5">{sub}</div>
           </button>
         ))}
       </section>
 
-      {/* Security Checkup */}
-      <section className="squircle-surface p-5">
-        <div className="flex items-center justify-between gap-3 mb-3.5">
-          <div className="flex items-center gap-2.5">
-            <ShieldCheck className="w-4 h-4 text-[#3f7d00] dark:text-[#89ff00]" />
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-              Security checkup
-            </h2>
+      {/* Google-style Security Checkup */}
+      <section className="squircle-surface p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-[#89ff00]" />
+            <h2 className="text-sm font-semibold text-white">Security checkup</h2>
           </div>
-          <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
-            {enabledCount}/{securityItems.length} configured
+          <span className="text-[11px] font-mono-code text-slate-400">
+            {configuredCount}/{securityChecks.length} configured ({securityPct}%)
           </span>
         </div>
 
-        <div className="grid sm:grid-cols-3 gap-2">
-          {securityItems.map((item) => (
+        <div className="h-1.5 rounded-full bg-white/[0.06] overflow-hidden">
+          <div
+            className="h-full rounded-full bg-[#89ff00] transition-all duration-500"
+            style={{ width: `${securityPct}%` }}
+          />
+        </div>
+
+        <div className="divide-y divide-white/[0.06]">
+          {securityChecks.map(({ id, label, detail, enabled, icon: Icon }) => (
             <button
-              key={item.label}
+              key={id}
               type="button"
               onClick={() => onNavigate('security')}
-              className="flex items-center justify-between px-3.5 py-2.5 rounded-2xl border border-slate-900/[0.08] dark:border-white/[0.08] bg-slate-900/[0.025] dark:bg-white/[0.025] hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.05] transition-colors cursor-pointer"
+              className="w-full text-left py-3 px-2 -mx-2 rounded-xl flex items-center justify-between gap-3 hover:bg-white/[0.03] transition cursor-pointer group"
             >
-              <span className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200">
-                <Fingerprint
-                  className={`w-3.5 h-3.5 ${
-                    item.enabled ? 'text-[#3f7d00] dark:text-[#89ff00]' : 'text-slate-400'
-                  }`}
-                />
-                {item.label}
-              </span>
-              {item.enabled ? (
-                <Check className="w-3.5 h-3.5 text-emerald-500" />
-              ) : (
-                <span className="text-[11px] text-slate-400">Set up</span>
-              )}
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="h-9 w-9 rounded-xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-center shrink-0 text-[#89ff00]">
+                  <Icon className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-sm font-medium text-white group-hover:text-[#89ff00] transition truncate">
+                    {label}
+                  </div>
+                  <div className="text-xs text-slate-400 truncate">{detail}</div>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <StatusPill enabled={enabled} onLabel="SET" offLabel="ACTION" />
+                <ChevronRight className="w-4 h-4 text-slate-600 group-hover:text-[#89ff00] transition" />
+              </div>
             </button>
           ))}
         </div>
 
-        {data.tokens.length > 0 && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
           <button
             type="button"
             onClick={() => onNavigate('security')}
-            className="mt-3 w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl border border-slate-900/[0.07] dark:border-white/[0.07] text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-900/[0.04] dark:hover:bg-white/[0.04] transition-colors cursor-pointer"
+            className="rounded-xl border border-white/[0.07] bg-black/35 hover:border-[#89ff00]/35 px-3.5 py-2.5 flex items-center justify-between gap-2 text-left transition cursor-pointer"
           >
-            <span className="flex items-center gap-2">
-              <KeyRound className="w-3.5 h-3.5 text-[#3f7d00] dark:text-[#89ff00]" />
-              {data.tokens.length} personal access {data.tokens.length === 1 ? 'token' : 'tokens'}
+            <span className="inline-flex items-center gap-2 text-xs text-slate-200">
+              <KeyRound className="w-3.5 h-3.5 text-[#89ff00]" />
+              Access tokens ({data.tokens.length})
             </span>
-            <ChevronRight className="w-4 h-4 text-slate-400" />
+            <ChevronRight className="w-3.5 h-3.5 text-slate-500" />
           </button>
-        )}
+          <button
+            type="button"
+            onClick={() => onNavigate('devices')}
+            className="rounded-xl border border-white/[0.07] bg-black/35 hover:border-[#89ff00]/35 px-3.5 py-2.5 flex items-center justify-between gap-2 text-left transition cursor-pointer"
+          >
+            <span className="inline-flex items-center gap-2 text-xs text-slate-200">
+              <Terminal className="w-3.5 h-3.5 text-[#89ff00]" />
+              Authorize CLI device
+            </span>
+            <ChevronRight className="w-3.5 h-3.5 text-slate-500" />
+          </button>
+        </div>
       </section>
 
+      {/* Recent Activity Preview */}
+      {recentEvents.length > 0 && (
+        <section className="squircle-surface p-3 sm:p-4">
+          <div className="flex items-center justify-between px-2 pb-2.5 border-b border-white/[0.06]">
+            <h2 className="text-xs font-mono-code uppercase tracking-wider text-slate-400">
+              Recent activity
+            </h2>
+            <button
+              type="button"
+              onClick={() => onNavigate('activity')}
+              className="text-xs text-[#89ff00] hover:underline cursor-pointer"
+            >
+              View all →
+            </button>
+          </div>
+          <div className="divide-y divide-white/[0.05]">
+            {recentEvents.map((ev) => {
+              const ok = ev.status === 'success';
+              return (
+                <div key={ev.id} className="px-2 py-3 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span
+                      className={`h-2 w-2 rounded-full shrink-0 ${
+                        ok ? 'bg-[#89ff00]' : 'bg-amber-400'
+                      }`}
+                    />
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium text-white truncate">
+                        {readableEvent(ev.event)}
+                      </div>
+                      <div className="text-[11px] text-slate-500 truncate">
+                        {ev.details || 'Account event'}
+                      </div>
+                    </div>
+                  </div>
+                  <span className="text-[11px] font-mono-code text-slate-500 shrink-0">
+                    {formatRelativeTime(ev.timestamp)}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {/* Account URL */}
-      <section className="squircle-surface px-5 py-4 flex items-center justify-between gap-3">
+      <section className="squircle-surface px-5 py-3.5 flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <div className="text-[11px] font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400">
+          <div className="text-[11px] font-mono-code uppercase tracking-wider text-slate-500">
             Account URL
           </div>
-          <div className="text-xs sm:text-sm font-mono text-slate-900 dark:text-white truncate mt-0.5">
-            {accountUrl}
-          </div>
+          <div className="text-xs font-mono-code text-slate-200 truncate mt-0.5">{accountUrl}</div>
         </div>
         <button
           type="button"
-          onClick={() => onCopy(accountUrl, 'Account link copied.')}
-          className="liquid-glass-pill inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer shrink-0"
+          onClick={() => onCopy(accountUrl, 'Account URL copied')}
+          className="liquid-glass-pill inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium text-slate-200 cursor-pointer shrink-0"
         >
-          <Copy className="w-3.5 h-3.5" />
+          <Copy className="w-3.5 h-3.5 text-[#89ff00]" />
           Copy
         </button>
       </section>
