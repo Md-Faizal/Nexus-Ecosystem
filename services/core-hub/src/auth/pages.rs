@@ -5,7 +5,7 @@ use axum::{
 use serde::Deserialize;
 
 const FZ_MONOGRAM_SVG: &str =
-    include_str!("../../../../apps/web/src/assets/svg/1.Complete.svg");
+    include_str!("../../../../packages/nexus-ui/src/assets/fz-monogram.svg");
 
 pub(crate) fn nexus_auth_brand() -> String {
     let monogram = FZ_MONOGRAM_SVG.replace("<?xml version=\"1.0\" encoding=\"UTF-8\"?>", "");

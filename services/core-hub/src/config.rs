@@ -69,8 +69,8 @@ impl AppConfig {
             std::env::var("STATIC_DIR").unwrap_or_else(|_| {
                 if PathBuf::from("/app/frontend/dist").exists() {
                     "/app/frontend/dist".into()
-                } else if PathBuf::from("../../apps/web/dist").exists() {
-                    "../../apps/web/dist".into()
+                } else if PathBuf::from("../../apps/portfolio/dist").exists() {
+                    "../../apps/portfolio/dist".into()
                 } else {
                     "../frontend/dist".into()
                 }
