@@ -1,109 +1,13 @@
-@import url('https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&family=Inter:wght@300;400;500;600;700;800&family=Orbitron:wght@500;600;700;800;900&family=Rajdhani:wght@500;600;700&family=Share+Tech+Mono&display=swap');
-@import "tailwindcss";
-@import "../shared/tokens.css";
+@import "@nexus/ui/tokens.css";
 
-@source "../../admin.html";
-@source "./**/*.{jsx,js,html}";
-@source "../shared/**/*.{jsx,js,html}";
-
-/* Melodrama Variable Font */
-@font-face {
-  font-family: 'Melodrama';
-  src: url('../assets/fonts/Melodrama-Variable.woff2') format('woff2');
-  font-weight: 300 700;
-  font-display: swap;
-  font-style: normal;
+body {
+  background-color: var(--nexus-bg);
+  color: var(--nexus-text);
+  transition: background-color 0.25s ease, color 0.2s ease;
 }
 
-*, ::before, ::after {
-  box-sizing: border-box;
-}
-
-html, body {
-  margin: 0;
-  padding: 0;
-  background-color: var(--nexus-bg-void);
-  color: var(--nexus-text-primary);
-  font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  overflow-x: hidden;
-  min-height: 100vh;
-}
-
-/* Card and Container Standards — matched surface with uniform 360° liquid-glass rim */
-.admin-card {
-  background-color: var(--nexus-glass-bg);
-  backdrop-filter: blur(20px) saturate(155%);
-  -webkit-backdrop-filter: blur(20px) saturate(155%);
-  border: 1px solid var(--nexus-glass-rim);
-  border-radius: var(--nexus-radius-xl);
-  padding: 28px;
-  box-shadow:
-    inset 0 0 0 0.5px var(--nexus-glass-inner-rim),
-    0 14px 34px -16px rgba(0, 0, 0, 0.25);
-}
-
-.admin-card-compact {
-  background-color: var(--nexus-glass-bg);
-  backdrop-filter: blur(20px) saturate(155%);
-  -webkit-backdrop-filter: blur(20px) saturate(155%);
-  border: 1px solid var(--nexus-glass-rim);
-  border-radius: 20px;
-  padding: 20px;
-  box-shadow:
-    inset 0 0 0 0.5px var(--nexus-glass-inner-rim),
-    0 10px 26px -14px rgba(0, 0, 0, 0.22);
-}
-
-.admin-input {
-  background-color: var(--nexus-bg-elevated);
-  border: 1px solid var(--nexus-glass-rim);
-  border-radius: 12px;
-  padding: 12px 16px;
-  color: var(--nexus-text-primary);
-  outline: none;
-  transition: border-color 0.2s;
-}
-
-.admin-input:focus {
-  border-color: rgba(137, 255, 0, 0.6);
-}
-
-/* Light-mode harmonization for existing admin tab classes */
-:root:not(.dark) .text-white { color: #0f172a; }
-:root:not(.dark) .text-neutral-200 { color: #1e293b; }
-:root:not(.dark) .text-neutral-300 { color: #334155; }
-:root:not(.dark) .text-neutral-400 { color: #475569; }
-:root:not(.dark) .text-neutral-500 { color: #64748b; }
-:root:not(.dark) .border-white\/10,
-:root:not(.dark) .border-white\/\[0\.06\],
-:root:not(.dark) .border-white\/5 {
-  border-color: rgba(15, 23, 42, 0.1);
-}
-:root:not(.dark) .bg-white\/5,
-:root:not(.dark) .bg-white\/\[0\.06\],
-:root:not(.dark) .bg-white\/10 {
-  background-color: rgba(15, 23, 42, 0.05);
-}
-:root:not(.dark) .hover\:bg-white\/10:hover,
-:root:not(.dark) .hover\:bg-white\/\[0\.06\]:hover {
-  background-color: rgba(15, 23, 42, 0.08);
-}
-
-::selection {
-  background-color: #89ff00;
-  color: #000000;
-}
-
-::-moz-selection {
-  background-color: #89ff00;
-  color: #000000;
-}
-
-::-webkit-scrollbar {
-  display: none;
-}
-
-* {
-  -ms-overflow-style: none;
-  scrollbar-width: none;
+.nexus-admin-root {
+  background-color: var(--nexus-bg);
+  color: var(--nexus-text);
+  transition: background-color 0.25s ease, color 0.2s ease;
 }

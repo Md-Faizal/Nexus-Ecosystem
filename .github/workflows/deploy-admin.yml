@@ -12,6 +12,7 @@ on:
       - 'apps/web/vite.admin.config.js'
       - 'apps/web/package.json'
       - 'apps/web/package-lock.json'
+      - 'packages/nexus-ui/**'
       - 'infra/deploy/nginx/admin.faizal.uk'
       - '.github/workflows/deploy-admin.yml'
   workflow_dispatch:

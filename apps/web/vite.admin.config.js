@@ -7,6 +7,15 @@ import { fileURLToPath } from 'url'
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
 
 export default defineConfig({
+  resolve: {
+    alias: {
+      '@nexus/ui': resolve(__dirname, '../../packages/nexus-ui/src'),
+      react: resolve(__dirname, 'node_modules/react'),
+      'react-dom': resolve(__dirname, 'node_modules/react-dom'),
+      'framer-motion': resolve(__dirname, 'node_modules/framer-motion'),
+    },
+    dedupe: ['react', 'react-dom', 'framer-motion'],
+  },
   server: {
     host: true,
     port: 5174,
