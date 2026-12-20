@@ -1,37 +1,43 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ArrowLeft,
+  BookOpen,
   Check,
-  ChevronRight,
-  Copy,
-  Fingerprint,
+  ChevronDown,
   KeyRound,
   Laptop,
   Layers3,
   LogOut,
   RefreshCw,
+  Search,
+  Server,
   Shield,
-  Smartphone,
-  Trash2,
   UserRound,
-  X
+  X,
 } from 'lucide-react';
 import { monogramComplete } from '../assets';
-import { ThemeProvider } from '../portfolio/context/ThemeContext';
 import { nexusAuth } from '../sdk/nexus-auth';
 import NexusAuthModal from '../shared/NexusAuthModal';
 import NexusAuthLoader from '../shared/NexusAuthLoader';
 import DynamicHalftoneBackground from '../shared/DynamicHalftoneBackground';
 import ThemeModeToggle from '../shared/ThemeModeToggle';
+import AnimatedSegmentedSlider from '../shared/AnimatedSegmentedSlider';
+import { OverviewTab } from './tabs/OverviewTab';
+import { AppsTab } from './tabs/AppsTab';
+import { DevicesTab } from './tabs/DevicesTab';
+import { SecurityTab } from './tabs/SecurityTab';
+import { ActivityTab } from './tabs/ActivityTab';
+import { readableEvent } from './accountHelpers';
+import '../shared/tokens.css';
 import './account-center.css';
 
-const SECTIONS = [
+const TABS = [
   { id: 'overview', label: 'Overview', icon: UserRound },
-  { id: 'apps', label: 'Connected apps', icon: Layers3 },
+  { id: 'apps', label: 'Apps', icon: Layers3 },
   { id: 'devices', label: 'Devices', icon: Laptop },
-  { id: 'security', label: 'Security & access', icon: KeyRound },
-  { id: 'activity', label: 'Recent activity', icon: Activity }
+  { id: 'security', label: 'Security', icon: KeyRound },
+  { id: 'activity', label: 'Activity', icon: Activity },
 ];
 
 const EMPTY_DATA = {
@@ -39,35 +45,8 @@ const EMPTY_DATA = {
   sessions: [],
   tokens: [],
   activity: [],
-  errors: {}
+  errors: {},
 };
-
-function formatDate(value) {
-  if (!value) return 'Not recorded';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(undefined, {
-    dateStyle: 'medium',
-    timeStyle: 'short'
-  }).format(date);
-}
-
-function readableEvent(value) {
-  return String(value || 'Account event')
-    .replaceAll('_', ' ')
-    .replace(/\b\w/g, (letter) => letter.toUpperCase());
-}
-
-function parseScopes(value) {
-  if (Array.isArray(value)) return value.join(', ');
-  if (typeof value !== 'string') return 'Scopes not reported';
-  try {
-    const parsed = JSON.parse(value);
-    return Array.isArray(parsed) ? parsed.join(', ') : value;
-  } catch {
-    return value;
-  }
-}
 
 function requestJson(path, options) {
   return nexusAuth.request(path, options).then((response) => {
@@ -78,18 +57,34 @@ function requestJson(path, options) {
   });
 }
 
-function AccountCenterContent() {
+function getInitialTab() {
+  const hash = window.location.hash.slice(1);
+  return TABS.some((t) => t.id === hash) ? hash : 'overview';
+}
+
+export default function AccountCenter() {
   const [user, setUser] = useState(null);
   const [data, setData] = useState(EMPTY_DATA);
   const [loading, setLoading] = useState(true);
   const [signedOut, setSignedOut] = useState(false);
-  const [activeSection, setActiveSection] = useState('overview');
+  const [tab, setTab] = useState(getInitialTab);
   const [notice, setNotice] = useState(null);
   const [busyAction, setBusyAction] = useState('');
-  const [showTokenForm, setShowTokenForm] = useState(false);
-  const [tokenName, setTokenName] = useState('');
-  const [tokenExpiry, setTokenExpiry] = useState('');
-  const [createdToken, setCreatedToken] = useState(null);
+
+  // Search state
+  const [query, setQuery] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchRef = useRef(null);
+  const searchInputRef = useRef(null);
+  const preSearchTabRef = useRef(null);
+
+  // Profile dropdown state
+  const [profileOpen, setProfileOpen] = useState(false);
+  const profileRef = useRef(null);
+
+  const notify = useCallback((type, text) => {
+    setNotice({ type, text });
+  }, []);
 
   const loadAccount = useCallback(async () => {
     setLoading(true);
@@ -118,7 +113,7 @@ function AccountCenterContent() {
         ['grants', '/api/auth/grants', 'grants'],
         ['sessions', '/api/auth/sessions', 'sessions'],
         ['tokens', '/api/auth/tokens', 'tokens'],
-        ['activity', '/api/auth/activity', 'activity']
+        ['activity', '/api/auth/activity', 'activity'],
       ];
       const results = await Promise.allSettled(
         endpoints.map(([, path]) => requestJson(path))
@@ -150,39 +145,166 @@ function AccountCenterContent() {
         setUser(null);
         setSignedOut(true);
       } else {
-        setNotice({ type: 'error', text: error.message || 'Account data could not be loaded.' });
+        notify('error', error.message || 'Account data could not be loaded.');
       }
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [notify]);
 
   useEffect(() => {
     loadAccount();
   }, [loadAccount]);
 
   useEffect(() => {
-    const syncSection = () => {
-      const requested = window.location.hash.slice(1);
-      if (SECTIONS.some((section) => section.id === requested)) {
-        setActiveSection(requested);
-      }
+    const syncHash = () => {
+      const next = getInitialTab();
+      setTab(next);
     };
-    window.addEventListener('hashchange', syncSection);
-    syncSection();
-    return () => window.removeEventListener('hashchange', syncSection);
+    window.addEventListener('hashchange', syncHash);
+    return () => window.removeEventListener('hashchange', syncHash);
   }, []);
 
   useEffect(() => {
     if (!notice) return undefined;
-    const timer = window.setTimeout(() => setNotice(null), 5000);
+    const timer = window.setTimeout(() => setNotice(null), 4500);
     return () => window.clearTimeout(timer);
   }, [notice]);
 
-  const jumpToSection = (sectionId) => {
-    setActiveSection(sectionId);
-    window.history.replaceState(null, '', `/account#${sectionId}`);
-    document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const navigateTab = useCallback((nextTab) => {
+    setTab(nextTab);
+    window.history.replaceState(null, '', `/account#${nextTab}`);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const restorePreSearchTab = useCallback(() => {
+    if (preSearchTabRef.current) {
+      setTab(preSearchTabRef.current);
+      window.history.replaceState(null, '', `/account#${preSearchTabRef.current}`);
+      preSearchTabRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    const onOutside = (e) => {
+      if (profileRef.current && !profileRef.current.contains(e.target)) {
+        setProfileOpen(false);
+      }
+      if (searchRef.current && !searchRef.current.contains(e.target)) {
+        setSearchOpen(false);
+      }
+    };
+    const onKey = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      } else if (e.key === 'Escape') {
+        setSearchOpen(false);
+        setProfileOpen(false);
+        if (query) {
+          setQuery('');
+          restorePreSearchTab();
+        }
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onOutside);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [query, restorePreSearchTab]);
+
+  // Search index across all Account data
+  const searchResults = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return [];
+    const items = [];
+
+    for (const grant of data.grants) {
+      const hay = `${grant.app_name || ''} ${grant.app_slug || ''} ${grant.description || ''}`.toLowerCase();
+      if (hay.includes(q)) {
+        items.push({
+          id: `grant-${grant.id}`,
+          tab: 'apps',
+          group: 'App',
+          title: grant.app_name,
+          sub: grant.description || grant.app_slug,
+          icon: Layers3,
+        });
+      }
+    }
+    for (const session of data.sessions) {
+      const hay = `${session.device_name || ''} ${session.client_app || ''} ${session.ip_address || ''}`.toLowerCase();
+      if (hay.includes(q)) {
+        items.push({
+          id: `session-${session.id}`,
+          tab: 'devices',
+          group: 'Device',
+          title: session.device_name || session.client_app || 'Device',
+          sub: session.ip_address || session.device_type || 'Session',
+          icon: Laptop,
+        });
+      }
+    }
+    for (const token of data.tokens) {
+      const hay = `${token.name || ''} ${token.prefix || ''}`.toLowerCase();
+      if (hay.includes(q)) {
+        items.push({
+          id: `token-${token.id}`,
+          tab: 'security',
+          group: 'Token',
+          title: token.name,
+          sub: `${token.prefix}••••••`,
+          icon: KeyRound,
+        });
+      }
+    }
+    for (const sec of ['Password', 'Security PIN', 'Recovery question', 'Tokens']) {
+      if (sec.toLowerCase().includes(q)) {
+        items.push({
+          id: `sec-${sec}`,
+          tab: 'security',
+          group: 'Security',
+          title: sec,
+          sub: 'Open Security settings',
+          icon: Shield,
+        });
+      }
+    }
+    for (const ev of data.activity) {
+      const title = readableEvent(ev.event);
+      const hay = `${title} ${ev.details || ''}`.toLowerCase();
+      if (hay.includes(q)) {
+        items.push({
+          id: `act-${ev.id}`,
+          tab: 'activity',
+          group: 'Activity',
+          title,
+          sub: ev.details || 'Account event',
+          icon: Activity,
+        });
+      }
+    }
+    return items.slice(0, 12);
+  }, [query, data]);
+
+  const handleQueryChange = (val) => {
+    if (!preSearchTabRef.current && val.trim().length > 0) {
+      preSearchTabRef.current = tab;
+    }
+    setQuery(val);
+    setSearchOpen(val.trim().length > 0);
+    if (val.trim().length === 0) {
+      restorePreSearchTab();
+    }
+  };
+
+  const selectSearchResult = (item) => {
+    preSearchTabRef.current = null;
+    setSearchOpen(false);
+    setQuery('');
+    navigateTab(item.tab);
   };
 
   const runAction = async (actionId, action, successText) => {
@@ -190,68 +312,10 @@ function AccountCenterContent() {
     setNotice(null);
     try {
       await action();
-      setNotice({ type: 'success', text: successText });
+      notify('success', successText);
       await loadAccount();
     } catch (error) {
-      setNotice({ type: 'error', text: error.message || 'The action could not be completed.' });
-    } finally {
-      setBusyAction('');
-    }
-  };
-
-  const revokeGrant = (grant) => {
-    if (!window.confirm(`Remove Nexus access for ${grant.app_name}?`)) return;
-    runAction(
-      `grant:${grant.app_id}`,
-      () => requestJson(`/api/auth/grants/${encodeURIComponent(grant.app_id)}`, { method: 'DELETE' }),
-      `Access for ${grant.app_name} was removed.`
-    );
-  };
-
-  const revokeSession = (session) => {
-    if (!window.confirm(`Sign out ${session.device_name || session.client_app}?`)) return;
-    runAction(
-      `session:${session.id}`,
-      () => requestJson(`/api/auth/sessions/${encodeURIComponent(session.id)}`, { method: 'DELETE' }),
-      'The selected device session was revoked.'
-    );
-  };
-
-  const revokeToken = (token) => {
-    if (!window.confirm(`Revoke the access token "${token.name}"? Apps using it will lose access.`)) return;
-    runAction(
-      `token:${token.id}`,
-      () => requestJson(`/api/auth/tokens/${encodeURIComponent(token.id)}`, { method: 'DELETE' }),
-      'The access token was revoked.'
-    );
-  };
-
-  const createToken = async (event) => {
-    event.preventDefault();
-    const name = tokenName.trim();
-    if (!name) {
-      setNotice({ type: 'error', text: 'Enter a name to identify this token.' });
-      return;
-    }
-
-    setBusyAction('create-token');
-    setNotice(null);
-    try {
-      const response = await requestJson('/api/auth/tokens', {
-        method: 'POST',
-        body: JSON.stringify({
-          name,
-          ...(tokenExpiry ? { expires_in_days: Number(tokenExpiry) } : {})
-        })
-      });
-      setCreatedToken(response);
-      setTokenName('');
-      setTokenExpiry('');
-      setShowTokenForm(false);
-      setNotice({ type: 'success', text: 'Token created. Copy it now; it will not be shown again.' });
-      await loadAccount();
-    } catch (error) {
-      setNotice({ type: 'error', text: error.message || 'Token creation failed.' });
+      notify('error', error.message || 'The action could not be completed.');
     } finally {
       setBusyAction('');
     }
@@ -260,25 +324,32 @@ function AccountCenterContent() {
   const copyText = async (text, successText) => {
     try {
       await navigator.clipboard.writeText(text);
-      setNotice({ type: 'success', text: successText });
+      notify('success', successText);
     } catch {
-      setNotice({ type: 'error', text: 'Clipboard access is unavailable in this browser.' });
+      notify('error', 'Clipboard access is unavailable in this browser.');
     }
   };
 
   const signOut = async () => {
     setBusyAction('sign-out');
+    setProfileOpen(false);
     try {
       await nexusAuth.logout();
       setUser(null);
       setSignedOut(true);
-      setNotice({ type: 'success', text: 'You have signed out of your Nexus account.' });
     } finally {
       setBusyAction('');
     }
   };
 
   const accountUrl = new URL('/account', window.location.origin).toString();
+  const initials =
+    user?.full_name
+      ?.trim()
+      ?.split(/\s+/)
+      .slice(0, 2)
+      .map((s) => s[0]?.toUpperCase())
+      .join('') || 'N';
 
   if (signedOut) {
     return (
@@ -293,333 +364,308 @@ function AccountCenterContent() {
   }
 
   return (
-    <main className="nexus-account">
+    <main className="nexus-account-shell min-h-screen relative">
       <DynamicHalftoneBackground />
-      <div className="account-topbar-wrap">
-        <header className="account-topbar floating-dock">
-          <div className="account-brand-group">
-            <a className="liquid-glass-circle account-back-btn" href="/" aria-label="Back to Nexus" title="Back to Nexus">
-              <ArrowLeft size={16} />
+
+      {/* ─── FLOATING TOP LIQUID-GLASS DOCK ─── */}
+      <div className="sticky top-3 z-40 px-3 sm:px-6 pt-3">
+        <header className="floating-dock max-w-3xl mx-auto h-14 px-2.5 sm:px-3 rounded-full flex items-center gap-2 sm:gap-3">
+          {/* Back button + FZ monogram */}
+          <div className="flex items-center gap-2 shrink-0">
+            <a
+              href="/"
+              aria-label="Back to Nexus"
+              title="Back to Nexus"
+              className="liquid-glass-circle w-9 h-9 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+            >
+              <ArrowLeft className="w-4 h-4" />
             </a>
-            <a className="account-brand" href="/" aria-label="Nexus home">
-              <img src={monogramComplete} alt="" />
-              <span>NEXUS <span>ACCOUNT</span></span>
+            <a
+              href="/account#overview"
+              onClick={(e) => {
+                e.preventDefault();
+                navigateTab('overview');
+              }}
+              className="hidden sm:inline-flex items-center px-1"
+              title="Nexus Account"
+            >
+              <img src={monogramComplete} alt="FZ" className="h-5 w-auto block" />
             </a>
           </div>
-          <div className="account-top-actions">
-            <a className="account-dock-link liquid-glass-pill" href="https://docs.faizal.uk">Docs</a>
-            <a className="account-dock-link liquid-glass-pill" href="/admin">Admin</a>
-            <ThemeModeToggle />
-            {user && (
-              <button className="liquid-glass-circle account-signout-btn" type="button" onClick={signOut} disabled={busyAction === 'sign-out'} aria-label="Sign out" title="Sign out">
-                <LogOut size={15} />
-              </button>
+
+          {/* Search bar */}
+          <div ref={searchRef} className="relative flex-1 min-w-0">
+            <div className="liquid-glass-pill h-9 px-3 rounded-full flex items-center gap-2">
+              <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={query}
+                onFocus={() => query.trim() && setSearchOpen(true)}
+                onChange={(e) => handleQueryChange(e.target.value)}
+                placeholder="Search apps, devices, tokens…"
+                className="w-full min-w-0 bg-transparent text-xs text-slate-900 dark:text-white placeholder:text-slate-400 outline-none"
+              />
+              {query ? (
+                <button
+                  type="button"
+                  onClick={() => handleQueryChange('')}
+                  aria-label="Clear search"
+                  className="text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              ) : (
+                <kbd className="hidden md:inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-mono text-slate-400 bg-slate-900/[0.05] dark:bg-white/[0.06]">
+                  Ctrl K
+                </kbd>
+              )}
+            </div>
+
+            {searchOpen && query.trim().length > 0 && (
+              <div className="liquid-glass-panel no-scrollbar absolute left-0 right-0 top-12 max-h-72 overflow-y-auto p-1.5 z-50">
+                {searchResults.length === 0 ? (
+                  <div className="px-3 py-4 text-center text-xs text-slate-500 dark:text-slate-400">
+                    No results for &ldquo;{query.trim()}&rdquo;
+                  </div>
+                ) : (
+                  searchResults.map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => selectSearchResult(item)}
+                        className="w-full flex items-center gap-3 px-3 py-2 rounded-2xl text-left hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
+                      >
+                        <Icon className="w-4 h-4 text-[#3f7d00] dark:text-[#89ff00] shrink-0" />
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-medium text-slate-900 dark:text-white truncate">
+                            {item.title}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                            {item.sub}
+                          </div>
+                        </div>
+                        <span className="text-[10px] font-mono uppercase text-slate-400 shrink-0">
+                          {item.group}
+                        </span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Profile capsule */}
+          <div ref={profileRef} className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => setProfileOpen((v) => !v)}
+              className="liquid-glass-pill h-9 pl-1.5 pr-2.5 rounded-full flex items-center gap-1.5 cursor-pointer"
+            >
+              <span className="w-6 h-6 rounded-full bg-[#89ff00]/20 text-[#3f7d00] dark:text-[#89ff00] text-[11px] font-bold flex items-center justify-center overflow-hidden">
+                {user?.avatar_url ? (
+                  <img src={user.avatar_url} alt="" className="w-full h-full object-cover" />
+                ) : (
+                  initials
+                )}
+              </span>
+              <ChevronDown className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+            </button>
+
+            {profileOpen && (
+              <div className="liquid-glass-panel absolute right-0 top-12 w-64 p-2 z-50 space-y-1">
+                <div className="px-3 py-2.5 border-b border-slate-900/[0.06] dark:border-white/[0.06]">
+                  <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                    {user?.full_name || 'Account'}
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                    {user?.email || 'Loading account…'}
+                  </div>
+                </div>
+
+                <a
+                  href="https://docs.faizal.uk"
+                  className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.06] transition-colors"
+                >
+                  <BookOpen className="w-3.5 h-3.5 text-slate-400" />
+                  Docs
+                </a>
+                <a
+                  href="/admin"
+                  className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.06] transition-colors"
+                >
+                  <Server className="w-3.5 h-3.5 text-slate-400" />
+                  Admin console
+                </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileOpen(false);
+                    loadAccount();
+                  }}
+                  disabled={loading}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.06] transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 text-slate-400 ${loading ? 'animate-spin' : ''}`} />
+                  Refresh data
+                </button>
+                {user && (
+                  <button
+                    type="button"
+                    onClick={signOut}
+                    disabled={busyAction === 'sign-out'}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs text-rose-600 dark:text-rose-300 hover:bg-rose-500/10 transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    Sign out
+                  </button>
+                )}
+              </div>
             )}
           </div>
         </header>
       </div>
 
-      <div className="account-layout">
-        <aside className="account-sidebar">
-          <div className="account-sidebar-label">YOUR ACCOUNT</div>
-          <nav aria-label="Account sections">
-            {SECTIONS.map(({ id, label, icon: Icon }) => (
-              <a
-                key={id}
-                href={`/account#${id}`}
-                className={`account-nav-link${activeSection === id ? ' is-active' : ''}`}
-                onClick={(event) => {
-                  event.preventDefault();
-                  jumpToSection(id);
-                }}
-              >
-                <Icon size={17} />
-                <span>{label}</span>
-                <ChevronRight className="account-nav-chevron" size={15} />
-              </a>
-            ))}
-          </nav>
-          {user && (
-            <div className="account-sidebar-user">
-              <div className="account-avatar">{user.full_name?.trim()?.[0]?.toUpperCase() || <UserRound size={18} />}</div>
-              <div className="account-sidebar-user-text">
-                <strong>{user.full_name}</strong>
-                <span>{user.email}</span>
-              </div>
-            </div>
-          )}
-        </aside>
-
-        <div className="account-main">
-          <section className="account-welcome">
-            <div className="account-eyebrow"><span /> ACCOUNT</div>
-            <h1>Account</h1>
-            <p>Profile, apps, devices, and access.</p>
-            <div className="account-welcome-actions">
-              <button type="button" className="account-secondary-button" onClick={() => copyText(accountUrl, 'Account link copied.')}>
-                <Copy size={15} /> Copy account link
-              </button>
-            </div>
-          </section>
-
-          {notice && (
-            <div className={`account-notice is-${notice.type}`} role="status">
-              {notice.type === 'success' ? <Check size={16} /> : <Shield size={16} />}
-              <span>{notice.text}</span>
-              <button type="button" onClick={() => setNotice(null)} aria-label="Dismiss message"><X size={15} /></button>
-            </div>
-          )}
-
-          {loading && !user ? (
-            <div className="account-loading"><NexusAuthLoader mode="loading" /></div>
-          ) : user ? (
-            <>
-              <section id="overview" className="account-section account-overview">
-                <div className="account-section-heading">
-                  <div><div className="account-section-kicker">ACCOUNT PROFILE</div><h2>Overview</h2></div>
-                  <span className="account-status"><i /> {user.status || 'Status unavailable'}</span>
-                </div>
-                <div className="account-profile-card">
-                  <div className="account-profile-avatar">
-                    {user.avatar_url ? <img src={user.avatar_url} alt="" /> : user.full_name?.trim()?.[0]?.toUpperCase() || <UserRound size={28} />}
-                  </div>
-                  <div className="account-profile-info">
-                    <h3>{user.full_name || 'Name not provided'}</h3>
-                    <p>{user.email}</p>
-                    <div className="account-profile-meta">
-                      {user.username && <span>@{user.username}</span>}
-                      {user.role && <span>{user.role}</span>}
-                      <span>ID · {user.id}</span>
-                    </div>
-                  </div>
-                  <button type="button" className="account-copy-id" onClick={() => copyText(accountUrl, 'Account link copied.')} aria-label="Copy account link">
-                    <Copy size={16} />
-                  </button>
-                </div>
-                <div className="account-stat-grid">
-                  <SummaryCard icon={Layers3} label="Connected apps" value={data.grants.length} error={data.errors.grants} onClick={() => jumpToSection('apps')} />
-                  <SummaryCard icon={Laptop} label="Devices" value={data.sessions.length} error={data.errors.sessions} onClick={() => jumpToSection('devices')} />
-                  <SummaryCard icon={Activity} label="Activity records" value={data.activity.length} error={data.errors.activity} onClick={() => jumpToSection('activity')} />
-                </div>
-                <div className="account-link-row">
-                  <div><span className="account-section-kicker">YOUR ACCOUNT URL</span><strong>{accountUrl}</strong></div>
-                  <button type="button" className="account-secondary-button" onClick={() => copyText(accountUrl, 'Account link copied.')}><Copy size={15} /> Copy</button>
-                </div>
-              </section>
-
-              <section id="apps" className="account-section">
-                <SectionHeading kicker="CONNECTED SERVICES" title="Apps with account access" count={data.grants.length} />
-                <SectionError message={data.errors.grants} onRetry={loadAccount} />
-                {!data.errors.grants && data.grants.length === 0 ? (
-                  <EmptyState title="No connected apps" description="Apps you authorize with Nexus will appear here with the access they were granted." />
-                ) : (
-                  <div className="account-list">
-                    {data.grants.map((grant) => (
-                      <article className="account-list-card" key={grant.id}>
-                        <div className="account-item-icon"><Layers3 size={19} /></div>
-                        <div className="account-item-copy">
-                          <h3>{grant.app_name}</h3>
-                          <p>{grant.description || grant.app_slug}</p>
-                          <div className="account-item-meta">
-                            <span>{grant.is_first_party ? 'Nexus service' : 'Third-party app'}</span>
-                            <span>Last used {formatDate(grant.last_used_at)}</span>
-                            <span>Access: {parseScopes(grant.granted_scopes)}</span>
-                          </div>
-                        </div>
-                        <button type="button" className="account-danger-button" disabled={Boolean(busyAction)} onClick={() => revokeGrant(grant)}>
-                          <Trash2 size={15} /><span>Revoke</span>
-                        </button>
-                      </article>
-                    ))}
-                  </div>
-                )}
-              </section>
-
-              <section id="devices" className="account-section">
-                <SectionHeading kicker="SIGNED-IN DEVICES" title="Devices and sessions" count={data.sessions.length} />
-                <SectionError message={data.errors.sessions} onRetry={loadAccount} />
-                {!data.errors.sessions && data.sessions.length === 0 ? (
-                  <EmptyState title="No device sessions reported" description="Active Nexus sign-ins will appear here when the service records a device session." />
-                ) : (
-                  <div className="account-list">
-                    {data.sessions.map((session) => {
-                      const DeviceIcon = /mobile|android|iphone|ipad/i.test(`${session.device_type} ${session.device_name}`) ? Smartphone : Laptop;
-                      return (
-                        <article className="account-list-card" key={session.id}>
-                          <div className="account-item-icon"><DeviceIcon size={19} /></div>
-                          <div className="account-item-copy">
-                            <h3>{session.device_name || session.client_app || 'Device'}</h3>
-                            <p>{[session.device_type, session.client_app].filter(Boolean).join(' · ') || 'Device type not reported'}</p>
-                            <div className="account-item-meta">
-                              <span>{session.is_current ? 'This device' : `Last active ${formatDate(session.last_seen)}`}</span>
-                              <span>Added {formatDate(session.created_at)}</span>
-                              {session.ip_address && <span>{session.ip_address}</span>}
-                            </div>
-                          </div>
-                          {session.is_current ? (
-                            <span className="account-current-label"><Check size={14} /> Current</span>
-                          ) : (
-                            <button type="button" className="account-danger-button" disabled={Boolean(busyAction)} onClick={() => revokeSession(session)}>
-                              <LogOut size={15} /><span>Sign out</span>
-                            </button>
-                          )}
-                        </article>
-                      );
-                    })}
-                  </div>
-                )}
-              </section>
-
-              <section id="security" className="account-section">
-                <SectionHeading kicker="ACCOUNT PROTECTION" title="Security and access" />
-                <div className="account-security-grid">
-                  <SecurityStatus label="Password" enabled={user.has_password} description={user.has_password ? 'A password is set for this account.' : 'This account uses passwordless or social sign-in.'} />
-                  <SecurityStatus label="Security PIN" enabled={user.has_pin} description={user.has_pin ? 'A central Nexus PIN is configured.' : 'No Nexus PIN is configured.'} />
-                  <SecurityStatus label="Recovery question" enabled={user.has_security_question} description={user.has_security_question ? 'A recovery question is configured.' : 'Add a recovery option in a supported Nexus client.'} />
-                </div>
-                <div className="account-token-heading">
-                  <div><h3>Personal access tokens</h3><p>Tokens let apps and tools access Nexus APIs on your behalf.</p></div>
-                  <button type="button" className="account-primary-button" onClick={() => setShowTokenForm((visible) => !visible)}>
-                    {showTokenForm ? 'Cancel' : 'Create token'}
-                  </button>
-                </div>
-                {showTokenForm && (
-                  <form className="account-token-form" onSubmit={createToken}>
-                    <label>Token name<input value={tokenName} onChange={(event) => setTokenName(event.target.value)} maxLength={80} required placeholder="A name you will recognize" /></label>
-                    <label>Expiration
-                      <select value={tokenExpiry} onChange={(event) => setTokenExpiry(event.target.value)}>
-                        <option value="">No expiration</option>
-                        <option value="30">30 days</option>
-                        <option value="90">90 days</option>
-                        <option value="365">1 year</option>
-                      </select>
-                    </label>
-                    <p className="account-token-warning"><Shield size={15} /> The token receives the API defaults and is shown only once. Store it securely.</p>
-                    <button className="account-primary-button" type="submit" disabled={busyAction === 'create-token'}>
-                      {busyAction === 'create-token' ? 'Creating…' : 'Create access token'}
-                    </button>
-                  </form>
-                )}
-                {createdToken?.token && (
-                  <div className="account-created-token">
-                    <div><strong>Copy your new token now</strong><span>It will not be shown again after you leave this page.</span></div>
-                    <code>{createdToken.token}</code>
-                    <button type="button" className="account-secondary-button" onClick={() => copyText(createdToken.token, 'Access token copied.')}><Copy size={15} /> Copy token</button>
-                    <button type="button" className="account-icon-button" onClick={() => setCreatedToken(null)} aria-label="Dismiss token"><X size={16} /></button>
-                  </div>
-                )}
-                <SectionError message={data.errors.tokens} onRetry={loadAccount} />
-                {!data.errors.tokens && data.tokens.length === 0 ? (
-                  <EmptyState title="No personal access tokens" description="Create a token only when an API client or tool needs account access." />
-                ) : (
-                  <div className="account-list">
-                    {data.tokens.map((token) => (
-                      <article className="account-list-card" key={token.id}>
-                        <div className="account-item-icon"><KeyRound size={18} /></div>
-                        <div className="account-item-copy">
-                          <h3>{token.name}</h3>
-                          <p><code>{token.prefix}••••••</code> · {parseScopes(token.scopes)}</p>
-                          <div className="account-item-meta">
-                            <span>Created {formatDate(token.created_at)}</span>
-                            <span>{token.last_used_at ? `Last used ${formatDate(token.last_used_at)}` : 'Not used yet'}</span>
-                            {token.expires_at && <span>Expires {formatDate(token.expires_at)}</span>}
-                          </div>
-                        </div>
-                        <button type="button" className="account-danger-button" disabled={Boolean(busyAction)} onClick={() => revokeToken(token)}>
-                          <Trash2 size={15} /><span>Revoke</span>
-                        </button>
-                      </article>
-                    ))}
-                  </div>
-                )}
-              </section>
-
-              <section id="activity" className="account-section">
-                <SectionHeading kicker="SECURITY HISTORY" title="Recent account activity" count={data.activity.length} />
-                <SectionError message={data.errors.activity} onRetry={loadAccount} />
-                {!data.errors.activity && data.activity.length === 0 ? (
-                  <EmptyState title="No activity recorded yet" description="New sign-ins and account access changes will appear here as Nexus records them." />
-                ) : (
-                  <div className="account-activity-list">
-                    {data.activity.map((item) => (
-                      <article className="account-activity-item" key={item.id}>
-                        <span className={`account-activity-dot is-${item.status === 'success' ? 'success' : 'warning'}`} />
-                        <div><h3>{readableEvent(item.event)}</h3><p>{item.details || 'Nexus account event'}</p></div>
-                        <time dateTime={item.timestamp}>{formatDate(item.timestamp)}</time>
-                      </article>
-                    ))}
-                  </div>
-                )}
-              </section>
-
-              <footer className="account-footer">
-                <span>Nexus Identity · Account controls</span>
-                <button type="button" onClick={loadAccount} disabled={loading}><RefreshCw size={14} className={loading ? 'account-spin' : ''} /> Refresh data</button>
-              </footer>
-            </>
-          ) : (
-            <div className="account-loading">Account profile unavailable.</div>
-          )}
+      {/* ─── FLOATING NOTICE TOAST ─── */}
+      {notice && (
+        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 px-4 max-w-[92vw]">
+          <div
+            role="status"
+            className={`liquid-glass-panel inline-flex items-center gap-2.5 px-4 py-2.5 text-xs font-medium ${
+              notice.type === 'success'
+                ? 'text-emerald-700 dark:text-[#89ff00]'
+                : 'text-rose-600 dark:text-rose-300'
+            }`}
+          >
+            {notice.type === 'success' ? (
+              <Check className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <Shield className="w-3.5 h-3.5 shrink-0" />
+            )}
+            <span>{notice.text}</span>
+            <button
+              type="button"
+              onClick={() => setNotice(null)}
+              aria-label="Dismiss"
+              className="opacity-60 hover:opacity-100 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
+      )}
+
+      {/* ─── MAIN CONTENT ─── */}
+      <div className="relative z-10 max-w-3xl mx-auto px-3 sm:px-6 pt-5 pb-28 page-in">
+        {loading && !user ? (
+          <div className="min-h-[50vh] flex items-center justify-center">
+            <NexusAuthLoader mode="loading" />
+          </div>
+        ) : user ? (
+          <>
+            {tab === 'overview' && (
+              <OverviewTab
+                user={user}
+                data={data}
+                accountUrl={accountUrl}
+                onCopy={copyText}
+                onNavigate={navigateTab}
+              />
+            )}
+            {tab === 'apps' && (
+              <AppsTab
+                grants={data.grants}
+                error={data.errors.grants}
+                busyAction={busyAction}
+                onRetry={loadAccount}
+                onRevoke={(grant) =>
+                  runAction(
+                    `grant:${grant.app_id}`,
+                    () =>
+                      requestJson(`/api/auth/grants/${encodeURIComponent(grant.app_id)}`, {
+                        method: 'DELETE',
+                      }),
+                    `Removed access for ${grant.app_name}.`
+                  )
+                }
+              />
+            )}
+            {tab === 'devices' && (
+              <DevicesTab
+                sessions={data.sessions}
+                error={data.errors.sessions}
+                busyAction={busyAction}
+                onRetry={loadAccount}
+                onRevokeSession={(session) =>
+                  runAction(
+                    `session:${session.id}`,
+                    () =>
+                      requestJson(`/api/auth/sessions/${encodeURIComponent(session.id)}`, {
+                        method: 'DELETE',
+                      }),
+                    'Device session signed out.'
+                  )
+                }
+                onRevokeAll={() =>
+                  runAction(
+                    'sessions:all',
+                    () => requestJson('/api/auth/sessions', { method: 'DELETE' }),
+                    'Signed out all other devices.'
+                  )
+                }
+              />
+            )}
+            {tab === 'security' && (
+              <SecurityTab
+                user={user}
+                tokens={data.tokens}
+                error={data.errors.tokens}
+                busyAction={busyAction}
+                requestJson={requestJson}
+                onNotify={notify}
+                onReload={loadAccount}
+                onCopy={copyText}
+                onRevokeToken={(token) =>
+                  runAction(
+                    `token:${token.id}`,
+                    () =>
+                      requestJson(`/api/auth/tokens/${encodeURIComponent(token.id)}`, {
+                        method: 'DELETE',
+                      }),
+                    'Access token revoked.'
+                  )
+                }
+              />
+            )}
+            {tab === 'activity' && (
+              <ActivityTab
+                activity={data.activity}
+                error={data.errors.activity}
+                onRetry={loadAccount}
+              />
+            )}
+          </>
+        ) : (
+          <div className="squircle-surface p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+            Account profile unavailable.
+          </div>
+        )}
       </div>
 
+      {/* ─── FLOATING BOTTOM LIQUID-GLASS DOCK ─── */}
+      <div className="fixed bottom-4 inset-x-0 z-40 px-3 flex justify-center pointer-events-none">
+        <nav
+          aria-label="Account sections"
+          className="floating-dock pointer-events-auto rounded-full p-1.5 flex items-center gap-1.5 max-w-full overflow-x-auto no-scrollbar"
+        >
+          <AnimatedSegmentedSlider options={TABS} value={tab} onChange={navigateTab} />
+          <div className="w-px h-5 bg-slate-900/10 dark:bg-white/10 shrink-0" />
+          <ThemeModeToggle />
+        </nav>
+      </div>
     </main>
-  );
-}
-
-function SummaryCard({ icon: Icon, label, value, error, onClick }) {
-  return (
-    <button type="button" className="account-summary-card" onClick={onClick}>
-      <span className="account-summary-icon"><Icon size={17} /></span>
-      <span className="account-summary-value">{error ? '—' : value}</span>
-      <span className="account-summary-label">{label}</span>
-      <ChevronRight size={15} />
-    </button>
-  );
-}
-
-function SectionHeading({ kicker, title, count }) {
-  return (
-    <div className="account-section-heading">
-      <div><div className="account-section-kicker">{kicker}</div><h2>{title}</h2></div>
-      {count !== undefined && <span className="account-count">{count}</span>}
-    </div>
-  );
-}
-
-function EmptyState({ title, description }) {
-  return (
-    <div className="account-empty-state">
-      <div className="account-empty-icon"><Layers3 size={19} /></div>
-      <div><h3>{title}</h3><p>{description}</p></div>
-    </div>
-  );
-}
-
-function SectionError({ message, onRetry }) {
-  if (!message) return null;
-  return (
-    <div className="account-section-error" role="alert">
-      <span>{message}</span>
-      <button type="button" onClick={onRetry}>Retry</button>
-    </div>
-  );
-}
-
-function SecurityStatus({ label, enabled, description }) {
-  return (
-    <div className="account-security-card">
-      <div className={`account-security-icon${enabled ? ' is-enabled' : ''}`}><Fingerprint size={19} /></div>
-      <div><h3>{label}</h3><p>{description}</p></div>
-      <span className={`account-security-badge${enabled ? ' is-enabled' : ''}`}>{enabled ? 'Enabled' : 'Not set'}</span>
-    </div>
-  );
-}
-
-export default function AccountCenter() {
-  return (
-    <ThemeProvider>
-      <AccountCenterContent />
-    </ThemeProvider>
   );
 }
