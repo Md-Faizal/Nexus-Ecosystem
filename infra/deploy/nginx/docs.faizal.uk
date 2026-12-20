@@ -16,7 +16,7 @@ server {
 
     location = /_nexus_auth {
         internal;
-        proxy_pass http://127.0.0.1:3002/api/auth/verify-admin;
+        proxy_pass http://nexus_core_peers/api/auth/verify-admin;
         proxy_pass_request_body off;
         proxy_set_header Content-Length "";
         proxy_set_header Authorization "";
@@ -28,14 +28,16 @@ server {
         return 302 https://auth.faizal.uk/?next=https://docs.faizal.uk$request_uri;
     }
 
-    # Same-origin proxy to Nexus Core API (avoids CORS errors with credentials: include)
+    # Same-origin proxy to Nexus Core API via shared upstream (avoids split-brain on standby VMs)
     location ^~ /api/ {
-        proxy_pass http://127.0.0.1:3002;
+        proxy_pass http://nexus_core_peers;
         proxy_http_version 1.1;
+        proxy_set_header Connection "";
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto https;
+        proxy_next_upstream error timeout http_502 http_503 http_504;
     }
 
     # MacOS Business Suite Engineering Handbook (published by MacOS-Web-and-App)

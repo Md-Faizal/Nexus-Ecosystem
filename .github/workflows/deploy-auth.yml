@@ -60,6 +60,7 @@ jobs:
           path: |
             apps/web/dist-auth/
             apps/web/dist-account/
+            apps/web/public/favicon.svg
             infra/deploy/nginx/auth.faizal.uk
           retention-days: 3
 
@@ -125,6 +126,8 @@ jobs:
             scp -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key \
               apps/web/dist-account/account.html "$host:$PUBLIC_DIR/account.html"
             scp -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key \
+              apps/web/public/favicon.svg "$host:$PUBLIC_DIR/favicon.svg"
+            scp -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key \
               infra/deploy/nginx/auth.faizal.uk "$host:/tmp/auth.faizal.uk"
             ssh -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key "$host" "
               chmod a+r $PUBLIC_DIR/auth.html $PUBLIC_DIR/account.html && chmod -R a+rX $PUBLIC_DIR/auth-assets $PUBLIC_DIR/account-assets
@@ -160,6 +163,8 @@ jobs:
               "$PUBLIC_DIR/auth.html" ubuntu@10.0.0.195:"$PUBLIC_DIR/auth.html"
             scp -o StrictHostKeyChecking=no -i /home/ubuntu/.ssh/cockpit-container-of-souls \
               "$PUBLIC_DIR/account.html" ubuntu@10.0.0.195:"$PUBLIC_DIR/account.html"
+            scp -o StrictHostKeyChecking=no -i /home/ubuntu/.ssh/cockpit-container-of-souls \
+              "$PUBLIC_DIR/favicon.svg" ubuntu@10.0.0.195:"$PUBLIC_DIR/favicon.svg"
             scp -o StrictHostKeyChecking=no -i /home/ubuntu/.ssh/cockpit-container-of-souls \
               /etc/nginx/sites-available/auth.faizal.uk ubuntu@10.0.0.195:/tmp/auth.faizal.uk
             $PEER_CMD "chmod a+r $PUBLIC_DIR/auth.html $PUBLIC_DIR/account.html && chmod -R a+rX $PUBLIC_DIR/auth-assets $PUBLIC_DIR/account-assets && sudo cp /tmp/auth.faizal.uk /etc/nginx/sites-available/auth.faizal.uk && sudo ln -sf /etc/nginx/sites-available/auth.faizal.uk /etc/nginx/sites-enabled/auth.faizal.uk && sudo rm -f /tmp/auth.faizal.uk && sudo nginx -t && sudo systemctl reload nginx"

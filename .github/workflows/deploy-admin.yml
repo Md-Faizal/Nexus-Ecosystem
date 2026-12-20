@@ -52,6 +52,7 @@ jobs:
           name: admin-dist
           path: |
             apps/web/dist-admin/
+            apps/web/public/favicon.svg
             infra/deploy/nginx/admin.faizal.uk
           retention-days: 3
 
@@ -112,6 +113,8 @@ jobs:
             scp -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key \
               apps/web/dist-admin/admin.html "$host:$PUBLIC_DIR/admin.html"
             scp -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key \
+              apps/web/public/favicon.svg "$host:$PUBLIC_DIR/favicon.svg"
+            scp -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key \
               infra/deploy/nginx/admin.faizal.uk "$host:/tmp/admin.faizal.uk"
             ssh -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key "$host" "
               chmod a+r $PUBLIC_DIR/admin.html && chmod -R a+rX $PUBLIC_DIR/admin-assets
@@ -143,6 +146,8 @@ jobs:
               "$PUBLIC_DIR/admin-assets/" :"$PUBLIC_DIR/admin-assets/"
             scp -o StrictHostKeyChecking=no -i /home/ubuntu/.ssh/cockpit-container-of-souls \
               "$PUBLIC_DIR/admin.html" ubuntu@10.0.0.195:"$PUBLIC_DIR/admin.html"
+            scp -o StrictHostKeyChecking=no -i /home/ubuntu/.ssh/cockpit-container-of-souls \
+              "$PUBLIC_DIR/favicon.svg" ubuntu@10.0.0.195:"$PUBLIC_DIR/favicon.svg"
             scp -o StrictHostKeyChecking=no -i /home/ubuntu/.ssh/cockpit-container-of-souls \
               /etc/nginx/sites-available/admin.faizal.uk ubuntu@10.0.0.195:/tmp/admin.faizal.uk
             $PEER_CMD "chmod a+r $PUBLIC_DIR/admin.html && chmod -R a+rX $PUBLIC_DIR/admin-assets && sudo cp /tmp/admin.faizal.uk /etc/nginx/sites-available/admin.faizal.uk && sudo ln -sf /etc/nginx/sites-available/admin.faizal.uk /etc/nginx/sites-enabled/admin.faizal.uk && sudo rm -f /tmp/admin.faizal.uk && sudo nginx -t && sudo systemctl reload nginx"

@@ -12,14 +12,16 @@ server {
     add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
     add_header X-Content-Type-Options "nosniff" always;
 
-    # Same-origin proxy to Nexus Core API (preserves HttpOnly .faizal.uk SSO cookie)
+    # Same-origin proxy to Nexus Core API via shared upstream (avoids split-brain on standby VMs)
     location ^~ /api/ {
-        proxy_pass http://127.0.0.1:3002;
+        proxy_pass http://nexus_core_peers;
         proxy_http_version 1.1;
+        proxy_set_header Connection "";
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto https;
+        proxy_next_upstream error timeout http_502 http_503 http_504;
     }
 
     # Account Center (auth.faizal.uk/account)
