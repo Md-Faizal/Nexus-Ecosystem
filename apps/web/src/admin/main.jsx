@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import ReactDOM from 'react-dom/client';
 import Admin from './Admin';
-import PasscodeModal from '../shared/PasscodeModal';
 import './admin.css';
 
 function getSafeNextUrl() {
@@ -157,28 +156,20 @@ function StandaloneAdminApp() {
     localStorage.removeItem('nexus_auth_token');
     localStorage.removeItem('nexus_auth_user');
     localStorage.removeItem('faizal_admin_pin');
-    window.location.replace('/api/auth/sso-logout?next=/admin');
+    const authLogin = `https://auth.faizal.uk/?next=${encodeURIComponent('https://faizal.uk/admin')}`;
+    window.location.replace(`/api/auth/sso-logout?next=${encodeURIComponent(authLogin)}`);
   };
 
-  if (checkingCookie && !authenticated) {
+  useEffect(() => {
+    if (checkingCookie || authenticated) return;
+    const target = nextUrl || window.location.href;
+    window.location.replace(`https://auth.faizal.uk/?next=${encodeURIComponent(target)}`);
+  }, [checkingCookie, authenticated, nextUrl]);
+
+  if (checkingCookie || !authenticated) {
     return (
       <div className="min-h-screen bg-[#050507] text-slate-200 flex flex-col items-center justify-center p-6 font-sans">
         <div className="h-8 w-8 rounded-full border-2 border-[#89ff00]/30 border-t-[#89ff00] animate-spin" />
-      </div>
-    );
-  }
-
-  if (!authenticated) {
-    return (
-      <div className="min-h-screen bg-[#050507] text-white flex flex-col items-center justify-center p-4 relative overflow-hidden font-sans">
-        <PasscodeModal
-          isOpen={true}
-          productName={getProductNameForNext(nextUrl)}
-          onClose={() => {
-            window.location.href = '/';
-          }}
-          onSuccess={handleSuccess}
-        />
       </div>
     );
   }

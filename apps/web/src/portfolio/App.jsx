@@ -13,7 +13,6 @@ const Services = lazy(() => import('./pages/Services/Services'));
 const Contact = lazy(() => import('./pages/Contact/Contact'));
 
 import NavigationMenu from './components/common/NavigationMenu';
-import PasscodeModal from '../shared/PasscodeModal';
 import CustomScrollbar from './components/common/CustomScrollbar';
 
 // Initialize Part 2 chunk readiness
@@ -94,7 +93,7 @@ function App() {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
 
   // Easter Egg 5-Click Passcode Drawer State
-  const [isPasscodeOpen, setIsPasscodeOpen] = useState(false);
+
   const logoClickCountRef = useRef(0);
   const logoClickTimerRef = useRef(null);
 
@@ -104,7 +103,7 @@ function App() {
 
     if (logoClickCountRef.current >= 5) {
       logoClickCountRef.current = 0;
-      setIsPasscodeOpen(true);
+      window.location.href = `https://auth.faizal.uk/?next=${encodeURIComponent('https://faizal.uk/admin')}`;
       return;
     }
 
@@ -609,17 +608,6 @@ function App() {
           activePage={activePage}
           onClose={() => setIsMenuOpen(false)}
           onNavigate={handleNavigate}
-        />
-
-        {/* 5. 4-DIGIT SECURITY PASSCODE DRAWER MODAL */}
-        <PasscodeModal
-          isOpen={isPasscodeOpen}
-          productName="Faizal.uk"
-          onClose={() => setIsPasscodeOpen(false)}
-          onSuccess={() => {
-            setIsPasscodeOpen(false);
-            window.location.href = '/admin.html';
-          }}
         />
 
         {/* 6. PENTORI RIGHT-SIDE MINIMALIST DRAGGABLE SCROLLBAR */}

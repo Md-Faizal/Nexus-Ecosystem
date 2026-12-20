@@ -826,7 +826,7 @@ async fn sso_login_page(
         .next
         .as_deref()
         .filter(|u| is_safe_sso_redirect(u))
-        .unwrap_or("/admin")
+        .unwrap_or("https://faizal.uk/admin")
         .to_string();
 
     if let Some(user) = auth_user {
@@ -835,7 +835,7 @@ async fn sso_login_page(
         }
     }
 
-    let dest = format!("/admin?next={}", url_encode_param(&next_url));
+    let dest = format!("https://auth.faizal.uk/?next={}", url_encode_param(&next_url));
     axum::response::Redirect::to(&dest).into_response()
 }
 
