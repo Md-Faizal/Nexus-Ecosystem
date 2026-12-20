@@ -215,7 +215,7 @@ export default function AccountCenter() {
       const authFailure = results.some(
         (result) => result.status === 'rejected' && result.reason?.status === 401
       );
-      if (authFailure) {
+      if (authFailure && !profile.user) {
         nexusAuth.setSession(null, null);
         setUser(null);
         setSignedOut(true);

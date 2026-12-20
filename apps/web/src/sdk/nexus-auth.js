@@ -106,6 +106,7 @@ export class NexusAuthClient {
     }
 
     const res = await fetch(`${this.baseUrl}${path}`, {
+      credentials: 'include',
       ...options,
       headers
     });
