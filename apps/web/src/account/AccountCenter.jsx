@@ -24,9 +24,8 @@ import {
 } from 'lucide-react';
 import { monogramComplete } from '../assets';
 import { nexusAuth } from '../sdk/nexus-auth';
-import NexusAuthModal from '../shared/NexusAuthModal';
-import { AnimatedSegmentedSlider } from './components/AnimatedSegmentedSlider';
-import { DynamicHalftoneBackground } from './components/DynamicHalftoneBackground';
+import { AnimatedSegmentedSlider, DynamicHalftoneBackground } from '@nexus/ui';
+import '@nexus/ui/tokens.css';
 import { readableEvent } from './components/ui';
 import { OverviewTab } from './tabs/OverviewTab';
 import { AppsTab } from './tabs/AppsTab';
@@ -454,25 +453,16 @@ export default function AccountCenter() {
     .slice(0, 2)
     .toUpperCase();
 
-  if (loading && !user && !signedOut) {
-    return (
-      <div className="nexus-account-root relative min-h-screen">
-        <DynamicHalftoneBackground />
-      </div>
-    );
-  }
+  useEffect(() => {
+    if (!signedOut) return;
+    const next = encodeURIComponent(window.location.href);
+    window.location.replace(`https://auth.faizal.uk/?next=${next}&theme=${encodeURIComponent(themeMode)}`);
+  }, [signedOut, themeMode]);
 
-  if (signedOut || !user) {
+  if (loading || signedOut || !user) {
     return (
       <div className="nexus-account-root relative min-h-screen">
         <DynamicHalftoneBackground />
-        <NexusAuthModal
-          isOpen
-          fullPage
-          productName="Nexus Account"
-          onClose={() => window.location.assign('/')}
-          onSuccess={loadAccount}
-        />
       </div>
     );
   }

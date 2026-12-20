@@ -19,8 +19,10 @@ on:
       - 'apps/mobile/**'
       - 'apps/docs-portal/**'
       - 'apps/web/**'
+      - 'packages/nexus-ui/**'
       - 'infra/deploy/nginx/docs.faizal.uk'
       - '.github/workflows/deploy-docs-portal.yml'
+      - '.github/workflows/deploy-auth.yml'
       - '.github/workflows/deploy-portfolio.yml'
       - '.github/workflows/deploy-account.yml'
       - '.github/workflows/deploy-admin.yml'
@@ -457,7 +459,7 @@ jobs:
               infra/config/ "$PEER:$TARGET_DIR/infra/config/"
             rsync -avz -e "ssh -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key" \
               services/mail/docker-compose*.yml "$PEER:$TARGET_DIR/services/mail/"
-            rsync -avz --exclude='account.html' --exclude='account-assets/' --exclude='admin.html' --exclude='admin-assets/' --exclude='uploads/' -e "ssh -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key" \
+            rsync -avz --exclude='auth.html' --exclude='auth-assets/' --exclude='account.html' --exclude='account-assets/' --exclude='admin.html' --exclude='admin-assets/' --exclude='uploads/' -e "ssh -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key" \
               public/ "$PEER:$TARGET_DIR/public/"
 
             ssh -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key "$PEER" bash -s << REMOTESCRIPT
@@ -533,7 +535,7 @@ jobs:
                 :"$TARGET_DIR/" 2>/dev/null || true
               rsync -az -e "$PEER_CMD" \
                 "$TARGET_DIR/infra/" :"$TARGET_DIR/infra/" 2>/dev/null || true
-              rsync -az --no-owner --no-group --omit-dir-times --exclude='uploads/' --exclude='account.html' --exclude='account-assets/' --exclude='admin.html' --exclude='admin-assets/' -e "$PEER_CMD" \
+              rsync -az --no-owner --no-group --omit-dir-times --exclude='uploads/' --exclude='auth.html' --exclude='auth-assets/' --exclude='account.html' --exclude='account-assets/' --exclude='admin.html' --exclude='admin-assets/' -e "$PEER_CMD" \
                 "$TARGET_DIR/public/" :"$TARGET_DIR/public/"
               $PEER_CMD "cd $TARGET_DIR && chmod +x personal-site-rust infra/scripts/*.sh 2>/dev/null || true && bash infra/scripts/seed-cluster-config.sh --merge .env && NODE_ROLE=peer docker compose up -d --no-build --force-recreate --remove-orphans && sleep 4 && curl -sf http://127.0.0.1:3002/api/maintenance-status" || echo "⚠️ Peer sync/health warning on $PEER_CMD"
             fi

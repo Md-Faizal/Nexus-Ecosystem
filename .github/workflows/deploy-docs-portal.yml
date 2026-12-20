@@ -6,6 +6,7 @@ on:
     paths:
       - 'apps/docs-portal/**'
       - 'infra/deploy/nginx/docs.faizal.uk'
+      - 'packages/nexus-ui/**'
       - '.github/workflows/deploy-docs-portal.yml'
   workflow_dispatch:
 

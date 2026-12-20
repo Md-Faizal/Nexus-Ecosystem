@@ -12,6 +12,7 @@ on:
       - 'apps/web/vite.account.config.js'
       - 'apps/web/package.json'
       - 'apps/web/package-lock.json'
+      - 'packages/nexus-ui/**'
       - '.github/workflows/deploy-account.yml'
   workflow_dispatch:
 

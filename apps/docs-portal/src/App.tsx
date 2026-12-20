@@ -40,7 +40,6 @@ import {
 import { AnimatedSegmentedSlider } from './components/AnimatedSegmentedSlider';
 import { BetterStackLogo, CloudflareLogo, GitHubLogo } from './components/BrandLogos';
 import { DynamicHalftoneBackground } from './components/DynamicHalftoneBackground';
-import { NexusAuthGate } from './components/NexusAuthGate';
 
 type Tab = 'docs' | 'sites' | 'infra' | 'links' | 'agent';
 type ThemeMode = 'system' | 'light' | 'dark';
@@ -218,6 +217,11 @@ export default function App() {
     };
   }, []);
 
+  const redirectToCentralAuth = () => {
+    const target = encodeURIComponent(window.location.href);
+    window.location.replace(`https://auth.faizal.uk/?next=${target}&theme=${encodeURIComponent(themeMode)}`);
+  };
+
   const loadProfile = () => {
     const token = localStorage.getItem('nexus_auth_token');
     fetch('/api/auth/me', {
@@ -228,6 +232,7 @@ export default function App() {
         if (r.status === 401 || r.status === 403) {
           setSignedOut(true);
           setProfile(null);
+          redirectToCentralAuth();
           return null;
         }
         if (r.ok) {
@@ -236,6 +241,7 @@ export default function App() {
         }
         setSignedOut(true);
         setProfile(null);
+        redirectToCentralAuth();
         return null;
       })
       .then((data) => {
@@ -250,10 +256,12 @@ export default function App() {
           setSignedOut(false);
         } else {
           setSignedOut(true);
+          redirectToCentralAuth();
         }
       })
       .catch(() => {
         setSignedOut(true);
+        redirectToCentralAuth();
       })
       .finally(() => {
         setAuthChecked(true);
@@ -548,16 +556,12 @@ export default function App() {
 
   const liveNodes: QuorumCandidate[] = quorum?.candidates || quorum?.nodes || [];
 
-  if (!authChecked) {
+  if (!authChecked || signedOut || !profile) {
     return (
       <div className="relative min-h-screen">
         <DynamicHalftoneBackground />
       </div>
     );
-  }
-
-  if (signedOut || !profile) {
-    return <NexusAuthGate productName="Nexus Docs Hub" onSuccess={loadProfile} />;
   }
 
   return (

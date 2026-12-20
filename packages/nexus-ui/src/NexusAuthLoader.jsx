@@ -1,15 +1,11 @@
-import { useRef } from 'react';
+import React, { useRef } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import '../nexus-auth.css';
+import fzMonogram from './assets/fz-monogram.svg';
+import './nexus-auth.css';
 
 const FRAME_PATH = 'M 23 1 H 217 L 239 23 V 107 L 217 129 H 23 L 1 107 V 23 Z';
 
-interface NexusAuthLoaderProps {
-  mode?: 'loading' | 'complete';
-  onComplete?: () => void;
-}
-
-export function NexusAuthLoader({ mode = 'loading', onComplete }: NexusAuthLoaderProps) {
+export function NexusAuthLoader({ mode = 'loading', onComplete }) {
   const completed = useRef(false);
   const reduceMotion = useReducedMotion();
   const isComplete = mode === 'complete';
@@ -22,10 +18,7 @@ export function NexusAuthLoader({ mode = 'loading', onComplete }: NexusAuthLoade
         initial={{ opacity: 0 }}
         animate={{ opacity: isComplete ? 0 : 1 }}
         exit={{ opacity: 0 }}
-        transition={{
-          duration: reduceMotion ? 0.01 : isComplete ? 0.9 : 0.18,
-          ease: [0.72, 0, 0.28, 1],
-        }}
+        transition={{ duration: reduceMotion ? 0.01 : isComplete ? 0.9 : 0.18, ease: [0.72, 0, 0.28, 1] }}
         role="status"
         aria-label={isComplete ? 'Sign-in complete' : 'Loading'}
       >
@@ -41,17 +34,8 @@ export function NexusAuthLoader({ mode = 'loading', onComplete }: NexusAuthLoade
           }
           transition={
             isComplete
-              ? {
-                  duration,
-                  times: reduceMotion ? undefined : [0, 0.16, 1],
-                  ease: [0.72, 0, 0.28, 1],
-                }
-              : {
-                  duration,
-                  repeat: reduceMotion ? 0 : Infinity,
-                  repeatType: 'reverse',
-                  ease: 'easeInOut',
-                }
+              ? { duration, times: reduceMotion ? undefined : [0, 0.16, 1], ease: [0.72, 0, 0.28, 1] }
+              : { duration, repeat: reduceMotion ? 0 : Infinity, repeatType: 'reverse', ease: 'easeInOut' }
           }
           onAnimationComplete={() => {
             if (isComplete && !completed.current) {
@@ -83,9 +67,11 @@ export function NexusAuthLoader({ mode = 'loading', onComplete }: NexusAuthLoade
               }
             />
           </svg>
-          <img src="/favicon.svg?v=fz" alt="FZ" />
+          <img src={fzMonogram} alt="FZ" />
         </motion.div>
       </motion.div>
     </AnimatePresence>
   );
 }
+
+export default NexusAuthLoader;

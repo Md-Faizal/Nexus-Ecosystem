@@ -46,6 +46,24 @@ async fn serve_admin_entry(State(state): State<SharedState>) -> impl IntoRespons
     }
 }
 
+async fn serve_auth_entry(State(state): State<SharedState>) -> impl IntoResponse {
+    match tokio::fs::read(state.config.public_dir.join("auth.html")).await {
+        Ok(html) => (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+                (header::CACHE_CONTROL, "no-cache, no-store, must-revalidate"),
+            ],
+            html,
+        )
+            .into_response(),
+        Err(error) => {
+            warn!("Could not read auth entry document: {}", error);
+            StatusCode::NOT_FOUND.into_response()
+        }
+    }
+}
+
 async fn serve_account_entry(State(state): State<SharedState>) -> impl IntoResponse {
     match tokio::fs::read(state.config.public_dir.join("account.html")).await {
         Ok(html) => (
@@ -280,10 +298,17 @@ pub async fn run_server(config: AppConfig) -> Result<(), Box<dyn std::error::Err
             ServeDir::new(config.public_dir.join("admin-assets")),
         )
         .nest_service(
+            "/auth-assets",
+            ServeDir::new(config.public_dir.join("auth-assets")),
+        )
+        .nest_service(
             "/account-assets",
             ServeDir::new(config.public_dir.join("account-assets")),
         )
         .route("/login", get(auth::pages::sso_login_form_page))
+        .route("/auth", get(serve_auth_entry))
+        .route("/auth/", get(serve_auth_entry))
+        .route("/auth.html", get(serve_auth_entry))
         .route("/account", get(serve_account_entry))
         .route("/account/", get(serve_account_entry))
         .route("/account.html", get(serve_account_entry))
