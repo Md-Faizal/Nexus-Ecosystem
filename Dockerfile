@@ -14,8 +14,8 @@ WORKDIR /app
 COPY personal-site-rust /app/personal-site-rust
 RUN chmod +x /app/personal-site-rust
 
-# Copy static frontend build & public assets
-COPY frontend/dist /app/frontend/dist
+# Create static frontend mountpoint (frontends deploy independently & bind-mount in docker-compose)
+RUN mkdir -p /app/frontend/dist
 COPY public /app/public
 
 ENV PORT=3002 \
