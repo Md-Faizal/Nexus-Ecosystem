@@ -6,13 +6,16 @@
   "scripts": {
     "dev": "vite --host",
     "dev:portfolio": "vite --host",
+    "dev:account": "vite --config vite.account.config.js --host",
     "dev:admin": "vite --config vite.admin.config.js --host",
     "build": "vite build",
     "build:portfolio": "vite build",
+    "build:account": "vite build --config vite.account.config.js",
     "build:admin": "vite build --config vite.admin.config.js",
-    "build:all": "npm run build:portfolio && npm run build:admin",
+    "build:all": "npm run build:portfolio && npm run build:account && npm run build:admin",
     "lint": "oxlint",
     "preview": "vite preview",
+    "preview:account": "vite preview --config vite.account.config.js",
     "preview:admin": "vite preview --config vite.admin.config.js"
   },
   "dependencies": {

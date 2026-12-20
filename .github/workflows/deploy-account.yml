@@ -1,0 +1,141 @@
+name: Deploy Account (faizal.uk/account)
+
+on:
+  push:
+    branches: [master, main]
+    paths:
+      - 'apps/web/src/account/**'
+      - 'apps/web/src/shared/**'
+      - 'apps/web/src/sdk/**'
+      - 'apps/web/src/assets/**'
+      - 'apps/web/account.html'
+      - 'apps/web/vite.account.config.js'
+      - 'apps/web/package.json'
+      - 'apps/web/package-lock.json'
+      - '.github/workflows/deploy-account.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-account
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Nexus Account
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+          cache-dependency-path: 'apps/web/package-lock.json'
+
+      - name: Install & Build Account
+        run: |
+          cd apps/web
+          npm ci --prefer-offline --no-audit --no-fund
+          npm run build:account
+          test -s dist-account/account.html
+          sed -i -E "s#(/account-assets/[^\"?]+)(\")#\\1?deploy=${GITHUB_SHA}\\2#g" dist-account/account.html
+
+      - name: Upload dist-account
+        uses: actions/upload-artifact@v4
+        with:
+          name: account-dist
+          path: apps/web/dist-account/
+          retention-days: 3
+
+  deploy:
+    name: Deploy Account to cluster
+    needs: [build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: account-dist
+          path: dist-account
+
+      - name: Configure SSH
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_KEY: ${{ secrets.SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          if echo "$SSH_KEY" | grep -q "^LS0t"; then
+            echo "$SSH_KEY" | base64 -d > ~/.ssh/deploy_key
+          elif echo "$SSH_KEY" | grep -q "BEGIN"; then
+            echo "$SSH_KEY" | tr -d '\r' > ~/.ssh/deploy_key
+          else
+            echo "$SSH_KEY" | base64 -d > ~/.ssh/deploy_key 2>/dev/null || echo "$SSH_KEY" > ~/.ssh/deploy_key
+          fi
+          chmod 600 ~/.ssh/deploy_key
+
+          cat <<SSHEOF > ~/.ssh/config
+          Host production
+            HostName $SSH_HOST
+            User $SSH_USER
+            IdentityFile ~/.ssh/deploy_key
+            Port 22
+            StrictHostKeyChecking no
+            UserKnownHostsFile /dev/null
+            PubkeyAcceptedKeyTypes +ssh-rsa,rsa-sha2-256,rsa-sha2-512
+            HostkeyAlgorithms +ssh-rsa,rsa-sha2-256,rsa-sha2-512
+            ServerAliveInterval 30
+            ServerAliveCountMax 3
+          SSHEOF
+          chmod 600 ~/.ssh/config
+
+      - name: Rsync Account assets & HTML (no backend restart)
+        env:
+          CLUSTER_PEERS: ${{ secrets.CLUSTER_PEERS }}
+        run: |
+          PUBLIC_DIR="/home/ubuntu/stack/apps/personal-site/public"
+          deploy_peer() {
+            local host="$1"
+            ssh -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key "$host" \
+              "mkdir -p $PUBLIC_DIR/account-assets"
+            rsync -az --delete --no-owner --no-group --omit-dir-times \
+              -e "ssh -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key" \
+              dist-account/account-assets/ "$host:$PUBLIC_DIR/account-assets/"
+            scp -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key \
+              dist-account/account.html "$host:$PUBLIC_DIR/account.html"
+            ssh -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key "$host" \
+              "chmod a+r $PUBLIC_DIR/account.html && chmod -R a+rX $PUBLIC_DIR/account-assets"
+          }
+
+          if [ -n "${CLUSTER_PEERS:-}" ]; then
+            IFS=',' read -ra PEER_LIST <<< "$CLUSTER_PEERS"
+            for peer in "${PEER_LIST[@]}"; do
+              p=$(echo "$peer" | xargs)
+              [ -n "$p" ] && deploy_peer "$p"
+            done
+          else
+            deploy_peer production
+          fi
+
+          # Internal VCN sync to standby peer
+          ssh production bash -s << 'HOPSYNC'
+          set -e
+          PUBLIC_DIR="/home/ubuntu/stack/apps/personal-site/public"
+          PEER_CMD="ssh -o StrictHostKeyChecking=no -o ConnectTimeout=8 -i /home/ubuntu/.ssh/cockpit-container-of-souls ubuntu@10.0.0.195"
+          if $PEER_CMD "echo PING" >/dev/null 2>&1; then
+            $PEER_CMD "mkdir -p $PUBLIC_DIR/account-assets"
+            rsync -az --delete --no-owner --no-group --omit-dir-times -e "$PEER_CMD" \
+              "$PUBLIC_DIR/account-assets/" :"$PUBLIC_DIR/account-assets/"
+            scp -o StrictHostKeyChecking=no -i /home/ubuntu/.ssh/cockpit-container-of-souls \
+              "$PUBLIC_DIR/account.html" ubuntu@10.0.0.195:"$PUBLIC_DIR/account.html"
+            $PEER_CMD "chmod a+r $PUBLIC_DIR/account.html && chmod -R a+rX $PUBLIC_DIR/account-assets"
+            echo "Synced account assets to cos."
+          else
+            echo "Warning: cos not reachable via internal VCN."
+          fi
+          HOPSYNC

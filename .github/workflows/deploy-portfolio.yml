@@ -1,0 +1,137 @@
+name: Deploy Portfolio (faizal.uk)
+
+on:
+  push:
+    branches: [master, main]
+    paths:
+      - 'apps/web/src/portfolio/**'
+      - 'apps/web/src/shared/**'
+      - 'apps/web/src/sdk/**'
+      - 'apps/web/src/assets/**'
+      - 'apps/web/index.html'
+      - 'apps/web/vite.config.js'
+      - 'apps/web/package.json'
+      - 'apps/web/package-lock.json'
+      - '.github/workflows/deploy-portfolio.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-portfolio
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Portfolio SPA
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+          cache-dependency-path: 'apps/web/package-lock.json'
+
+      - name: Install & Build Portfolio
+        run: |
+          cd apps/web
+          npm ci --prefer-offline --no-audit --no-fund
+          npm run build:portfolio
+          test -s dist/index.html
+          sed -i -E "s#(/assets/[^\"?]+)(\")#\\1?deploy=${GITHUB_SHA}\\2#g" dist/index.html
+
+      - name: Upload dist
+        uses: actions/upload-artifact@v4
+        with:
+          name: portfolio-dist
+          path: apps/web/dist/
+          retention-days: 3
+
+  deploy:
+    name: Deploy Portfolio to cluster
+    needs: [build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: portfolio-dist
+          path: dist
+
+      - name: Configure SSH
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_KEY: ${{ secrets.SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          if echo "$SSH_KEY" | grep -q "^LS0t"; then
+            echo "$SSH_KEY" | base64 -d > ~/.ssh/deploy_key
+          elif echo "$SSH_KEY" | grep -q "BEGIN"; then
+            echo "$SSH_KEY" | tr -d '\r' > ~/.ssh/deploy_key
+          else
+            echo "$SSH_KEY" | base64 -d > ~/.ssh/deploy_key 2>/dev/null || echo "$SSH_KEY" > ~/.ssh/deploy_key
+          fi
+          chmod 600 ~/.ssh/deploy_key
+
+          cat <<SSHEOF > ~/.ssh/config
+          Host production
+            HostName $SSH_HOST
+            User $SSH_USER
+            IdentityFile ~/.ssh/deploy_key
+            Port 22
+            StrictHostKeyChecking no
+            UserKnownHostsFile /dev/null
+            PubkeyAcceptedKeyTypes +ssh-rsa,rsa-sha2-256,rsa-sha2-512
+            HostkeyAlgorithms +ssh-rsa,rsa-sha2-256,rsa-sha2-512
+            ServerAliveInterval 30
+            ServerAliveCountMax 3
+          SSHEOF
+          chmod 600 ~/.ssh/config
+
+      - name: Rsync Portfolio dist (no backend restart)
+        env:
+          CLUSTER_PEERS: ${{ secrets.CLUSTER_PEERS }}
+        run: |
+          TARGET_DIR="/home/ubuntu/stack/apps/personal-site/frontend/dist"
+          deploy_peer() {
+            local host="$1"
+            ssh -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key "$host" \
+              "mkdir -p $TARGET_DIR"
+            rsync -az --delete --no-owner --no-group --omit-dir-times \
+              -e "ssh -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key" \
+              dist/ "$host:$TARGET_DIR/"
+            ssh -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key "$host" \
+              "chmod -R a+rX $TARGET_DIR"
+          }
+
+          if [ -n "${CLUSTER_PEERS:-}" ]; then
+            IFS=',' read -ra PEER_LIST <<< "$CLUSTER_PEERS"
+            for peer in "${PEER_LIST[@]}"; do
+              p=$(echo "$peer" | xargs)
+              [ -n "$p" ] && deploy_peer "$p"
+            done
+          else
+            deploy_peer production
+          fi
+
+          # Internal VCN sync to standby peer
+          ssh production bash -s << 'HOPSYNC'
+          set -e
+          TARGET_DIR="/home/ubuntu/stack/apps/personal-site/frontend/dist"
+          PEER_CMD="ssh -o StrictHostKeyChecking=no -o ConnectTimeout=8 -i /home/ubuntu/.ssh/cockpit-container-of-souls ubuntu@10.0.0.195"
+          if $PEER_CMD "echo PING" >/dev/null 2>&1; then
+            $PEER_CMD "mkdir -p $TARGET_DIR"
+            rsync -az --delete --no-owner --no-group --omit-dir-times -e "$PEER_CMD" \
+              "$TARGET_DIR/" :"$TARGET_DIR/"
+            $PEER_CMD "chmod -R a+rX $TARGET_DIR"
+            echo "Synced portfolio dist to cos."
+          else
+            echo "Warning: cos not reachable via internal VCN."
+          fi
+          HOPSYNC

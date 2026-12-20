@@ -18,8 +18,12 @@ on:
       - 'apps/desktop/**'
       - 'apps/mobile/**'
       - 'apps/docs-portal/**'
+      - 'apps/web/**'
       - 'infra/deploy/nginx/docs.faizal.uk'
       - '.github/workflows/deploy-docs-portal.yml'
+      - '.github/workflows/deploy-portfolio.yml'
+      - '.github/workflows/deploy-account.yml'
+      - '.github/workflows/deploy-admin.yml'
       - 'assets/design/**'
       - 'archive/**'
       - 'public/releases/**'
@@ -104,53 +108,6 @@ jobs:
 
       - name: "🧪 Run Core Unit Tests"
         run: cargo test -p nexus-protocol -p personal-site-rust -p nexus-mobile-core
-
-  build-frontend:
-    name: "🌐 Swarm Worker: Frontend Build & Admin Bundle"
-    runs-on: ubuntu-latest
-    steps:
-      - name: "📥 Checkout Source Code"
-        uses: actions/checkout@v4
-
-      - name: "🟢 Setup Node.js 20 with Dependency Caching"
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: 'npm'
-          cache-dependency-path: 'apps/web/package-lock.json'
-
-      - name: "⚡ Install & Build React Frontend and Admin Console"
-        run: |
-          cd apps/web
-          npm ci --prefer-offline --no-audit --no-fund
-          # Build Main Portfolio SPA
-          npm run build:portfolio
-          # Build Standalone Admin Console
-          npm run build:admin
-          # Synchronize dist-admin into public and dist safely
-          mkdir -p ../../public/assets dist/assets
-          cp dist-admin/admin.html ../../public/admin.html
-          cp -r dist-admin/assets/* ../../public/assets/ || true
-          cp dist-admin/admin.html dist/admin.html
-          cp -r dist-admin/assets/* dist/assets/ || true
-          for html in dist/index.html dist/admin.html ../../public/admin.html; do
-            sed -i -E "s#(/assets/[^\"?]+)(\")#\\1?deploy=${GITHUB_SHA}\\2#g" "$html"
-          done
-          cd ..
-
-      - name: "📦 Upload Frontend Distribution Artifact"
-        uses: actions/upload-artifact@v4
-        with:
-          name: frontend-dist
-          path: apps/web/dist/
-          retention-days: 1
-
-      - name: "📦 Upload Public Assets Artifact"
-        uses: actions/upload-artifact@v4
-        with:
-          name: public-assets
-          path: public/
-          retention-days: 1
 
   build-site:
     name: "🦀 Swarm Worker: Rust Axum Hub Compilation"
@@ -331,12 +288,11 @@ jobs:
 
   deploy-cluster:
     name: "🚀 Swarm Deploy: Tri-Node Cluster (my-mac > cos > pro)"
-    needs: [preflight-check, build-frontend, build-site, build-agent-linux, build-agent-windows, build-agent-macos]
+    needs: [preflight-check, build-site, build-agent-linux, build-agent-windows, build-agent-macos]
     if: |
       always() &&
       github.event.inputs.dry_run != 'true' &&
       needs.preflight-check.result == 'success' &&
-      needs.build-frontend.result == 'success' &&
       needs.build-site.result == 'success' &&
       (needs.build-agent-linux.result == 'success' || needs.build-agent-linux.result == 'skipped') &&
       (needs.build-agent-windows.result == 'success' || needs.build-agent-windows.result == 'skipped') &&
@@ -345,18 +301,6 @@ jobs:
     steps:
       - name: "📥 Checkout Repository"
         uses: actions/checkout@v4
-
-      - name: "📥 Download Frontend Distribution"
-        uses: actions/download-artifact@v4
-        with:
-          name: frontend-dist
-          path: frontend/dist
-
-      - name: "📥 Download Public Assets"
-        uses: actions/download-artifact@v4
-        with:
-          name: public-assets
-          path: public
 
       - name: "📥 Download Backend Binary"
         uses: actions/download-artifact@v4
@@ -513,9 +457,7 @@ jobs:
               infra/config/ "$PEER:$TARGET_DIR/infra/config/"
             rsync -avz -e "ssh -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key" \
               services/mail/docker-compose*.yml "$PEER:$TARGET_DIR/services/mail/"
-            rsync -avz --delete -e "ssh -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key" \
-              frontend/dist/ "$PEER:$TARGET_DIR/frontend/dist/"
-            rsync -avz --delete -e "ssh -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key" \
+            rsync -avz --exclude='account.html' --exclude='account-assets/' --exclude='admin.html' --exclude='admin-assets/' --exclude='uploads/' -e "ssh -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key" \
               public/ "$PEER:$TARGET_DIR/public/"
 
             ssh -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key "$PEER" bash -s << REMOTESCRIPT
@@ -591,9 +533,7 @@ jobs:
                 :"$TARGET_DIR/" 2>/dev/null || true
               rsync -az -e "$PEER_CMD" \
                 "$TARGET_DIR/infra/" :"$TARGET_DIR/infra/" 2>/dev/null || true
-              rsync -az --delete -e "$PEER_CMD" \
-                "$TARGET_DIR/frontend/dist/" :"$TARGET_DIR/frontend/dist/"
-              rsync -az --delete --no-owner --no-group --omit-dir-times --exclude='uploads/' -e "$PEER_CMD" \
+              rsync -az --no-owner --no-group --omit-dir-times --exclude='uploads/' --exclude='account.html' --exclude='account-assets/' --exclude='admin.html' --exclude='admin-assets/' -e "$PEER_CMD" \
                 "$TARGET_DIR/public/" :"$TARGET_DIR/public/"
               $PEER_CMD "cd $TARGET_DIR && chmod +x personal-site-rust infra/scripts/*.sh 2>/dev/null || true && bash infra/scripts/seed-cluster-config.sh --merge .env && NODE_ROLE=peer docker compose up -d --no-build --force-recreate --remove-orphans && sleep 4 && curl -sf http://127.0.0.1:3002/api/maintenance-status" || echo "⚠️ Peer sync/health warning on $PEER_CMD"
             fi
@@ -626,13 +566,13 @@ jobs:
           fi
 
           echo "🔎 Verifying production SPA assets across cluster peers..."
-          INDEX_HTML=$(curl -fsS -m 10 "https://faizal.uk/account")
+          INDEX_HTML=$(curl -fsS -m 10 "https://faizal.uk/")
           ASSETS=$(printf '%s' "$INDEX_HTML" \
             | grep -oE '/assets/[^"?]+\.(js|css)(\?[^"]*)?' \
             | sed 's/?[^?]*$//' \
             | sort -u)
           if [ -z "$ASSETS" ]; then
-            echo "❌ No SPA JavaScript or CSS assets found in /account HTML"
+            echo "❌ No SPA JavaScript or CSS assets found in / HTML"
             exit 1
           fi
           for asset in $ASSETS; do

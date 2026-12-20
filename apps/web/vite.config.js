@@ -9,13 +9,15 @@ const apiProxy = {
   '/uploads': { target: 'http://127.0.0.1:3002', changeOrigin: true }
 }
 
-// Serve standalone admin.html when visiting /admin in dev
-const adminDevRewrite = () => ({
-  name: 'admin-dev-rewrite',
+// Serve standalone admin.html / account.html in dev
+const subAppDevRewrite = () => ({
+  name: 'sub-app-dev-rewrite',
   configureServer(server) {
     server.middlewares.use((req, _res, next) => {
       if (req.url === '/admin' || req.url === '/admin/') {
         req.url = '/admin.html'
+      } else if (req.url === '/account' || req.url === '/account/') {
+        req.url = '/account.html'
       }
       next()
     })
@@ -28,7 +30,7 @@ export default defineConfig({
     host: true,
     proxy: apiProxy
   },
-  plugins: [react(), tailwindcss(), adminDevRewrite()],
+  plugins: [react(), tailwindcss(), subAppDevRewrite()],
   build: {
     chunkSizeWarningLimit: 600,
     rollupOptions: {

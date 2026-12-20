@@ -46,6 +46,24 @@ async fn serve_admin_entry(State(state): State<SharedState>) -> impl IntoRespons
     }
 }
 
+async fn serve_account_entry(State(state): State<SharedState>) -> impl IntoResponse {
+    match tokio::fs::read(state.config.public_dir.join("account.html")).await {
+        Ok(html) => (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+                (header::CACHE_CONTROL, "no-cache, no-store, must-revalidate"),
+            ],
+            html,
+        )
+            .into_response(),
+        Err(error) => {
+            warn!("Could not read account entry document: {}", error);
+            StatusCode::NOT_FOUND.into_response()
+        }
+    }
+}
+
 pub async fn run_server(config: AppConfig) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     info!("Starting personal-site Rust Axum backend on port {}", config.port);
     info!("Database path: {:?}", config.db_path);
@@ -261,7 +279,14 @@ pub async fn run_server(config: AppConfig) -> Result<(), Box<dyn std::error::Err
             "/admin-assets",
             ServeDir::new(config.public_dir.join("admin-assets")),
         )
+        .nest_service(
+            "/account-assets",
+            ServeDir::new(config.public_dir.join("account-assets")),
+        )
         .route("/login", get(auth::pages::sso_login_form_page))
+        .route("/account", get(serve_account_entry))
+        .route("/account/", get(serve_account_entry))
+        .route("/account.html", get(serve_account_entry))
         .route("/admin", get(serve_admin_entry))
         .route("/admin.html", get(serve_admin_entry))
         .route("/admin/auth/verify", get(auth::pages::magic_link_page))

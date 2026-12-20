@@ -19,6 +19,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   build: {
     outDir: 'dist-admin',
+    assetsDir: 'admin-assets',
     emptyOutDir: true,
     rollupOptions: {
       input: {

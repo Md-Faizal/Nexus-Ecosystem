@@ -11,8 +11,10 @@ personal-site-rust
 # Production builds
 dist/
 apps/web/dist/
+apps/web/dist-account/
 apps/web/dist-admin/
 frontend/dist/
+frontend/dist-account/
 frontend/dist-admin/
 
 # Logs and environment
