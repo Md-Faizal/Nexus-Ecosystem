@@ -1,8 +1,8 @@
-use rusqlite::{params, Connection, Result};
+use rusqlite::{params, Connection, OpenFlags, Result};
 use std::path::Path;
 use std::sync::Arc;
 use tokio::sync::Mutex;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 
 pub type DbPool = Arc<Mutex<Connection>>;
 
@@ -10,6 +10,31 @@ pub fn open_database(path: &Path) -> Result<DbPool> {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
+
+    // LiteFS read-only replica nodes contain a `.primary` file in the FUSE mount dir.
+    // Skip WAL/DDL writes on replicas so standby nodes can mount the live replicated DB.
+    let is_litefs_replica = path
+        .parent()
+        .map(|p| p.join(".primary").exists())
+        .unwrap_or(false);
+
+    if is_litefs_replica {
+        let conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
+        )?;
+        let _ = conn.execute_batch(
+            "PRAGMA busy_timeout=5000;
+             PRAGMA temp_store=MEMORY;
+             PRAGMA cache_size=-16000;",
+        );
+        info!(
+            "Connected to read-only LiteFS SQLite replica at {:?} (skipping init_schema)",
+            path
+        );
+        return Ok(Arc::new(Mutex::new(conn)));
+    }
+
     let conn = Connection::open(path)?;
     let _ = conn.execute_batch(
         "PRAGMA journal_mode=WAL;
@@ -18,7 +43,17 @@ pub fn open_database(path: &Path) -> Result<DbPool> {
          PRAGMA temp_store=MEMORY;
          PRAGMA cache_size=-16000;",
     );
-    init_schema(&conn)?;
+    if let Err(err) = init_schema(&conn) {
+        let msg = err.to_string().to_lowercase();
+        if msg.contains("readonly") || msg.contains("read-only") {
+            warn!(
+                "Skipping init_schema on read-only SQLite database at {:?}: {}",
+                path, err
+            );
+        } else {
+            return Err(err);
+        }
+    }
     info!("Connected to SQLite database (WAL) at {:?}", path);
     Ok(Arc::new(Mutex::new(conn)))
 }
