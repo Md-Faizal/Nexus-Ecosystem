@@ -132,7 +132,7 @@ jobs:
               sudo mkdir -p $TARGET_DIR/apps/docs-portal/dist $TARGET_DIR/docs/handbook/site $TARGET_DIR/artifacts/documentation
               sudo chown -R \$(id -u):\$(id -g) $TARGET_DIR/apps/docs-portal/dist
             "
-            rsync -avz --delete --no-owner --no-group --omit-dir-times \
+            rsync -avz --delete-after --delay-updates --no-owner --no-group --omit-dir-times \
               apps/docs-portal/dist/ "$host:$TARGET_DIR/apps/docs-portal/dist/"
             scp infra/deploy/nginx/docs.faizal.uk "$host:/tmp/docs.faizal.uk"
             ssh "$host" "
