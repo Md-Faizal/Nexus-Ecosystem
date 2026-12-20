@@ -6,21 +6,32 @@ import '@nexus/ui/tokens.css';
 import '@nexus/ui/nexus-auth.css';
 import NexusAuthModal from '../shared/NexusAuthModal.jsx';
 
-// Strictly validate ?next= to prevent open redirects
+// Strictly validate ?next= and unwrap any nested auth.faizal.uk/?next= links
 function resolveSafeNext() {
-  const raw = new URLSearchParams(window.location.search).get('next') || '';
-  if (!raw) return 'https://auth.faizal.uk/account';
-  if (raw.startsWith('/') && !raw.startsWith('//')) return `https://faizal.uk${raw}`;
-  try {
-    const parsed = new URL(raw);
-    const host = parsed.hostname.toLowerCase();
-    const isHttps = parsed.protocol === 'https:';
-    const isAllowedHost = host === 'faizal.uk' || host.endsWith('.faizal.uk');
-    if (isHttps && isAllowedHost) return parsed.toString();
-  } catch {
-    // ignore malformed URL
+  const defaultDest = 'https://auth.faizal.uk/account';
+  let current = new URLSearchParams(window.location.search).get('next') || '';
+
+  for (let depth = 0; depth < 3; depth += 1) {
+    if (!current) return defaultDest;
+    if (current.startsWith('/') && !current.startsWith('//')) {
+      return `https://faizal.uk${current}`;
+    }
+    try {
+      const parsed = new URL(current);
+      const host = parsed.hostname.toLowerCase();
+      if (parsed.protocol !== 'https:' || (host !== 'faizal.uk' && !host.endsWith('.faizal.uk'))) {
+        return defaultDest;
+      }
+      if (host === 'auth.faizal.uk' && parsed.pathname === '/' && parsed.searchParams.has('next')) {
+        current = parsed.searchParams.get('next') || '';
+        continue;
+      }
+      return parsed.toString();
+    } catch {
+      return defaultDest;
+    }
   }
-  return 'https://auth.faizal.uk/account';
+  return defaultDest;
 }
 
 function resolveProductName(nextUrl) {

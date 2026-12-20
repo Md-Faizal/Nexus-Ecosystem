@@ -857,10 +857,10 @@ async fn sso_logout(
         .next
         .as_deref()
         .filter(|u| is_safe_sso_redirect(u))
-        .unwrap_or("/admin")
+        .unwrap_or("https://auth.faizal.uk/account")
         .to_string();
 
-    let dest = format!("/admin?logout=1&next={}", url_encode_param(&next_url));
+    let dest = format!("https://auth.faizal.uk/?next={}", url_encode_param(&next_url));
     (
         [(
             axum::http::header::SET_COOKIE,

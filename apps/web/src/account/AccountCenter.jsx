@@ -454,8 +454,8 @@ export default function AccountCenter() {
   useEffect(() => {
     if (!signedOut) return;
     const next = encodeURIComponent(window.location.href);
-    window.location.replace(`https://auth.faizal.uk/?next=${next}&theme=${encodeURIComponent(themeMode)}`);
-  }, [signedOut, themeMode]);
+    window.location.replace(`https://auth.faizal.uk/?next=${next}`);
+  }, [signedOut]);
 
   if (loading || signedOut || !user) {
     return (

@@ -219,7 +219,7 @@ export default function App() {
 
   const redirectToCentralAuth = () => {
     const target = encodeURIComponent(window.location.href);
-    window.location.replace(`https://auth.faizal.uk/?next=${target}&theme=${encodeURIComponent(themeMode)}`);
+    window.location.replace(`https://auth.faizal.uk/?next=${target}`);
   };
 
   const loadProfile = () => {
@@ -355,9 +355,7 @@ export default function App() {
     } catch {
       // ignore
     }
-    window.location.href = `https://faizal.uk/api/auth/sso-logout?next=${encodeURIComponent(
-      `https://auth.faizal.uk/?next=${encodeURIComponent('https://docs.faizal.uk/')}`
-    )}`;
+    window.location.href = `https://faizal.uk/api/auth/sso-logout?next=${encodeURIComponent('https://docs.faizal.uk/')}`;
   };
 
   const q = query.trim().toLowerCase();
