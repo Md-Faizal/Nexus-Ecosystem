@@ -6,14 +6,17 @@ import { useEffect, useRef } from 'react';
  */
 export function DynamicHalftoneBackground({ className = '', drawFromBottom = true }) {
   const canvasRef = useRef(null);
+  const revealPendingRef = useRef(Boolean(drawFromBottom));
   const revealStartRef = useRef(null);
   const revealProgressRef = useRef(drawFromBottom ? 0 : 1);
 
   useEffect(() => {
     if (drawFromBottom) {
-      revealStartRef.current = performance.now();
+      revealPendingRef.current = true;
+      revealStartRef.current = null;
       revealProgressRef.current = 0;
     } else {
+      revealPendingRef.current = false;
       revealStartRef.current = null;
       revealProgressRef.current = 1;
     }
@@ -27,6 +30,8 @@ export function DynamicHalftoneBackground({ className = '', drawFromBottom = tru
 
     const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (reduceMotion) {
+      revealPendingRef.current = false;
+      revealStartRef.current = null;
       revealProgressRef.current = 1;
     }
     let rafId = 0;
@@ -97,6 +102,10 @@ export function DynamicHalftoneBackground({ className = '', drawFromBottom = tru
       const elapsed = reduceMotion ? 0 : (now - startTime) * 0.001;
 
       // Zentra-style 1.45s cubic-ease-out bottom-to-top liquid wavefront reveal
+      if (revealPendingRef.current) {
+        revealPendingRef.current = false;
+        revealStartRef.current = now;
+      }
       if (revealStartRef.current !== null && revealProgressRef.current < 1) {
         const revealElapsed = (now - revealStartRef.current) * 0.001;
         const REVEAL_DURATION = 1.45;

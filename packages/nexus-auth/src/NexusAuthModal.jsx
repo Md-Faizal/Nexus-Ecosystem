@@ -165,40 +165,43 @@ export default function NexusAuthModal({
       return;
     }
 
-    // Immediate green glow behind FZ monogram + form blur-out
+    // Phase 1 (0-220ms): Show centered green glow behind the real FZ monogram & blur-exit form
     setAuthPhase('unlocking');
 
-    // Measure current dialog & FZ logo rects for physical deformation + flight
-    const startDialog = dialogRef.current?.getBoundingClientRect();
-    const startLogo = brandImgRef.current?.getBoundingClientRect();
-
-    if (fullPage && startDialog && startLogo) {
-      const targetDialog = getMorphTargetRect(morphTarget);
-      const targetLogo = getTopDockLogoRect();
-      const targetScale = targetLogo.height / Math.max(1, startLogo.height);
-
-      setDialogBox({
-        start: {
-          left: startDialog.left,
-          top: startDialog.top,
-          width: startDialog.width,
-          height: startDialog.height,
-          borderRadius: 24,
-        },
-        target: targetDialog,
-      });
-
-      setFlyingLogo({
-        left: startLogo.left,
-        top: startLogo.top,
-        width: startLogo.width,
-        dx: targetLogo.left - startLogo.left,
-        dy: targetLogo.top - startLogo.top,
-        scale: targetScale,
-      });
-
-      // Kick off overlapped card deformation & monogram flight on next paint
+    if (fullPage) {
       window.setTimeout(() => {
+        const startDialog = dialogRef.current?.getBoundingClientRect();
+        const startLogo = brandImgRef.current?.getBoundingClientRect();
+        if (!startDialog || !startLogo) {
+          finishAuthTransition();
+          return;
+        }
+
+        const targetDialog = getMorphTargetRect(morphTarget);
+        const targetLogo = getTopDockLogoRect();
+        const targetScale = targetLogo.height / Math.max(1, startLogo.height);
+
+        setDialogBox({
+          start: {
+            left: startDialog.left,
+            top: startDialog.top,
+            width: startDialog.width,
+            height: startDialog.height,
+            borderRadius: 24,
+          },
+          target: targetDialog,
+        });
+
+        setFlyingLogo({
+          left: startLogo.left,
+          top: startLogo.top,
+          width: startLogo.width,
+          dx: targetLogo.left - startLogo.left,
+          dy: targetLogo.top - startLogo.top,
+          scale: targetScale,
+        });
+
+        // Phase 2 (220-700ms): Swap to independent fixed morph shell + flying FZ monogram
         setAuthPhase('morphing');
         requestAnimationFrame(() => {
           requestAnimationFrame(() => {
@@ -206,16 +209,15 @@ export default function NexusAuthModal({
             setFlyingActive(true);
           });
         });
-      }, 110);
 
-      // Total snappy transition ~660ms (green flash overlaps morph + flight)
-      morphTimerRef.current = window.setTimeout(() => {
-        finishAuthTransition();
-      }, 660);
+        morphTimerRef.current = window.setTimeout(() => {
+          finishAuthTransition();
+        }, 500);
+      }, 220);
     } else {
       morphTimerRef.current = window.setTimeout(() => {
         finishAuthTransition();
-      }, 360);
+      }, 320);
     }
   };
 
@@ -464,58 +466,37 @@ export default function NexusAuthModal({
             if (!fullPage && event.target === event.currentTarget) onClose?.();
           }}
         >
-          <motion.div
+          <div
             ref={dialogRef}
-            layout={!reduceMotion && authPhase !== 'morphing'}
-            initial={{ opacity: 0, scale: 0.97, y: 12 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.98, y: 8 }}
-            transition={{ layout: { duration: reduceMotion ? 0 : 0.42, ease: [0.16, 1, 0.3, 1] }, duration: reduceMotion ? 0 : 0.28 }}
-            style={
-              authPhase === 'morphing' && dialogBox
-                ? {
-                    left: `${(isExpanded ? dialogBox.target : dialogBox.start).left}px`,
-                    top: `${(isExpanded ? dialogBox.target : dialogBox.start).top}px`,
-                    width: `${(isExpanded ? dialogBox.target : dialogBox.start).width}px`,
-                    height: `${(isExpanded ? dialogBox.target : dialogBox.start).height}px`,
-                    borderRadius: `${(isExpanded ? dialogBox.target : dialogBox.start).borderRadius}px`,
-                  }
-                : undefined
-            }
-            className={`nexus-auth-dialog${fullPage ? ' nexus-auth-dialog--page' : ''}${fullPage && !introReady ? ' is-intro' : ''}${authPhase === 'morphing' ? ' nexus-auth-dialog--morphing' : ''}${isExpanded ? ' is-expanded' : ''}`}
+            className={`nexus-auth-dialog${fullPage ? ' nexus-auth-dialog--page' : ''}${fullPage && !introReady ? ' is-intro' : ''}`}
+            style={{
+              opacity: authPhase === 'morphing' ? 0 : 1,
+              transition: 'opacity 0.14s ease',
+            }}
           >
-            {authPhase === 'morphing' && fullPage && <MorphSkeleton target={morphTarget} />}
-
-            <motion.div
-              layout={!reduceMotion && authPhase !== 'morphing'}
+            <div
               data-auth-state={brandAuthState}
-              className={`nexus-auth-brand${fullPage && !introReady ? ' nexus-auth-brand--intro' : ''}${!fullPage ? ' nexus-auth-brand--dialog' : ''}${authPhase === 'morphing' ? ' opacity-0 pointer-events-none' : ''}`}
-              transition={{ layout: { duration: reduceMotion ? 0 : 0.42, ease: [0.16, 1, 0.3, 1] } }}
+              className={`nexus-auth-brand${fullPage && !introReady ? ' nexus-auth-brand--intro' : ''}${!fullPage ? ' nexus-auth-brand--dialog' : ''}`}
             >
-              <motion.img
+              <img
                 ref={brandImgRef}
-                layout={!reduceMotion && authPhase !== 'morphing'}
                 src={fzMonogram}
                 alt="FZ monogram"
-                className={flyingLogo ? 'is-flying-source' : undefined}
               />
-              {introReady && authPhase !== 'morphing' && (
-                <motion.span initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
+              {introReady && (
+                <span>
                   {authPhase === 'locking'
                     ? 'SIGNED OUT'
                     : authPhase === 'unlocking'
                       ? 'ACCESS GRANTED'
                       : 'NEXUS'}
-                </motion.span>
+                </span>
               )}
-            </motion.div>
+            </div>
 
             {(!fullPage || introReady) && (
-              <motion.div
-                className={`nexus-auth-form${authPhase === 'unlocking' || authPhase === 'morphing' ? ' animate-login-exit' : ''}`}
-                initial={fullPage && !reduceMotion ? { opacity: 0, y: 16 } : false}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: reduceMotion ? 0 : 0.3, delay: fullPage && !reduceMotion ? 0.05 : 0 }}
+              <div
+                className={`nexus-auth-form${authPhase === 'unlocking' || authPhase === 'morphing' ? ' animate-login-exit' : ' content-in'}`}
               >
                 <div className="flex items-center justify-between mb-6">
             <div className="flex items-center gap-3">
@@ -911,17 +892,34 @@ export default function NexusAuthModal({
               </button>
             </div>
           </div>
-              </motion.div>
+              </div>
             )}
-          </motion.div>
+          </div>
         </motion.div>
       </AnimatePresence>
+
+      {authPhase === 'morphing' && dialogBox && (
+        <div
+          aria-hidden="true"
+          className={`nexus-auth-morph-shell${isExpanded ? ' is-expanded' : ''}`}
+          style={{
+            left: `${(isExpanded ? dialogBox.target : dialogBox.start).left}px`,
+            top: `${(isExpanded ? dialogBox.target : dialogBox.start).top}px`,
+            width: `${(isExpanded ? dialogBox.target : dialogBox.start).width}px`,
+            height: `${(isExpanded ? dialogBox.target : dialogBox.start).height}px`,
+            borderRadius: `${(isExpanded ? dialogBox.target : dialogBox.start).borderRadius}px`,
+          }}
+        >
+          <MorphSkeleton target={morphTarget} />
+        </div>
+      )}
+
       {flyingLogo && (
         <img
           src={fzMonogram}
           alt=""
           aria-hidden="true"
-          className="nexus-auth-flying-logo"
+          className={`nexus-auth-flying-logo${flyingActive ? ' is-active' : ''}`}
           style={{
             left: `${flyingLogo.left}px`,
             top: `${flyingLogo.top}px`,
