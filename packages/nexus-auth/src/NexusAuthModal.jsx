@@ -1,14 +1,74 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { nexusAuth } from './nexus-auth.js';
-import { fzMonogram, NexusAuthLoader } from '@nexus/ui';
+import {
+  fzMonogram,
+  getMorphTargetRect,
+  getTopDockLogoRect,
+  MORPH_SKELETON_VARIANTS,
+} from '@nexus/ui';
+
+function MorphSkeleton({ target }) {
+  const blocks = MORPH_SKELETON_VARIANTS[target] || MORPH_SKELETON_VARIANTS.account;
+  return (
+    <div className="nexus-auth-morph-skeleton" aria-hidden="true">
+      {blocks.map((kind, i) => {
+        if (kind === 'hero-row') {
+          return <div key={i} className="nexus-morph-block h-28 w-full" />;
+        }
+        if (kind === 'stat-row-4') {
+          return (
+            <div key={i} className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+              <div className="nexus-morph-block h-24" />
+              <div className="nexus-morph-block h-24" />
+              <div className="nexus-morph-block h-24" />
+              <div className="nexus-morph-block h-24" />
+            </div>
+          );
+        }
+        if (kind === 'grid-2') {
+          return (
+            <div key={i} className="grid grid-cols-1 sm:grid-cols-2 gap-4 flex-1 min-h-[120px]">
+              <div className="nexus-morph-block h-full" />
+              <div className="nexus-morph-block h-full" />
+            </div>
+          );
+        }
+        if (kind === 'list-header') {
+          return <div key={i} className="nexus-morph-block h-12 w-full" />;
+        }
+        if (kind === 'list-rows') {
+          return (
+            <div key={i} className="space-y-3 flex-1">
+              <div className="nexus-morph-block h-16 w-full" />
+              <div className="nexus-morph-block h-16 w-full" />
+              <div className="nexus-morph-block h-16 w-full" />
+              <div className="nexus-morph-block h-16 w-full" />
+            </div>
+          );
+        }
+        if (kind === 'split-rail') {
+          return (
+            <div key={i} className="grid grid-cols-[240px_1fr] gap-4 flex-1 min-h-[260px]">
+              <div className="nexus-morph-block h-full" />
+              <div className="nexus-morph-block h-full" />
+            </div>
+          );
+        }
+        return <div key={i} className="nexus-morph-block h-20 w-full" />;
+      })}
+    </div>
+  );
+}
 
 export default function NexusAuthModal({
   isOpen,
   onClose,
   onSuccess,
   fullPage = false,
-  productName = nexusAuth.clientProductName
+  productName = nexusAuth.clientProductName,
+  morphTarget = 'account',
+  justLoggedOut = false,
 }) {
   const reduceMotion = useReducedMotion();
   const [activeTab, setActiveTab] = useState('password'); // 'password' | 'otp' | 'signup' | 'forgot' | 'recovery' | 'legacy_pin'
@@ -37,9 +97,16 @@ export default function NexusAuthModal({
   const [errorMsg, setErrorMsg] = useState(null);
   const [successMsg, setSuccessMsg] = useState(null);
   const [countdown, setCountdown] = useState(0);
-  const [introReady, setIntroReady] = useState(!fullPage || reduceMotion);
-  const [authComplete, setAuthComplete] = useState(false);
+  const [introReady, setIntroReady] = useState(!fullPage || reduceMotion || justLoggedOut);
+  const [authPhase, setAuthPhase] = useState(justLoggedOut ? 'locking' : 'idle'); // 'idle' | 'locking' | 'unlocking' | 'morphing'
+  const [dialogBox, setDialogBox] = useState(null);
+  const [isExpanded, setIsExpanded] = useState(false);
+  const [flyingLogo, setFlyingLogo] = useState(null);
+  const [flyingActive, setFlyingActive] = useState(false);
+  const dialogRef = useRef(null);
+  const brandImgRef = useRef(null);
   const pendingAuthRef = useRef(null);
+  const morphTimerRef = useRef(null);
 
   useEffect(() => {
     if (countdown > 0) {
@@ -53,23 +120,34 @@ export default function NexusAuthModal({
       setErrorMsg(null);
       setSuccessMsg(null);
       setLoading(false);
-      setAuthComplete(false);
+      setAuthPhase(justLoggedOut ? 'locking' : 'idle');
+      setDialogBox(null);
+      setIsExpanded(false);
+      setFlyingLogo(null);
+      setFlyingActive(false);
     }
-  }, [isOpen, activeTab]);
+  }, [isOpen, activeTab, justLoggedOut]);
 
   useEffect(() => {
-    setIntroReady(!fullPage || reduceMotion);
-    if (!isOpen || !fullPage || reduceMotion) return undefined;
-    const timer = window.setTimeout(() => setIntroReady(true), 850);
+    if (!justLoggedOut || authPhase !== 'locking') return undefined;
+    const timer = window.setTimeout(() => setAuthPhase('idle'), 1550);
     return () => window.clearTimeout(timer);
-  }, [isOpen, fullPage, reduceMotion]);
+  }, [justLoggedOut, authPhase]);
+
+  useEffect(() => {
+    setIntroReady(!fullPage || reduceMotion || justLoggedOut);
+    if (!isOpen || !fullPage || reduceMotion || justLoggedOut) return undefined;
+    const timer = window.setTimeout(() => setIntroReady(true), 420);
+    return () => window.clearTimeout(timer);
+  }, [isOpen, fullPage, reduceMotion, justLoggedOut]);
+
+  useEffect(() => {
+    return () => {
+      if (morphTimerRef.current) window.clearTimeout(morphTimerRef.current);
+    };
+  }, []);
 
   if (!isOpen) return null;
-
-  const handleAuthSuccess = (token, user) => {
-    pendingAuthRef.current = { token, user };
-    setAuthComplete(true);
-  };
 
   const finishAuthTransition = () => {
     const authResult = pendingAuthRef.current;
@@ -77,6 +155,78 @@ export default function NexusAuthModal({
     if (onSuccess) onSuccess(authResult?.token, authResult?.user);
     else window.location.href = '/admin.html';
   };
+
+  const handleAuthSuccess = (token, user) => {
+    pendingAuthRef.current = { token, user };
+    setErrorMsg(null);
+
+    if (reduceMotion) {
+      finishAuthTransition();
+      return;
+    }
+
+    // Immediate green glow behind FZ monogram + form blur-out
+    setAuthPhase('unlocking');
+
+    // Measure current dialog & FZ logo rects for physical deformation + flight
+    const startDialog = dialogRef.current?.getBoundingClientRect();
+    const startLogo = brandImgRef.current?.getBoundingClientRect();
+
+    if (fullPage && startDialog && startLogo) {
+      const targetDialog = getMorphTargetRect(morphTarget);
+      const targetLogo = getTopDockLogoRect();
+      const targetScale = targetLogo.height / Math.max(1, startLogo.height);
+
+      setDialogBox({
+        start: {
+          left: startDialog.left,
+          top: startDialog.top,
+          width: startDialog.width,
+          height: startDialog.height,
+          borderRadius: 24,
+        },
+        target: targetDialog,
+      });
+
+      setFlyingLogo({
+        left: startLogo.left,
+        top: startLogo.top,
+        width: startLogo.width,
+        dx: targetLogo.left - startLogo.left,
+        dy: targetLogo.top - startLogo.top,
+        scale: targetScale,
+      });
+
+      // Kick off overlapped card deformation & monogram flight on next paint
+      window.setTimeout(() => {
+        setAuthPhase('morphing');
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            setIsExpanded(true);
+            setFlyingActive(true);
+          });
+        });
+      }, 110);
+
+      // Total snappy transition ~660ms (green flash overlaps morph + flight)
+      morphTimerRef.current = window.setTimeout(() => {
+        finishAuthTransition();
+      }, 660);
+    } else {
+      morphTimerRef.current = window.setTimeout(() => {
+        finishAuthTransition();
+      }, 360);
+    }
+  };
+
+  const brandAuthState =
+    authPhase === 'unlocking' || authPhase === 'morphing'
+      ? 'unlocking'
+      : authPhase === 'locking'
+        ? 'locking'
+        : errorMsg
+          ? 'error'
+          : 'idle';
 
   // ── OTP Handlers ────────────────────────────────────────────────────────────
 
@@ -315,28 +465,57 @@ export default function NexusAuthModal({
           }}
         >
           <motion.div
-            layout={!reduceMotion}
+            ref={dialogRef}
+            layout={!reduceMotion && authPhase !== 'morphing'}
             initial={{ opacity: 0, scale: 0.97, y: 12 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.98, y: 8 }}
-            transition={{ layout: { duration: reduceMotion ? 0 : 0.65, ease: [0.16, 1, 0.3, 1] }, duration: reduceMotion ? 0 : 0.3 }}
-            className={`nexus-auth-dialog${fullPage ? ' nexus-auth-dialog--page' : ''}${fullPage && !introReady ? ' is-intro' : ''}`}
+            transition={{ layout: { duration: reduceMotion ? 0 : 0.42, ease: [0.16, 1, 0.3, 1] }, duration: reduceMotion ? 0 : 0.28 }}
+            style={
+              authPhase === 'morphing' && dialogBox
+                ? {
+                    left: `${(isExpanded ? dialogBox.target : dialogBox.start).left}px`,
+                    top: `${(isExpanded ? dialogBox.target : dialogBox.start).top}px`,
+                    width: `${(isExpanded ? dialogBox.target : dialogBox.start).width}px`,
+                    height: `${(isExpanded ? dialogBox.target : dialogBox.start).height}px`,
+                    borderRadius: `${(isExpanded ? dialogBox.target : dialogBox.start).borderRadius}px`,
+                  }
+                : undefined
+            }
+            className={`nexus-auth-dialog${fullPage ? ' nexus-auth-dialog--page' : ''}${fullPage && !introReady ? ' is-intro' : ''}${authPhase === 'morphing' ? ' nexus-auth-dialog--morphing' : ''}${isExpanded ? ' is-expanded' : ''}`}
           >
+            {authPhase === 'morphing' && fullPage && <MorphSkeleton target={morphTarget} />}
+
             <motion.div
-              layout={!reduceMotion}
-              className={`nexus-auth-brand${fullPage && !introReady ? ' nexus-auth-brand--intro' : ''}${!fullPage ? ' nexus-auth-brand--dialog' : ''}`}
-              transition={{ layout: { duration: reduceMotion ? 0 : 0.65, ease: [0.16, 1, 0.3, 1] } }}
+              layout={!reduceMotion && authPhase !== 'morphing'}
+              data-auth-state={brandAuthState}
+              className={`nexus-auth-brand${fullPage && !introReady ? ' nexus-auth-brand--intro' : ''}${!fullPage ? ' nexus-auth-brand--dialog' : ''}${authPhase === 'morphing' ? ' opacity-0 pointer-events-none' : ''}`}
+              transition={{ layout: { duration: reduceMotion ? 0 : 0.42, ease: [0.16, 1, 0.3, 1] } }}
             >
-              <motion.img layout={!reduceMotion} src={fzMonogram} alt="FZ monogram" />
-              {introReady && <motion.span initial={{ opacity: 0 }} animate={{ opacity: 1 }}>NEXUS</motion.span>}
+              <motion.img
+                ref={brandImgRef}
+                layout={!reduceMotion && authPhase !== 'morphing'}
+                src={fzMonogram}
+                alt="FZ monogram"
+                className={flyingLogo ? 'is-flying-source' : undefined}
+              />
+              {introReady && authPhase !== 'morphing' && (
+                <motion.span initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
+                  {authPhase === 'locking'
+                    ? 'SIGNED OUT'
+                    : authPhase === 'unlocking'
+                      ? 'ACCESS GRANTED'
+                      : 'NEXUS'}
+                </motion.span>
+              )}
             </motion.div>
 
             {(!fullPage || introReady) && (
               <motion.div
-                className="nexus-auth-form"
+                className={`nexus-auth-form${authPhase === 'unlocking' || authPhase === 'morphing' ? ' animate-login-exit' : ''}`}
                 initial={fullPage && !reduceMotion ? { opacity: 0, y: 16 } : false}
                 animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: reduceMotion ? 0 : 0.35, delay: fullPage && !reduceMotion ? 0.08 : 0 }}
+                transition={{ duration: reduceMotion ? 0 : 0.3, delay: fullPage && !reduceMotion ? 0.05 : 0 }}
               >
                 <div className="flex items-center justify-between mb-6">
             <div className="flex items-center gap-3">
@@ -737,8 +916,22 @@ export default function NexusAuthModal({
           </motion.div>
         </motion.div>
       </AnimatePresence>
-      {loading && !authComplete && <NexusAuthLoader mode="loading" />}
-      {authComplete && <NexusAuthLoader mode="complete" onComplete={finishAuthTransition} />}
+      {flyingLogo && (
+        <img
+          src={fzMonogram}
+          alt=""
+          aria-hidden="true"
+          className="nexus-auth-flying-logo"
+          style={{
+            left: `${flyingLogo.left}px`,
+            top: `${flyingLogo.top}px`,
+            width: `${flyingLogo.width}px`,
+            transform: flyingActive
+              ? `translate3d(${flyingLogo.dx}px, ${flyingLogo.dy}px, 0) scale(${flyingLogo.scale})`
+              : 'translate3d(0, 0, 0) scale(1)',
+          }}
+        />
+      )}
     </>
   );
 }

@@ -1,11 +1,23 @@
 import { useEffect, useRef } from 'react';
 
 /**
- * Live HTML5 canvas halftone wave grid copied from apps/docs-portal.
- * Auto-adapts dot palette to light/dark theme and respects prefers-reduced-motion.
+ * Live HTML5 canvas halftone wave grid matching Zentra's bottom-to-top liquid
+ * wavefront intro reveal, auto-adapting to light/dark themes and reduced motion.
  */
-export function DynamicHalftoneBackground({ className = '' }) {
+export function DynamicHalftoneBackground({ className = '', drawFromBottom = true }) {
   const canvasRef = useRef(null);
+  const revealStartRef = useRef(null);
+  const revealProgressRef = useRef(drawFromBottom ? 0 : 1);
+
+  useEffect(() => {
+    if (drawFromBottom) {
+      revealStartRef.current = performance.now();
+      revealProgressRef.current = 0;
+    } else {
+      revealStartRef.current = null;
+      revealProgressRef.current = 1;
+    }
+  }, [drawFromBottom]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -14,6 +26,9 @@ export function DynamicHalftoneBackground({ className = '' }) {
     if (!ctx) return;
 
     const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduceMotion) {
+      revealProgressRef.current = 1;
+    }
     let rafId = 0;
     let width = 0;
     let height = 0;
@@ -80,6 +95,21 @@ export function DynamicHalftoneBackground({ className = '' }) {
       }
 
       const elapsed = reduceMotion ? 0 : (now - startTime) * 0.001;
+
+      // Zentra-style 1.45s cubic-ease-out bottom-to-top liquid wavefront reveal
+      if (revealStartRef.current !== null && revealProgressRef.current < 1) {
+        const revealElapsed = (now - revealStartRef.current) * 0.001;
+        const REVEAL_DURATION = 1.45;
+        const rawProgress = Math.min(1, Math.max(0, revealElapsed / REVEAL_DURATION));
+        revealProgressRef.current = 1 - Math.pow(1 - rawProgress, 3);
+        if (rawProgress >= 1) {
+          revealProgressRef.current = 1;
+          revealStartRef.current = null;
+        }
+      }
+      const revealProgress = revealProgressRef.current;
+      const waveFrontY = height * (1.1 - revealProgress * 1.25);
+
       const cols = Math.ceil(width / SPACING) + 2;
       const rows = Math.ceil(height / SPACING) + 2;
 
@@ -109,6 +139,22 @@ export function DynamicHalftoneBackground({ className = '' }) {
           let radius = baseRadius + (wave1 + wave2) * 1.15;
           let alpha = baseAlpha;
           let accentBoost = 0;
+
+          // Organic wavefront reveal crest (bottom-to-top luminous wave)
+          if (revealProgress < 1) {
+            const waveY = waveFrontY + Math.sin(drawX * 0.007 + elapsed * 1.8) * 55 + Math.cos(drawX * 0.015) * 25;
+            const distBelow = drawY - waveY;
+            if (distBelow < -40) continue;
+            if (distBelow < 200) {
+              const t = Math.min(1, Math.max(0, (distBelow + 40) / 240));
+              const ease = Math.sin(t * Math.PI * 0.5);
+              const crestBloom = Math.sin(t * Math.PI) * 1.5;
+              radius = radius * ease + crestBloom * 2.2;
+              alpha = alpha * ease + crestBloom * (isDark ? 0.34 : 0.24);
+              accentBoost = Math.max(accentBoost, crestBloom * 0.32);
+              drawY += (1 - ease) * 26;
+            }
+          }
 
           const d1 = Math.hypot(drawX - node1X, drawY - node1Y);
           if (d1 < NODE_RADIUS) {

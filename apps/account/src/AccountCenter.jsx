@@ -445,7 +445,7 @@ export default function AccountCenter() {
       setUser(null);
       setSignedOut(true);
       setBusyAction('');
-    }, 520);
+    }, 360);
   };
 
   const initials = (user?.full_name || user?.email || 'MF')
@@ -458,7 +458,7 @@ export default function AccountCenter() {
   useEffect(() => {
     if (!signedOut) return;
     const next = encodeURIComponent(window.location.href);
-    window.location.replace(`https://auth.faizal.uk/?next=${next}`);
+    window.location.replace(`https://auth.faizal.uk/?logged_out=1&next=${next}`);
   }, [signedOut]);
 
   if (loading || signedOut || !user) {

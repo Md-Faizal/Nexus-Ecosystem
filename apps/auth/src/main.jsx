@@ -1,7 +1,7 @@
 import React, { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { LazyMotion, domAnimation } from 'framer-motion';
-import { DynamicHalftoneBackground } from '@nexus/ui';
+import { DynamicHalftoneBackground, resolveMorphTarget } from '@nexus/ui';
 import '@nexus/ui/tokens.css';
 import '@nexus/ui/nexus-auth.css';
 import { NexusAuthModal } from '@nexus/auth';
@@ -69,8 +69,9 @@ try {
 function AuthHostApp() {
   const nextUrl = resolveSafeNext();
   const productName = resolveProductName(nextUrl);
+  const morphTarget = resolveMorphTarget(nextUrl);
+  const justLoggedOut = new URLSearchParams(window.location.search).get('logged_out') === '1';
   const [checked, setChecked] = useState(false);
-  const [exiting, setExiting] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -94,7 +95,6 @@ function AuthHostApp() {
   }, [nextUrl]);
 
   const handleSuccess = async (token) => {
-    setExiting(true);
     if (token) {
       try {
         localStorage.setItem('nexus_auth_token', token);
@@ -112,17 +112,19 @@ function AuthHostApp() {
         // ignore
       }
     }
-    window.setTimeout(() => window.location.replace(nextUrl), 380);
+    window.location.replace(nextUrl);
   };
 
   return (
     <div className="relative min-h-screen" style={{ backgroundColor: 'var(--nexus-bg)', color: 'var(--nexus-text)' }}>
-      <DynamicHalftoneBackground />
+      <DynamicHalftoneBackground drawFromBottom />
       {checked && (
         <NexusAuthModal
           isOpen
           fullPage
           productName={productName}
+          morphTarget={morphTarget}
+          justLoggedOut={justLoggedOut}
           onClose={() => window.location.assign(nextUrl)}
           onSuccess={handleSuccess}
         />

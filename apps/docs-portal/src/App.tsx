@@ -360,7 +360,7 @@ export default function App() {
     }
     window.setTimeout(() => {
       window.location.href = `https://faizal.uk/api/auth/sso-logout?next=${encodeURIComponent('https://docs.faizal.uk/')}`;
-    }, 520);
+    }, 360);
   };
 
   const q = query.trim().toLowerCase();

@@ -54,7 +54,7 @@ export default function AdminApp({ user, onLogout }) {
   const handleAnimatedLogout = () => {
     setProfileOpen(false);
     setDashExiting(true);
-    window.setTimeout(() => onLogout(), 520);
+    window.setTimeout(() => onLogout(), 360);
   };
 
   // Live API state (zero hardcoded node names, IPs, ports, or services)

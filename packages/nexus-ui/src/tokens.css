@@ -343,8 +343,35 @@ body {
 }
 
 .animate-login-exit {
-  animation: login-section-exit 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: login-section-exit 0.34s cubic-bezier(0.16, 1, 0.3, 1) forwards;
   pointer-events: none;
+}
+
+/* ─── ZENTRA PADLOCK-STYLE STATUS GLOW (applied to FZ monogram in auth modal) ─── */
+@keyframes nexus-brand-red-pulse {
+  0%, 100% {
+    transform: scale(1.06);
+    opacity: 0.92;
+  }
+  50% {
+    transform: scale(1.16);
+    opacity: 0.62;
+  }
+}
+
+@keyframes nexus-brand-green-snap {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.4;
+  }
+  55% {
+    transform: scale(1.18);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1.08);
+    opacity: 0.95;
+  }
 }
 
 ::selection {
