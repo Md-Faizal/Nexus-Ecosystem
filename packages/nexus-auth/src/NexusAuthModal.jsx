@@ -38,7 +38,7 @@ export default function NexusAuthModal({
   const [errorMsg, setErrorMsg] = useState(null);
   const [successMsg, setSuccessMsg] = useState(null);
   const [countdown, setCountdown] = useState(0);
-  const [introReady, setIntroReady] = useState(!fullPage || reduceMotion || justLoggedOut);
+  const [introReady, setIntroReady] = useState(true);
   const [authPhase, setAuthPhase] = useState(justLoggedOut ? 'locking' : 'idle'); // 'idle' | 'locking' | 'unlocking' | 'exiting'
   const [flyingLogo, setFlyingLogo] = useState(null);
   const [flyingActive, setFlyingActive] = useState(false);
@@ -111,11 +111,8 @@ export default function NexusAuthModal({
   }, [justLoggedOut, authPhase]);
 
   useEffect(() => {
-    setIntroReady(!fullPage || reduceMotion || justLoggedOut);
-    if (!isOpen || !fullPage || reduceMotion || justLoggedOut) return undefined;
-    const timer = window.setTimeout(() => setIntroReady(true), 420);
-    return () => window.clearTimeout(timer);
-  }, [isOpen, fullPage, reduceMotion, justLoggedOut]);
+    setIntroReady(true);
+  }, [isOpen, fullPage]);
 
   useEffect(() => {
     return () => {
@@ -141,7 +138,7 @@ export default function NexusAuthModal({
       return;
     }
 
-    // Phase 1 (0-180ms): Centered green glow behind the FZ monogram + form blur-exit
+    // Phase 1 (0-120ms): Centered green glow behind the FZ monogram + form blur-exit
     setAuthPhase('unlocking');
 
     if (fullPage) {
@@ -160,7 +157,7 @@ export default function NexusAuthModal({
           });
         }
 
-        // Phase 2 (180-620ms): Fade modal out & fly FZ monogram to top-dock left edge
+        // Phase 2 (120-660ms): Fade modal out & fly FZ monogram to top-dock left edge
         setAuthPhase('exiting');
         requestAnimationFrame(() => {
           requestAnimationFrame(() => {
@@ -168,10 +165,11 @@ export default function NexusAuthModal({
           });
         });
 
+        // Wait until the 480ms flight + 2 rAFs fully finish landing before redirecting
         morphTimerRef.current = window.setTimeout(() => {
           finishAuthTransition();
-        }, 440);
-      }, 180);
+        }, 560);
+      }, 120);
     } else {
       morphTimerRef.current = window.setTimeout(() => {
         finishAuthTransition();
