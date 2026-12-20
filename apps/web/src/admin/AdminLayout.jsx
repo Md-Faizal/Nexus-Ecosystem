@@ -21,6 +21,8 @@ import {
   Smartphone
 } from 'lucide-react';
 import { MONOGRAM_PATHS } from './Admin';
+import DynamicHalftoneBackground from '../shared/DynamicHalftoneBackground';
+import ThemeModeToggle from '../shared/ThemeModeToggle';
 
 export default function AdminLayout({
   activeTab,
@@ -71,137 +73,157 @@ export default function AdminLayout({
   };
 
   return (
-    <div className="min-h-screen bg-[#000000] text-[#f8fafc] flex flex-col font-sans selection:bg-[#89ff00] selection:text-black">
-      {/* ─── STICKY GLASSMORPHIC HEADER ─── */}
-      <header className="sticky top-0 z-40 bg-[#070709]/80 backdrop-blur-2xl border-b border-white/10 transition-all">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-12 h-20 flex items-center justify-between gap-4">
+    <div className="relative min-h-screen bg-[var(--nexus-bg-void)] text-[var(--nexus-text-primary)] flex flex-col font-sans selection:bg-[#89ff00] selection:text-black transition-colors">
+      <DynamicHalftoneBackground />
 
-          {/* Brand & Monogram */}
-          <div className="flex items-center gap-3 sm:gap-4 min-w-0">
-            <a
-              href="/"
-              className="w-10 h-8 flex items-center justify-center transition-transform hover:scale-105 shrink-0"
-              title="Return to site"
-            >
-              <svg viewBox="0 0 172 80" className="w-10 h-7 drop-shadow-md">
-                <path d={MONOGRAM_PATHS.wingDown} fill="#ff3366" />
-                <path d={MONOGRAM_PATHS.wingUp} fill="#89ff00" />
-                <polygon points={MONOGRAM_PATHS.centerPoly} fill="#111113" />
-                <path d={MONOGRAM_PATHS.centerWhite} fill="#ffffff" />
-              </svg>
-            </a>
+      {/* ─── FLOATING LIQUID-GLASS HEADER DOCK ─── */}
+      <div className="sticky top-3 z-40 px-3 sm:px-6 lg:px-10 pt-3">
+        <header className="floating-dock max-w-7xl mx-auto rounded-[28px] transition-all">
+          <div className="px-4 sm:px-5 h-16 flex items-center justify-between gap-3">
 
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="font-mono text-xs sm:text-sm font-bold uppercase tracking-[0.16em] text-white truncate">
-                  MOHAMMAD FAIZAL
-                </span>
-                <span className="font-mono text-[10px] sm:text-xs font-bold uppercase tracking-wider text-[#89ff00] hidden sm:inline">
-                  // ATELIER CONSOLE
-                </span>
+            {/* Brand & Monogram */}
+            <div className="flex items-center gap-3 min-w-0">
+              <a
+                href="/"
+                className="w-9 h-7 flex items-center justify-center transition-transform hover:scale-105 shrink-0"
+                title="Return to site"
+              >
+                <svg viewBox="0 0 172 80" className="w-9 h-7 drop-shadow-md">
+                  <path d={MONOGRAM_PATHS.wingDown} fill="#ff3366" />
+                  <path d={MONOGRAM_PATHS.wingUp} fill="#89ff00" />
+                  <polygon points={MONOGRAM_PATHS.centerPoly} fill="#111113" />
+                  <path d={MONOGRAM_PATHS.centerWhite} fill="#ffffff" />
+                </svg>
+              </a>
+
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-xs sm:text-sm font-bold uppercase tracking-[0.14em] text-white truncate">
+                    MOHAMMAD FAIZAL
+                  </span>
+                  <span className="font-mono text-[10px] sm:text-xs font-bold uppercase tracking-wider text-[#89ff00] hidden sm:inline">
+                    // ADMIN
+                  </span>
+                </div>
+                <div className="flex items-center gap-2.5 text-[11px] font-mono text-neutral-400 mt-0.5 truncate">
+                  <span className="flex items-center gap-1.5">
+                    <span className={`size-1.5 rounded-full ${cluster?.primary?.status === 'online' ? 'bg-[#89ff00] animate-pulse' : 'bg-neutral-500'}`} />
+                    <span className="text-white">{cluster?.primary?.node || 'Connecting...'}</span>
+                  </span>
+                  {cluster?.backup?.node && (
+                    <>
+                      <span className="opacity-30">|</span>
+                      <span className="flex items-center gap-1.5">
+                        <span className={`size-1.5 rounded-full ${cluster?.backup?.status === 'online' ? 'bg-sky-400' : 'bg-neutral-500'}`} />
+                        <span className="text-white">{cluster.backup.node}</span>
+                      </span>
+                    </>
+                  )}
+                </div>
               </div>
-              <div className="flex items-center gap-2.5 text-[11px] font-mono text-neutral-400 mt-0.5 truncate">
-                <span className="flex items-center gap-1.5">
-                  <span className={`size-1.5 rounded-full ${cluster?.primary?.status === 'online' ? 'bg-[#89ff00] animate-pulse' : 'bg-neutral-500'}`} />
-                  <span className="text-white">{cluster?.primary?.node || 'Connecting...'}</span>
-                </span>
-                {cluster?.backup?.node && (
-                  <>
-                    <span className="opacity-30">|</span>
-                    <span className="flex items-center gap-1.5">
-                      <span className={`size-1.5 rounded-full ${cluster?.backup?.status === 'online' ? 'bg-sky-400' : 'bg-neutral-500'}`} />
-                      <span className="text-white">{cluster.backup.node}</span>
-                    </span>
-                  </>
-                )}
-              </div>
+            </div>
+
+            {/* Quick Header Actions */}
+            <div className="flex items-center gap-2">
+              <button
+                onClick={onOpenReportPreview}
+                className="hidden lg:flex items-center gap-2 px-3.5 py-2 rounded-full liquid-glass-pill text-xs font-mono font-medium text-white transition-all cursor-pointer"
+              >
+                <Eye className="w-3.5 h-3.5 text-[#89ff00]" />
+                <span>Report</span>
+              </button>
+
+              <a
+                href="https://docs.faizal.uk"
+                className="hidden md:flex items-center gap-1.5 px-3 py-2 rounded-full liquid-glass-pill text-xs font-mono font-medium text-neutral-300 hover:text-white transition-all"
+              >
+                <span>Docs</span>
+              </a>
+
+              <a
+                href="/account"
+                className="hidden md:flex items-center gap-1.5 px-3 py-2 rounded-full liquid-glass-pill text-xs font-mono font-medium text-neutral-300 hover:text-white transition-all"
+              >
+                <span>Account</span>
+              </a>
+
+              <a
+                href="https://cockpit.faizal.uk"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hidden xl:flex items-center gap-1.5 px-3 py-2 rounded-full liquid-glass-pill text-xs font-mono font-medium text-neutral-300 hover:text-white transition-all"
+              >
+                <span>Cockpit</span>
+                <ExternalLink className="w-3 h-3 text-neutral-400" />
+              </a>
+
+              <ThemeModeToggle />
+
+              <button
+                onClick={onRefresh}
+                disabled={refreshing}
+                className="liquid-glass-circle w-9 h-9 text-neutral-300 hover:text-white cursor-pointer disabled:opacity-50"
+                title="Refresh Telemetry"
+              >
+                <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin text-[#89ff00]' : ''}`} />
+              </button>
+
+              <button
+                onClick={onExit}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-full bg-[#ff3366]/10 hover:bg-[#ff3366]/20 border border-[#ff3366]/30 text-[#ff3366] text-xs font-mono font-semibold transition-all cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Exit</span>
+              </button>
+
+              {/* Mobile Hamburger Menu Toggle */}
+              <button
+                onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+                className="md:hidden liquid-glass-circle w-9 h-9 text-neutral-300 hover:text-white cursor-pointer"
+                aria-label="Toggle navigation drawer"
+              >
+                {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
+              </button>
             </div>
           </div>
 
-          {/* Quick Header Actions */}
-          <div className="flex items-center gap-2 sm:gap-3">
-            <button
-              onClick={onOpenReportPreview}
-              className="hidden lg:flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-mono font-medium text-white transition-all cursor-pointer"
-            >
-              <Eye className="w-3.5 h-3.5 text-[#89ff00]" />
-              <span>Report Preview</span>
-            </button>
-
-            <a
-              href="https://cockpit.faizal.uk"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hidden md:flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-mono font-medium text-neutral-300 hover:text-white transition-all"
-            >
-              <span>Cockpit</span>
-              <ExternalLink className="w-3 h-3 text-neutral-400" />
-            </a>
-
-            <button
-              onClick={onRefresh}
-              disabled={refreshing}
-              className="p-2 sm:p-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-neutral-300 hover:text-white transition-all cursor-pointer disabled:opacity-50"
-              title="Refresh Telemetry"
-            >
-              <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin text-[#89ff00]' : ''}`} />
-            </button>
-
-            <button
-              onClick={onExit}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#ff3366]/10 hover:bg-[#ff3366]/20 border border-[#ff3366]/30 text-[#ff3366] text-xs font-mono font-semibold transition-all cursor-pointer"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Exit</span>
-            </button>
-
-            {/* Mobile Hamburger Menu Toggle */}
-            <button
-              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              className="md:hidden p-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-neutral-300 hover:text-white transition-all cursor-pointer"
-              aria-label="Toggle navigation drawer"
-            >
-              {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-            </button>
-          </div>
-        </div>
-
-        {/* ─── DESKTOP HORIZONTAL PILL NAVIGATION (HORIZONTALLY SCROLLABLE) ─── */}
-        <div
-          ref={navScrollRef}
-          style={{ overscrollBehavior: 'contain' }}
-          className="hidden md:flex max-w-7xl mx-auto px-4 sm:px-6 lg:px-12 gap-2 overflow-x-auto pb-3 select-none scrollbar-thin scrollbar-thumb-white/20 scrollbar-track-transparent"
-        >
-          {tabs.map((tab) => {
-            const active = activeTab === tab.id;
-            const Icon = tab.icon;
-            return (
-              <button
-                key={tab.id}
-                onClick={() => handleTabSelect(tab.id)}
-                className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-mono font-medium transition-all whitespace-nowrap cursor-pointer relative shrink-0 ${active
-                  ? 'bg-[#89ff00]/15 text-[#89ff00] border border-[#89ff00]/30 shadow-[0_0_20px_rgba(137,255,0,0.15)] font-semibold'
-                  : 'text-neutral-400 hover:text-white hover:bg-white/5 border border-transparent'
-                  }`}
-              >
-                <span className={`text-[10px] ${active ? 'text-[#89ff00]' : 'text-neutral-500'}`}>
-                  {tab.number}
-                </span>
-                <Icon className="w-3.5 h-3.5" />
-                <span>{tab.label}</span>
-                {typeof tab.badge === 'number' && tab.badge > 0 && (
-                  <span
-                    className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${active ? 'bg-[#89ff00] text-black' : 'bg-white/10 text-white'
-                      }`}
-                  >
-                    {tab.badge}
+          {/* ─── DESKTOP HORIZONTAL PILL NAVIGATION (HORIZONTALLY SCROLLABLE) ─── */}
+          <div
+            ref={navScrollRef}
+            style={{ overscrollBehavior: 'contain' }}
+            className="hidden md:flex px-4 sm:px-5 gap-1.5 overflow-x-auto pb-3 pt-1 border-t border-white/[0.06] select-none no-scrollbar"
+          >
+            {tabs.map((tab) => {
+              const active = activeTab === tab.id;
+              const Icon = tab.icon;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => handleTabSelect(tab.id)}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-mono font-medium transition-all whitespace-nowrap cursor-pointer relative shrink-0 ${active
+                    ? 'liquid-glass-active text-black font-semibold'
+                    : 'text-neutral-400 hover:text-white hover:bg-white/[0.06] border border-transparent'
+                    }`}
+                >
+                  <span className={`text-[10px] ${active ? 'text-black/70' : 'text-neutral-500'}`}>
+                    {tab.number}
                   </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      </header>
+                  <Icon className="w-3.5 h-3.5" />
+                  <span>{tab.label}</span>
+                  {typeof tab.badge === 'number' && tab.badge > 0 && (
+                    <span
+                      className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${active ? 'bg-black/15 text-black' : 'bg-white/10 text-white'
+                        }`}
+                    >
+                      {tab.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </header>
+      </div>
 
       {/* ─── MOBILE SLIDE-OVER NAVIGATION DRAWER ─── */}
       <AnimatePresence>
@@ -288,12 +310,12 @@ export default function AdminLayout({
       </AnimatePresence>
 
       {/* ─── MAIN DASHBOARD CONTENT AREA ─── */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-12 py-6 sm:py-8">
+      <main className="relative z-10 flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-12 py-6 sm:py-8">
         {children}
       </main>
 
       {/* ─── FOOTER ─── */}
-      <footer className="border-t border-white/5 py-6 text-center text-xs font-mono text-neutral-500">
+      <footer className="relative z-10 border-t border-white/5 py-6 text-center text-xs font-mono text-neutral-500">
         MOHAMMAD FAIZAL &bull; ATELIER CLUSTER TELEMETRY &bull; PURE RUST AXUM
       </footer>
     </div>

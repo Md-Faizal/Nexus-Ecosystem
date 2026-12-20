@@ -1,27 +1,81 @@
 .nexus-account {
-  --account-bg: var(--nexus-bg-void, #000);
-  --account-panel: var(--nexus-bg-card, #121316);
-  --account-raised: var(--nexus-bg-elevated, #1a1c20);
-  --account-border: var(--nexus-border-subtle, rgba(255,255,255,.08));
-  --account-text: var(--nexus-text-primary, #f8fafc);
+  --account-bg: var(--nexus-bg-void, #05070a);
+  --account-panel: var(--nexus-glass-bg, rgba(14, 17, 23, 0.84));
+  --account-raised: var(--nexus-bg-elevated, rgba(24, 27, 34, 0.88));
+  --account-border: var(--nexus-glass-rim, rgba(255, 255, 255, 0.12));
+  --account-text: var(--nexus-text-primary, #f4f7fb);
   --account-muted: var(--nexus-text-secondary, #a1a1af);
-  --account-subtle: var(--nexus-text-muted, #5c5c6a);
-  --account-lime: var(--nexus-brand-lime, #55ff00);
+  --account-subtle: var(--nexus-text-muted, #64748b);
+  --account-lime: var(--nexus-brand-lime, #89ff00);
+  --account-accent-text: #3f7d00;
+  position: relative;
   min-height: 100vh;
   color: var(--account-text);
-  background:
-    radial-gradient(ellipse at 68% 0%, rgba(85,255,0,.055), transparent 34rem),
-    var(--account-bg);
+  background-color: var(--account-bg);
   font-family: Inter, system-ui, sans-serif;
+  transition: background-color 0.25s ease, color 0.2s ease;
+}
+
+.dark .nexus-account {
+  --account-accent-text: #89ff00;
+}
+
+.account-topbar-wrap {
+  position: sticky;
+  top: 14px;
+  z-index: 30;
+  padding: 14px clamp(16px, 4vw, 32px) 0;
+  display: flex;
+  justify-content: center;
 }
 
 .account-topbar {
-  height: 74px;
-  padding: 0 clamp(20px, 5vw, 72px);
+  width: min(1320px, 100%);
+  height: 58px;
+  padding: 0 12px 0 10px;
+  border-radius: 9999px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  border-bottom: 1px solid var(--account-border);
+  gap: 14px;
+}
+
+.account-brand-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.account-back-btn,
+.account-signout-btn {
+  width: 36px;
+  height: 36px;
+  color: var(--account-muted);
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+
+.account-back-btn:hover,
+.account-signout-btn:hover {
+  color: var(--account-text);
+}
+
+.account-dock-link {
+  display: inline-flex;
+  align-items: center;
+  height: 34px;
+  padding: 0 13px;
+  border-radius: 9999px;
+  color: var(--account-muted);
+  font-size: 12px;
+  font-weight: 500;
+  text-decoration: none;
+  transition: color 0.18s ease, border-color 0.18s ease;
+}
+
+.account-dock-link:hover {
+  color: var(--account-text);
 }
 
 .account-brand,
@@ -70,9 +124,9 @@
 
 .account-brand img { width: 40px; height: auto; display: block; }
 
-.account-top-actions { gap: 20px; }
+.account-top-actions { gap: 8px; }
 .account-home-link { gap: 7px; color: var(--account-muted); font-size: 12px; transition: color .2s; }
-.account-home-link:hover { color: var(--account-lime); }
+.account-home-link:hover { color: var(--account-accent-text); }
 
 .account-icon-button {
   width: 36px;
@@ -90,6 +144,8 @@
 .account-icon-button:disabled { opacity: .5; cursor: wait; }
 
 .account-layout {
+  position: relative;
+  z-index: 1;
   width: min(1320px, calc(100% - 48px));
   margin: 0 auto;
   display: grid;
@@ -99,9 +155,9 @@
 
 .account-sidebar {
   position: sticky;
-  top: 0;
-  height: calc(100vh - 74px);
-  padding-top: 40px;
+  top: 86px;
+  height: calc(100vh - 100px);
+  padding-top: 28px;
   display: flex;
   flex-direction: column;
 }
@@ -201,9 +257,26 @@
 .account-empty-state,
 .account-token-form,
 .account-created-token {
-  background: var(--account-panel);
+  background-color: var(--account-panel);
+  backdrop-filter: blur(20px) saturate(155%);
+  -webkit-backdrop-filter: blur(20px) saturate(155%);
   border: 1px solid var(--account-border);
-  border-radius: 14px;
+  border-radius: 20px;
+  box-shadow:
+    inset 0 0 0 0.5px var(--nexus-glass-inner-rim, rgba(255, 255, 255, 0.08)),
+    0 12px 30px -16px rgba(15, 23, 42, 0.14);
+}
+
+.dark .account-profile-card,
+.dark .account-list-card,
+.dark .account-link-row,
+.dark .account-security-card,
+.dark .account-empty-state,
+.dark .account-token-form,
+.dark .account-created-token {
+  box-shadow:
+    inset 0 0 0 0.5px var(--nexus-glass-inner-rim, rgba(255, 255, 255, 0.08)),
+    0 16px 36px -18px rgba(0, 0, 0, 0.72);
 }
 
 .account-profile-card { min-height: 112px; display: flex; align-items: center; gap: 18px; padding: 20px; }
@@ -218,7 +291,7 @@
 .account-copy-id:hover { color: var(--account-lime); border-color: rgba(85,255,0,.3); }
 
 .account-stat-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 14px; }
-.account-summary-card { min-height: 95px; display: grid; grid-template-columns: 1fr auto; align-content: start; gap: 4px; padding: 14px; text-align: left; color: var(--account-text); background: var(--account-panel); border: 1px solid var(--account-border); border-radius: 13px; cursor: pointer; transition: border-color .2s, transform .2s; }
+.account-summary-card { min-height: 95px; display: grid; grid-template-columns: 1fr auto; align-content: start; gap: 4px; padding: 14px; text-align: left; color: var(--account-text); background-color: var(--account-panel); backdrop-filter: blur(20px) saturate(155%); -webkit-backdrop-filter: blur(20px) saturate(155%); border: 1px solid var(--account-border); border-radius: 18px; box-shadow: inset 0 0 0 0.5px var(--nexus-glass-inner-rim, rgba(255, 255, 255, 0.08)); cursor: pointer; transition: border-color .2s, transform .2s; }
 .account-summary-card:hover { border-color: rgba(85,255,0,.3); transform: translateY(-2px); }
 .account-summary-icon { grid-column: 1 / -1; color: var(--account-lime); }
 .account-summary-value { font-size: 21px; font-weight: 700; line-height: 1.25; }
@@ -324,10 +397,12 @@
 }
 
 @media (max-width: 560px) {
-  .account-topbar { height: 62px; padding: 0 18px; }
+  .account-topbar-wrap { padding: 10px 12px 0; top: 10px; }
+  .account-topbar { height: 52px; padding: 0 8px; }
+  .account-dock-link { display: none; }
   .account-brand { font-size: 11px; }
   .account-brand-mark { width: 27px; height: 27px; }
-  .account-brand img { width: 34px; }
+  .account-brand img { width: 32px; }
   .account-home-link { font-size: 0; }
   .account-home-link svg { width: 18px; height: 18px; }
   .account-layout { width: calc(100% - 32px); }

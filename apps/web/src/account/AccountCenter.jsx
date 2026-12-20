@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
-  ArrowUpRight,
+  ArrowLeft,
   Check,
   ChevronRight,
   Copy,
@@ -22,6 +22,8 @@ import { ThemeProvider } from '../portfolio/context/ThemeContext';
 import { nexusAuth } from '../sdk/nexus-auth';
 import NexusAuthModal from '../shared/NexusAuthModal';
 import NexusAuthLoader from '../shared/NexusAuthLoader';
+import DynamicHalftoneBackground from '../shared/DynamicHalftoneBackground';
+import ThemeModeToggle from '../shared/ThemeModeToggle';
 import './account-center.css';
 
 const SECTIONS = [
@@ -292,20 +294,30 @@ function AccountCenterContent() {
 
   return (
     <main className="nexus-account">
-      <header className="account-topbar">
-        <a className="account-brand" href="/" aria-label="Nexus home">
-          <img src={monogramComplete} alt="" />
-          <span>NEXUS <span>ACCOUNT</span></span>
-        </a>
-        <div className="account-top-actions">
-          <a className="account-home-link" href="/">Back to Nexus <ArrowUpRight size={15} /></a>
-          {user && (
-            <button className="account-icon-button" type="button" onClick={signOut} disabled={busyAction === 'sign-out'} aria-label="Sign out">
-              <LogOut size={17} />
-            </button>
-          )}
-        </div>
-      </header>
+      <DynamicHalftoneBackground />
+      <div className="account-topbar-wrap">
+        <header className="account-topbar floating-dock">
+          <div className="account-brand-group">
+            <a className="liquid-glass-circle account-back-btn" href="/" aria-label="Back to Nexus" title="Back to Nexus">
+              <ArrowLeft size={16} />
+            </a>
+            <a className="account-brand" href="/" aria-label="Nexus home">
+              <img src={monogramComplete} alt="" />
+              <span>NEXUS <span>ACCOUNT</span></span>
+            </a>
+          </div>
+          <div className="account-top-actions">
+            <a className="account-dock-link liquid-glass-pill" href="https://docs.faizal.uk">Docs</a>
+            <a className="account-dock-link liquid-glass-pill" href="/admin">Admin</a>
+            <ThemeModeToggle />
+            {user && (
+              <button className="liquid-glass-circle account-signout-btn" type="button" onClick={signOut} disabled={busyAction === 'sign-out'} aria-label="Sign out" title="Sign out">
+                <LogOut size={15} />
+              </button>
+            )}
+          </div>
+        </header>
+      </div>
 
       <div className="account-layout">
         <aside className="account-sidebar">

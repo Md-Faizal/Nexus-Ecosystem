@@ -29,33 +29,64 @@ html, body {
   min-height: 100vh;
 }
 
-/* Card and Container Standards */
+/* Card and Container Standards — matched surface with uniform 360° liquid-glass rim */
 .admin-card {
-  background-color: var(--nexus-bg-card);
-  border: 1px solid var(--nexus-border-subtle);
+  background-color: var(--nexus-glass-bg);
+  backdrop-filter: blur(20px) saturate(155%);
+  -webkit-backdrop-filter: blur(20px) saturate(155%);
+  border: 1px solid var(--nexus-glass-rim);
   border-radius: var(--nexus-radius-xl);
   padding: 28px;
+  box-shadow:
+    inset 0 0 0 0.5px var(--nexus-glass-inner-rim),
+    0 14px 34px -16px rgba(0, 0, 0, 0.25);
 }
 
 .admin-card-compact {
-  background-color: var(--nexus-bg-card);
-  border: 1px solid var(--nexus-border-subtle);
+  background-color: var(--nexus-glass-bg);
+  backdrop-filter: blur(20px) saturate(155%);
+  -webkit-backdrop-filter: blur(20px) saturate(155%);
+  border: 1px solid var(--nexus-glass-rim);
   border-radius: 20px;
   padding: 20px;
+  box-shadow:
+    inset 0 0 0 0.5px var(--nexus-glass-inner-rim),
+    0 10px 26px -14px rgba(0, 0, 0, 0.22);
 }
 
 .admin-input {
-  background-color: rgba(0, 0, 0, 0.5);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  background-color: var(--nexus-bg-elevated);
+  border: 1px solid var(--nexus-glass-rim);
   border-radius: 12px;
   padding: 12px 16px;
-  color: #ffffff;
+  color: var(--nexus-text-primary);
   outline: none;
   transition: border-color 0.2s;
 }
 
 .admin-input:focus {
   border-color: rgba(137, 255, 0, 0.6);
+}
+
+/* Light-mode harmonization for existing admin tab classes */
+:root:not(.dark) .text-white { color: #0f172a; }
+:root:not(.dark) .text-neutral-200 { color: #1e293b; }
+:root:not(.dark) .text-neutral-300 { color: #334155; }
+:root:not(.dark) .text-neutral-400 { color: #475569; }
+:root:not(.dark) .text-neutral-500 { color: #64748b; }
+:root:not(.dark) .border-white\/10,
+:root:not(.dark) .border-white\/\[0\.06\],
+:root:not(.dark) .border-white\/5 {
+  border-color: rgba(15, 23, 42, 0.1);
+}
+:root:not(.dark) .bg-white\/5,
+:root:not(.dark) .bg-white\/\[0\.06\],
+:root:not(.dark) .bg-white\/10 {
+  background-color: rgba(15, 23, 42, 0.05);
+}
+:root:not(.dark) .hover\:bg-white\/10:hover,
+:root:not(.dark) .hover\:bg-white\/\[0\.06\]:hover {
+  background-color: rgba(15, 23, 42, 0.08);
 }
 
 ::selection {
