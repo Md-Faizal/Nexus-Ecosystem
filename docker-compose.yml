@@ -34,6 +34,8 @@ services:
       - /home/ubuntu/stack/apps/personal-site/frontend/dist:/app/frontend/dist:ro
       # Persistent SQLite database directory (keeps .db, -wal, -shm together across container recreates)
       - /home/ubuntu/stack/apps/personal-site/backend:/app/data
+      # LiteFS distributed SQLite FUSE mount (same pattern as MacOS.db; rshared required for FUSE)
+      - /home/ubuntu/MacOS-Production/database-litefs:/app/database-litefs:rshared
       # Dynamic uploads (profile pics, project images)
       - /home/ubuntu/stack/apps/personal-site/public:/app/public
       # Read-only Docker socket — lets health engine inspect sibling containers
