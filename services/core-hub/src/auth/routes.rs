@@ -709,6 +709,24 @@ async fn logout(
     )
 }
 
+fn auth_json_response(token: Option<String>, user: PublicUserProfile) -> axum::response::Response {
+    let body = Json(json!({
+        "success": true,
+        "token": token,
+        "user": user
+    }));
+    if let Some(ref tok) = token {
+        (
+            StatusCode::OK,
+            [(axum::http::header::SET_COOKIE, build_auth_cookie(tok))],
+            body,
+        )
+            .into_response()
+    } else {
+        (StatusCode::OK, body).into_response()
+    }
+}
+
 fn build_auth_cookie(token: &str) -> String {
     format!(
         "auth_token={}; Domain=.faizal.uk; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000",
@@ -961,7 +979,7 @@ async fn verify_magic_link(
             return (
                 StatusCode::BAD_REQUEST,
                 Json(json!({ "success": false, "error": "Invalid or expired magic link" })),
-            );
+            ).into_response();
         }
     };
 
@@ -969,7 +987,7 @@ async fn verify_magic_link(
         return (
             StatusCode::BAD_REQUEST,
             Json(json!({ "success": false, "error": "This magic link has already been used" })),
-        );
+        ).into_response();
     }
 
     if let Ok(exp) = chrono::DateTime::parse_from_rfc3339(&expires_at_str) {
@@ -977,7 +995,7 @@ async fn verify_magic_link(
             return (
                 StatusCode::BAD_REQUEST,
                 Json(json!({ "success": false, "error": "Magic link has expired" })),
-            );
+            ).into_response();
         }
     }
 
@@ -993,14 +1011,7 @@ async fn verify_magic_link(
     let jwt_secret = state.jwt_signing_secret();
     let token = issue_user_session(&user, None, jwt_secret).ok();
 
-    (
-        StatusCode::OK,
-        Json(json!({
-            "success": true,
-            "token": token,
-            "user": PublicUserProfile::from(&user)
-        })),
-    )
+    auth_json_response(token, PublicUserProfile::from(&user))
 }
 
 async fn send_otp(
@@ -1097,7 +1108,7 @@ async fn verify_otp(
             return (
                 StatusCode::BAD_REQUEST,
                 Json(json!({ "success": false, "error": "No pending verification code found" })),
-            );
+            ).into_response();
         }
     };
 
@@ -1105,7 +1116,7 @@ async fn verify_otp(
         return (
             StatusCode::TOO_MANY_REQUESTS,
             Json(json!({ "success": false, "error": "Too many failed attempts. Please request a new code." })),
-        );
+        ).into_response();
     }
 
     if let Ok(exp) = chrono::DateTime::parse_from_rfc3339(&expires_at_str) {
@@ -1113,7 +1124,7 @@ async fn verify_otp(
             return (
                 StatusCode::BAD_REQUEST,
                 Json(json!({ "success": false, "error": "Verification code has expired" })),
-            );
+            ).into_response();
         }
     }
 
@@ -1134,7 +1145,7 @@ async fn verify_otp(
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "success": false, "error": "Invalid 6-digit code" })),
-        );
+        ).into_response();
     }
 
     // Mark as used
@@ -1165,14 +1176,7 @@ async fn verify_otp(
     let mut profile = PublicUserProfile::from(&user);
     profile.active_device_id = device_id;
 
-    (
-        StatusCode::OK,
-        Json(json!({
-            "success": true,
-            "token": token,
-            "user": profile
-        })),
-    )
+    auth_json_response(token, profile)
 }
 
 // ─── Password Reset & Security Questions ──────────────────────────────────────
@@ -1256,7 +1260,7 @@ async fn confirm_password_reset(
         return (
             StatusCode::BAD_REQUEST,
             Json(json!({ "success": false, "error": "New password must be at least 8 characters long" })),
-        );
+        ).into_response();
     }
 
     let token_hash = sha256_hash(payload.token.trim());
@@ -1284,7 +1288,7 @@ async fn confirm_password_reset(
             return (
                 StatusCode::BAD_REQUEST,
                 Json(json!({ "success": false, "error": "Invalid or expired reset token" })),
-            );
+            ).into_response();
         }
     };
 
@@ -1292,7 +1296,7 @@ async fn confirm_password_reset(
         return (
             StatusCode::BAD_REQUEST,
             Json(json!({ "success": false, "error": "Reset token has already been used" })),
-        );
+        ).into_response();
     }
 
     if let Ok(exp) = chrono::DateTime::parse_from_rfc3339(&expires_at_str) {
@@ -1300,13 +1304,13 @@ async fn confirm_password_reset(
             return (
                 StatusCode::BAD_REQUEST,
                 Json(json!({ "success": false, "error": "Reset token has expired" })),
-            );
+            ).into_response();
         }
     }
 
     let new_hash = match hash_password(&payload.new_password) {
         Ok(h) => h,
-        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "success": false, "error": e }))),
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "success": false, "error": e }))).into_response(),
     };
 
     let _ = conn.execute(
@@ -1321,7 +1325,7 @@ async fn confirm_password_reset(
     (
         StatusCode::OK,
         Json(json!({ "success": true, "message": "Password updated successfully. You can now log in." })),
-    )
+    ).into_response()
 }
 
 async fn get_security_questions() -> impl IntoResponse {
@@ -1340,18 +1344,18 @@ async fn setup_security_question(
         return (
             StatusCode::BAD_REQUEST,
             Json(json!({ "success": false, "error": "Invalid security question key" })),
-        );
+        ).into_response();
     }
     if payload.answer.trim().len() < 2 {
         return (
             StatusCode::BAD_REQUEST,
             Json(json!({ "success": false, "error": "Answer is too short" })),
-        );
+        ).into_response();
     }
 
     let answer_hash = match hash_security_answer(&payload.answer) {
         Ok(h) => h,
-        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "success": false, "error": e }))),
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "success": false, "error": e }))).into_response(),
     };
 
     let conn = state.db.lock().await;
@@ -1363,7 +1367,7 @@ async fn setup_security_question(
     (
         StatusCode::OK,
         Json(json!({ "success": true, "message": "Security question successfully configured." })),
-    )
+    ).into_response()
 }
 
 async fn recover_with_security_question(
@@ -1405,7 +1409,7 @@ async fn recover_with_security_question(
 
     let user = match user_row {
         Ok(u) => u,
-        Err(_) => return (StatusCode::NOT_FOUND, Json(json!({ "success": false, "error": "Account not found" }))),
+        Err(_) => return (StatusCode::NOT_FOUND, Json(json!({ "success": false, "error": "Account not found" }))).into_response(),
     };
 
     let answer_hash = match &user.security_answer_hash {
@@ -1414,7 +1418,7 @@ async fn recover_with_security_question(
             return (
                 StatusCode::BAD_REQUEST,
                 Json(json!({ "success": false, "error": "No security question set up on this account" })),
-            );
+            ).into_response();
         }
     };
 
@@ -1422,7 +1426,7 @@ async fn recover_with_security_question(
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "success": false, "error": "Security answer is incorrect" })),
-        );
+        ).into_response();
     }
 
     // If new password provided, update it immediately
@@ -1440,14 +1444,7 @@ async fn recover_with_security_question(
     let jwt_secret = state.jwt_signing_secret();
     let token = issue_user_session(&user, None, jwt_secret).ok();
 
-    (
-        StatusCode::OK,
-        Json(json!({
-            "success": true,
-            "token": token,
-            "user": PublicUserProfile::from(&user)
-        })),
-    )
+    auth_json_response(token, PublicUserProfile::from(&user))
 }
 
 // ─── Social OAuth Handlers ────────────────────────────────────────────────────
@@ -1462,7 +1459,7 @@ async fn google_auth(
             return (
                 StatusCode::BAD_REQUEST,
                 Json(json!({ "success": false, "error": "Missing Google ID token" })),
-            );
+            ).into_response();
         }
     };
 
@@ -1478,7 +1475,7 @@ async fn google_auth(
             return (
                 StatusCode::UNAUTHORIZED,
                 Json(json!({ "success": false, "error": e })),
-            );
+            ).into_response();
         }
     };
 
@@ -1506,14 +1503,7 @@ async fn google_auth(
     let mut profile = PublicUserProfile::from(&user);
     profile.active_device_id = device_id;
 
-    (
-        StatusCode::OK,
-        Json(json!({
-            "success": true,
-            "token": token,
-            "user": profile
-        })),
-    )
+    auth_json_response(token, profile)
 }
 
 async fn meta_auth(
@@ -1522,13 +1512,13 @@ async fn meta_auth(
 ) -> impl IntoResponse {
     let access_token = match payload.credential {
         Some(t) => t,
-        None => return (StatusCode::BAD_REQUEST, Json(json!({ "success": false, "error": "Missing Meta token" }))),
+        None => return (StatusCode::BAD_REQUEST, Json(json!({ "success": false, "error": "Missing Meta token" }))).into_response(),
     };
 
     let client = reqwest::Client::new();
     let identity = match verify_meta_access_token(&client, &access_token).await {
         Ok(id) => id,
-        Err(e) => return (StatusCode::UNAUTHORIZED, Json(json!({ "success": false, "error": e }))),
+        Err(e) => return (StatusCode::UNAUTHORIZED, Json(json!({ "success": false, "error": e }))).into_response(),
     };
 
     let conn = state.db.lock().await;
@@ -1538,14 +1528,7 @@ async fn meta_auth(
     let jwt_secret = state.jwt_signing_secret();
     let token = issue_user_session(&user, None, jwt_secret).ok();
 
-    (
-        StatusCode::OK,
-        Json(json!({
-            "success": true,
-            "token": token,
-            "user": PublicUserProfile::from(&user)
-        })),
-    )
+    auth_json_response(token, PublicUserProfile::from(&user))
 }
 
 async fn x_auth(
@@ -1558,7 +1541,7 @@ async fn x_auth(
             return (
                 StatusCode::BAD_REQUEST,
                 Json(json!({ "success": false, "error": "Missing X access token" })),
-            );
+            ).into_response();
         }
     };
 
@@ -1569,7 +1552,7 @@ async fn x_auth(
             return (
                 StatusCode::UNAUTHORIZED,
                 Json(json!({ "success": false, "error": e })),
-            );
+            ).into_response();
         }
     };
 
@@ -1580,14 +1563,7 @@ async fn x_auth(
     let jwt_secret = state.jwt_signing_secret();
     let token = issue_user_session(&user, None, jwt_secret).ok();
 
-    (
-        StatusCode::OK,
-        Json(json!({
-            "success": true,
-            "token": token,
-            "user": PublicUserProfile::from(&user)
-        })),
-    )
+    auth_json_response(token, PublicUserProfile::from(&user))
 }
 
 // ─── Central Synced 4-Digit PIN ───────────────────────────────────────────────

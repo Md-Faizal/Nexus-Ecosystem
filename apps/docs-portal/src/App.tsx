@@ -359,6 +359,37 @@ export default function App() {
     [q]
   );
 
+  const filteredLinks = useMemo(
+    () =>
+      QUICK_LINKS.filter(
+        (l) =>
+          !q ||
+          l.name.toLowerCase().includes(q) ||
+          l.meta.toLowerCase().includes(q) ||
+          l.group.toLowerCase().includes(q)
+      ),
+    [q]
+  );
+
+  // Auto-switch to the best matching tab when the current tab has 0 matches for the search query
+  useEffect(() => {
+    if (!q || q.length < 2) return;
+    const counts: Record<Tab, number> = {
+      docs: sortedDocs.length + DOC_PROJECTS.reduce((n, d) => n + (d.volumes || []).filter((v) => v.title.toLowerCase().includes(q)).length, 0),
+      sites: filteredSites.length,
+      infra: (BETTERSTACK_MONITORS.some((m) => m.name.toLowerCase().includes(q) || 'better stack uptime'.includes(q)) || 'quorum cluster nodes infra server'.includes(q)) ? 1 : 0,
+      links: filteredLinks.length,
+      agent: 'agent onboarding prompt document repo'.includes(q) ? 1 : 0,
+    };
+    if (counts[tab] === 0) {
+      const nextTab = (['docs', 'sites', 'links', 'infra', 'agent'] as Tab[]).find((t) => counts[t] > 0);
+      if (nextTab) {
+        if (nextTab !== 'docs') setSelectedDocId(null);
+        setTab(nextTab);
+      }
+    }
+  }, [q, sortedDocs.length, filteredSites.length, filteredLinks.length]);
+
   const tabs: { id: Tab; label: string; icon: typeof BookOpen }[] = [
     { id: 'docs', label: 'Docs', icon: BookOpen },
     { id: 'sites', label: 'Sites', icon: Globe },
@@ -516,29 +547,9 @@ export default function App() {
               value={query}
               onFocus={() => setSearchOpen(true)}
               onChange={(e) => {
-                const next = e.target.value;
-                setQuery(next);
+                setQuery(e.target.value);
                 setSearchIdx(0);
                 setSearchOpen(true);
-                // Live-sync active view when user searches for a specific site or doc section
-                const lq = next.trim().toLowerCase();
-                if (lq.length >= 2) {
-                  const hasDoc = DOC_PROJECTS.some(
-                    (d) =>
-                      d.name.toLowerCase().includes(lq) ||
-                      d.summary.toLowerCase().includes(lq) ||
-                      (d.volumes || []).some((v) => v.title.toLowerCase().includes(lq))
-                  );
-                  const hasSite = LIVE_SITES.some(
-                    (s) => s.name.toLowerCase().includes(lq) || s.url.toLowerCase().includes(lq)
-                  );
-                  if (!hasDoc && hasSite && tab === 'docs') {
-                    setSelectedDocId(null);
-                    setTab('sites');
-                  } else if (hasDoc && !hasSite && tab === 'sites') {
-                    setTab('docs');
-                  }
-                }
               }}
               onKeyDown={(e) => {
                 if (e.key === 'ArrowDown') {
@@ -1087,9 +1098,10 @@ export default function App() {
         {tab === 'links' && (
           <div className="space-y-4">
             {(['Cloud', 'Repositories', 'Endpoints'] as const).map((group) => {
-              const items = QUICK_LINKS.filter((l) => l.group === group).sort((a, b) =>
-                a.name.localeCompare(b.name)
-              );
+              const items = filteredLinks
+                .filter((l) => l.group === group)
+                .sort((a, b) => a.name.localeCompare(b.name));
+              if (items.length === 0) return null;
               return (
                 <section key={group} className="squircle-surface p-3 sm:p-4">
                   <div className="px-2 pb-2 border-b border-white/[0.06] text-[11px] font-mono-code uppercase tracking-wider text-slate-500">
