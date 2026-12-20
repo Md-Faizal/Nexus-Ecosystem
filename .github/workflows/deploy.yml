@@ -352,7 +352,7 @@ jobs:
             cp ./nexus-agent-darwin-arm64 public/releases/nexus-darwin-arm64
             cp ./nexus-agent-darwin-amd64 public/releases/nexus-darwin-amd64
           fi
-          chmod +x public/releases/nexus*
+          chmod +x public/releases/nexus* 2>/dev/null || true
 
           WIN_SHA=$(sha256sum public/releases/nexus-agent-windows-amd64.exe 2>/dev/null | awk '{print $1}' || echo "")
           LINUX_SHA=$(sha256sum public/releases/nexus-agent-linux-amd64 2>/dev/null | awk '{print $1}' || echo "")
@@ -369,7 +369,7 @@ jobs:
             cat public/releases/latest.json
           fi
 
-          chmod -R a+rX public frontend/dist
+          chmod -R a+rX public
           ls -lh ./personal-site-rust
 
       - name: "🐳 Log in to GitHub Container Registry"
