@@ -65,6 +65,46 @@ export default function NexusAuthModal({
   }, [isOpen, activeTab, justLoggedOut]);
 
   useEffect(() => {
+    if (!isOpen || !fullPage || !justLoggedOut || reduceMotion) return undefined;
+
+    // Reverse logout flight: top-dock FZ slot -> login modal FZ slot with red glow
+    let landingTimer = null;
+    const raf = requestAnimationFrame(() => {
+      const targetLogo = brandImgRef.current?.getBoundingClientRect();
+      if (!targetLogo) return;
+      const startLogo = getTopDockLogoRect();
+      const startScale = startLogo.height / Math.max(1, targetLogo.height);
+
+      setFlyingLogo({
+        left: targetLogo.left,
+        top: targetLogo.top,
+        width: targetLogo.width,
+        dx: startLogo.left - targetLogo.left,
+        dy: startLogo.top - targetLogo.top,
+        scale: startScale,
+        reverse: true,
+      });
+      setFlyingActive(false);
+
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          setFlyingActive(true);
+        });
+      });
+
+      landingTimer = window.setTimeout(() => {
+        setFlyingLogo(null);
+        setFlyingActive(false);
+      }, 500);
+    });
+
+    return () => {
+      cancelAnimationFrame(raf);
+      if (landingTimer) window.clearTimeout(landingTimer);
+    };
+  }, [isOpen, fullPage, justLoggedOut, reduceMotion]);
+
+  useEffect(() => {
     if (!justLoggedOut || authPhase !== 'locking') return undefined;
     const timer = window.setTimeout(() => setAuthPhase('idle'), 1550);
     return () => window.clearTimeout(timer);
@@ -823,14 +863,18 @@ export default function NexusAuthModal({
           src={fzMonogram}
           alt=""
           aria-hidden="true"
-          className={`nexus-auth-flying-logo${flyingActive ? ' is-active' : ''}`}
+          className={`nexus-auth-flying-logo${flyingLogo.reverse ? ' is-locking' : flyingActive ? ' is-active' : ''}`}
           style={{
             left: `${flyingLogo.left}px`,
             top: `${flyingLogo.top}px`,
             width: `${flyingLogo.width}px`,
-            transform: flyingActive
-              ? `translate3d(${flyingLogo.dx}px, ${flyingLogo.dy}px, 0) scale(${flyingLogo.scale})`
-              : 'translate3d(0, 0, 0) scale(1)',
+            transform: flyingLogo.reverse
+              ? flyingActive
+                ? 'translate3d(0, 0, 0) scale(1)'
+                : `translate3d(${flyingLogo.dx}px, ${flyingLogo.dy}px, 0) scale(${flyingLogo.scale})`
+              : flyingActive
+                ? `translate3d(${flyingLogo.dx}px, ${flyingLogo.dy}px, 0) scale(${flyingLogo.scale})`
+                : 'translate3d(0, 0, 0) scale(1)',
           }}
         />
       )}

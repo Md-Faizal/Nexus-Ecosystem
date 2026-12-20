@@ -78,6 +78,10 @@ body {
 }
 
 /* Liquid glass docks — surface color matched to non-glass cards, uniform 360° rim */
+header.floating-dock {
+  min-height: 46px;
+}
+
 .floating-dock {
   background-color: var(--nexus-glass-bg);
   backdrop-filter: blur(26px) saturate(165%);

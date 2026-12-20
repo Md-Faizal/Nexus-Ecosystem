@@ -148,6 +148,10 @@
   filter: drop-shadow(0 0 10px rgba(137, 255, 0, 0.32));
 }
 
+.nexus-auth-flying-logo.is-locking {
+  filter: drop-shadow(0 0 18px rgba(220, 38, 38, 0.78));
+}
+
 .nexus-auth-brand span {
   color: var(--auth-muted);
   font-size: 10px;

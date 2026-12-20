@@ -8,6 +8,7 @@
 export const TOP_DOCK_MAX_WIDTH = 896; // Tailwind max-w-4xl
 export const TOP_DOCK_MARGIN_X = 24; // calc(100% - 24px)
 export const TOP_DOCK_TOP = 16; // top-4
+export const TOP_DOCK_HEIGHT = 46; // min-h-[46px] on header.floating-dock
 export const FZ_DOCK_HEIGHT = 24; // h-6
 export const FZ_ASPECT_RATIO = 240 / 130; // Matches fz-monogram.svg viewBox
 
@@ -18,13 +19,13 @@ export const FZ_ASPECT_RATIO = 240 / 130; // Matches fz-monogram.svg viewBox
 export function getTopDockLogoRect(viewportWidth = window.innerWidth) {
   const dockWidth = Math.min(Math.max(280, viewportWidth - TOP_DOCK_MARGIN_X), TOP_DOCK_MAX_WIDTH);
   const dockLeft = (viewportWidth - dockWidth) / 2;
+  const borderLeft = 1; // 1px border on .floating-dock
   const padX = viewportWidth >= 640 ? 14 : 10; // sm:px-3.5 / px-2.5
   const pl1 = 4; // pl-1 on logo button
   const width = Math.round(FZ_DOCK_HEIGHT * FZ_ASPECT_RATIO);
   const height = FZ_DOCK_HEIGHT;
-  // Floating dock py-1.5 + inner pill (~32px) => ~44px tall => center offset ~10px
-  const top = TOP_DOCK_TOP + 10;
-  const left = dockLeft + padX + pl1;
+  const top = TOP_DOCK_TOP + Math.round((TOP_DOCK_HEIGHT - height) / 2);
+  const left = dockLeft + borderLeft + padX + pl1;
   return { left, top, width, height };
 }
 
