@@ -152,6 +152,12 @@ export default function App() {
   const [profileOpen, setProfileOpen] = useState(false);
   const profileRef = useRef<HTMLDivElement>(null);
 
+  // Global search dropdown
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchIdx, setSearchIdx] = useState(0);
+  const searchRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
   // Better Stack monitor IDs (shared localStorage keys with ClusterTab.jsx)
   const [monitorIds, setMonitorIds] = useState<Record<string, string>>(() => {
     try {
@@ -172,9 +178,26 @@ export default function App() {
       if (profileRef.current && !profileRef.current.contains(e.target as Node)) {
         setProfileOpen(false);
       }
+      if (searchRef.current && !searchRef.current.contains(e.target as Node)) {
+        setSearchOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        setSearchOpen(true);
+      } else if (e.key === 'Escape') {
+        setSearchOpen(false);
+        setProfileOpen(false);
+      }
     };
     document.addEventListener('mousedown', onOutside);
-    return () => document.removeEventListener('mousedown', onOutside);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onOutside);
+      document.removeEventListener('keydown', onKey);
+    };
   }, []);
 
   useEffect(() => {
@@ -343,6 +366,111 @@ export default function App() {
     { id: 'agent', label: 'Agent', icon: Bot },
   ];
 
+  // Unified global search results across docs, volumes, sites, links, and sections
+  type SearchHit = {
+    id: string;
+    group: string;
+    title: string;
+    meta: string;
+    href?: string;
+    external?: boolean;
+    onSelect: () => void;
+  };
+
+  const searchResults = useMemo<SearchHit[]>(() => {
+    const hits: SearchHit[] = [];
+    const match = (s?: string) => Boolean(s && s.toLowerCase().includes(q));
+
+    if (!q || tabs.some((t) => match(t.label))) {
+      tabs.forEach((t) => {
+        if (!q || match(t.label)) {
+          hits.push({
+            id: `tab-${t.id}`,
+            group: 'Pages',
+            title: t.label,
+            meta: 'Switch view',
+            onSelect: () => {
+              setTab(t.id);
+              if (t.id !== 'docs') setSelectedDocId(null);
+            },
+          });
+        }
+      });
+    }
+
+    DOC_PROJECTS.forEach((d) => {
+      if (!q || match(d.name) || match(d.summary) || match(d.repo)) {
+        hits.push({
+          id: `doc-${d.id}`,
+          group: 'Docs',
+          title: d.name,
+          meta: d.status === 'live' ? 'Live' : 'Planned',
+          onSelect: () => {
+            setTab('docs');
+            setSelectedDocId(d.id);
+          },
+        });
+      }
+      if (q && d.volumes) {
+        d.volumes.forEach((v) => {
+          if (match(v.title) || match(v.id)) {
+            hits.push({
+              id: `vol-${d.id}-${v.id}`,
+              group: 'PDF Volumes',
+              title: v.title,
+              meta: `${d.name} · PDF`,
+              href: v.pdf,
+              onSelect: () => {
+                window.location.href = v.pdf;
+              },
+            });
+          }
+        });
+      }
+    });
+
+    LIVE_SITES.forEach((s) => {
+      if (!q || match(s.name) || match(s.url) || match(s.summary) || match(s.auth)) {
+        hits.push({
+          id: `site-${s.id}`,
+          group: 'Sites',
+          title: s.name,
+          meta: s.url.replace('https://', ''),
+          href: s.url,
+          external: true,
+          onSelect: () => {
+            window.open(s.url, '_blank', 'noreferrer');
+          },
+        });
+      }
+    });
+
+    QUICK_LINKS.forEach((l) => {
+      if (!q || match(l.name) || match(l.meta) || match(l.group)) {
+        const ext = l.url.startsWith('http');
+        hits.push({
+          id: `link-${l.name}`,
+          group: 'Links',
+          title: l.name,
+          meta: l.meta,
+          href: l.url,
+          external: ext,
+          onSelect: () => {
+            if (ext) window.open(l.url, '_blank', 'noreferrer');
+            else window.location.href = l.url;
+          },
+        });
+      }
+    });
+
+    return hits.slice(0, 12);
+  }, [q]);
+
+  const runSearchHit = (hit: SearchHit) => {
+    setSearchOpen(false);
+    hit.onSelect();
+  };
+
   const initials = (profile?.name || profile?.email || 'MF')
     .split(/\s+/)
     .map((p) => p[0])
@@ -371,7 +499,7 @@ export default function App() {
               className="h-6 w-auto shrink-0 drop-shadow-[0_0_12px_rgba(137,255,0,0.28)]"
             />
             <span className="hidden sm:flex items-center gap-2 min-w-0">
-              <span className="text-sm font-semibold text-white truncate">docs.faizal.uk</span>
+              <span className="text-sm font-semibold text-white truncate">Docs</span>
               <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-mono-code bg-[#89ff00]/12 text-[#89ff00] border border-[#89ff00]/25">
                 <Lock className="w-2.5 h-2.5" />
                 SSO
@@ -379,14 +507,69 @@ export default function App() {
             </span>
           </button>
 
-          <div className="relative flex-1 max-w-xs">
-            <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+          <div className="relative flex-1 max-w-sm" ref={searchRef}>
+            <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
+              ref={searchInputRef}
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search..."
+              onFocus={() => setSearchOpen(true)}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setSearchIdx(0);
+                setSearchOpen(true);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  setSearchOpen(true);
+                  setSearchIdx((i) => (searchResults.length ? (i + 1) % searchResults.length : 0));
+                } else if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  setSearchIdx((i) => (searchResults.length ? (i - 1 + searchResults.length) % searchResults.length : 0));
+                } else if (e.key === 'Enter' && searchOpen && searchResults[searchIdx]) {
+                  e.preventDefault();
+                  runSearchHit(searchResults[searchIdx]);
+                }
+              }}
+              placeholder="Search docs, PDFs, sites, links... (Ctrl+K)"
               className="w-full pl-8 pr-3 py-1.5 text-xs rounded-full bg-white/[0.05] border border-white/[0.08] text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-[#89ff00]/45 transition"
             />
+
+            {searchOpen && (
+              <div className="absolute left-0 right-0 mt-2.5 squircle-surface p-1.5 z-50 content-in max-h-96 overflow-y-auto">
+                {searchResults.length === 0 ? (
+                  <div className="px-3 py-4 text-center text-xs text-slate-500">
+                    No matches for "{query}"
+                  </div>
+                ) : (
+                  <div className="space-y-0.5">
+                    {searchResults.map((hit, idx) => (
+                      <button
+                        key={hit.id}
+                        type="button"
+                        onMouseEnter={() => setSearchIdx(idx)}
+                        onClick={() => runSearchHit(hit)}
+                        className={`w-full text-left px-3 py-2 rounded-xl flex items-center justify-between gap-3 transition ${
+                          idx === searchIdx ? 'bg-[#89ff00]/14 text-white' : 'hover:bg-white/[0.05] text-slate-200'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium truncate">{hit.title}</div>
+                          <div className="text-[10px] font-mono-code text-slate-500 truncate">
+                            {hit.group} · {hit.meta}
+                          </div>
+                        </div>
+                        {hit.external ? (
+                          <ExternalLink className="w-3 h-3 text-slate-500 shrink-0" />
+                        ) : (
+                          <ChevronRight className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="relative" ref={profileRef}>
@@ -405,12 +588,24 @@ export default function App() {
             </button>
 
             {profileOpen && (
-              <div className="absolute right-0 mt-2.5 w-60 squircle-surface p-2 z-50 content-in">
-                <div className="px-3 py-2 border-b border-white/[0.08]">
-                  <div className="text-xs font-semibold text-white truncate">{profile?.name || 'Nexus Admin'}</div>
-                  <div className="text-[11px] font-mono-code text-slate-400 truncate">
-                    {profile?.email || 'Nexus SSO session'}
+              <div className="absolute right-0 mt-2.5 w-64 squircle-surface p-2 z-50 content-in">
+                <div className="px-3 py-2 border-b border-white/[0.08] flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-white truncate">{profile?.name || 'Nexus Admin'}</div>
+                    <div className="text-[11px] font-mono-code text-slate-400 truncate">
+                      {profile?.email || 'Nexus SSO session'}
+                    </div>
                   </div>
+                  <a
+                    href="https://faizal.uk/account"
+                    target="_blank"
+                    rel="noreferrer"
+                    title="Open Nexus Account"
+                    aria-label="Open Nexus Account"
+                    className="h-7 w-7 rounded-full bg-white/[0.05] border border-white/[0.1] hover:border-[#89ff00]/45 hover:text-[#89ff00] flex items-center justify-center text-slate-300 shrink-0 transition"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
                 </div>
                 <div className="py-1 space-y-0.5">
                   <a

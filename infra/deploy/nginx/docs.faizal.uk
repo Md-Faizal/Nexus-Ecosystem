@@ -59,7 +59,9 @@ server {
         auth_request /_nexus_auth;
         error_page 401 403 = @nexus_login;
         alias /home/ubuntu/MacOS-Production/artifacts/documentation/;
-        autoindex on;
+        index index.html;
+        autoindex off;
+        try_files $uri $uri/ /pdf/index.html;
         expires 1h;
         add_header Cache-Control "private, max-age=3600";
         add_header X-Robots-Tag "noindex, nofollow, noarchive" always;

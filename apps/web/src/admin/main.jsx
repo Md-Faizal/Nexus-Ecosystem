@@ -147,6 +147,17 @@ function StandaloneAdminApp() {
     );
   }
 
+  if (authenticated && nextUrl) {
+    return (
+      <div className="min-h-screen bg-[#050507] text-slate-200 flex flex-col items-center justify-center p-6 font-sans">
+        <div className="flex flex-col items-center gap-3 text-center">
+          <div className="h-8 w-8 rounded-full border-2 border-[#89ff00]/30 border-t-[#89ff00] animate-spin" />
+          <p className="text-sm font-medium text-white">Redirecting to {getProductNameForNext(nextUrl)}…</p>
+        </div>
+      </div>
+    );
+  }
+
   return <Admin onExit={handleLogout} />;
 }
 
