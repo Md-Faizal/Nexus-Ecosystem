@@ -454,7 +454,15 @@ export default function AccountCenter() {
     .slice(0, 2)
     .toUpperCase();
 
-  if (signedOut) {
+  if (loading && !user && !signedOut) {
+    return (
+      <div className="nexus-account-root relative min-h-screen">
+        <DynamicHalftoneBackground />
+      </div>
+    );
+  }
+
+  if (signedOut || !user) {
     return (
       <div className="nexus-account-root relative min-h-screen">
         <DynamicHalftoneBackground />
@@ -713,134 +721,110 @@ export default function AccountCenter() {
         key={tab}
         className="relative z-10 page-in flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-6 space-y-5"
       >
-        {loading && !user ? (
-          <div className="space-y-4">
-            <section className="squircle-surface p-6 animate-pulse space-y-3">
-              <div className="flex items-center gap-4">
-                <div className="h-16 w-16 rounded-full bg-white/[0.06]" />
-                <div className="space-y-2 flex-1">
-                  <div className="h-5 w-44 rounded-lg bg-white/[0.06]" />
-                  <div className="h-3.5 w-60 rounded-lg bg-white/[0.05]" />
-                </div>
-              </div>
-            </section>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              {[0, 1, 2].map((i) => (
-                <div key={i} className="squircle-surface p-5 h-28 animate-pulse" />
-              ))}
-            </div>
-          </div>
-        ) : user ? (
-          <>
-            {tab === 'overview' && (
-              <OverviewTab
-                user={user}
-                data={data}
-                advanced={advanced}
-                onCopy={copyText}
-                onNavigate={navigateTab}
-              />
-            )}
-            {tab === 'apps' && (
-              <AppsTab
-                grants={data.grants}
-                apps={data.apps}
-                errors={data.errors}
-                advanced={advanced}
-                busyAction={busyAction}
-                onRetry={loadAccount}
-                onGrant={(app) =>
-                  runAction(
-                    `grant-add:${app.id}`,
-                    () =>
-                      requestJson(`/api/auth/grants/${encodeURIComponent(app.id)}`, {
-                        method: 'POST',
-                        body: JSON.stringify({
-                          scopes: Array.isArray(app.allowed_scopes) && app.allowed_scopes.length > 0
-                            ? app.allowed_scopes
-                            : ['profile:read'],
-                        }),
-                      }),
-                    `Authorized ${app.name}.`
-                  )
-                }
-                onRevoke={(grant) =>
-                  runAction(
-                    `grant:${grant.app_id}`,
-                    () =>
-                      requestJson(`/api/auth/grants/${encodeURIComponent(grant.app_id)}`, {
-                        method: 'DELETE',
-                      }),
-                    `Removed access for ${grant.app_name}.`
-                  )
-                }
-              />
-            )}
-            {tab === 'devices' && (
-              <DevicesTab
-                sessions={data.sessions}
-                error={data.errors.sessions}
-                advanced={advanced}
-                busyAction={busyAction}
-                requestJson={requestJson}
-                onNotify={notify}
-                onRetry={loadAccount}
-                onRevokeSession={(session) =>
-                  runAction(
-                    `session:${session.id}`,
-                    () =>
-                      requestJson(`/api/auth/sessions/${encodeURIComponent(session.id)}`, {
-                        method: 'DELETE',
-                      }),
-                    'Device session signed out.'
-                  )
-                }
-                onRevokeAll={() =>
-                  runAction(
-                    'sessions:all',
-                    () => requestJson('/api/auth/sessions', { method: 'DELETE' }),
-                    'Signed out all other devices.'
-                  )
-                }
-              />
-            )}
-            {tab === 'security' && (
-              <SecurityTab
-                user={user}
-                tokens={data.tokens}
-                error={data.errors.tokens}
-                advanced={advanced}
-                busyAction={busyAction}
-                requestJson={requestJson}
-                onNotify={notify}
-                onReload={loadAccount}
-                onCopy={copyText}
-                onRevokeToken={(token) =>
-                  runAction(
-                    `token:${token.id}`,
-                    () =>
-                      requestJson(`/api/auth/tokens/${encodeURIComponent(token.id)}`, {
-                        method: 'DELETE',
-                      }),
-                    'Access token revoked.'
-                  )
-                }
-              />
-            )}
-            {tab === 'activity' && (
-              <ActivityTab
-                activity={data.activity}
-                error={data.errors.activity}
-                advanced={advanced}
-                query={query}
-                onRetry={loadAccount}
-              />
-            )}
-          </>
-        ) : (
-          <section className="squircle-surface p-8 text-center text-sm text-slate-400">
-            Account profile unavailable.
-          </section>
+        {tab === 'overview' && (
+          <OverviewTab
+            user={user}
+            data={data}
+            advanced={advanced}
+            onCopy={copyText}
+            onNavigate={navigateTab}
+          />
+        )}
+        {tab === 'apps' && (
+          <AppsTab
+            grants={data.grants}
+            apps={data.apps}
+            errors={data.errors}
+            advanced={advanced}
+            busyAction={busyAction}
+            onRetry={loadAccount}
+            onGrant={(app) =>
+              runAction(
+                `grant-add:${app.id}`,
+                () =>
+                  requestJson(`/api/auth/grants/${encodeURIComponent(app.id)}`, {
+                    method: 'POST',
+                    body: JSON.stringify({
+                      scopes:
+                        Array.isArray(app.allowed_scopes) && app.allowed_scopes.length > 0
+                          ? app.allowed_scopes
+                          : ['profile:read'],
+                    }),
+                  }),
+                `Authorized ${app.name}.`
+              )
+            }
+            onRevoke={(grant) =>
+              runAction(
+                `grant:${grant.app_id}`,
+                () =>
+                  requestJson(`/api/auth/grants/${encodeURIComponent(grant.app_id)}`, {
+                    method: 'DELETE',
+                  }),
+                `Removed access for ${grant.app_name}.`
+              )
+            }
+          />
+        )}
+        {tab === 'devices' && (
+          <DevicesTab
+            sessions={data.sessions}
+            error={data.errors.sessions}
+            advanced={advanced}
+            busyAction={busyAction}
+            requestJson={requestJson}
+            onNotify={notify}
+            onRetry={loadAccount}
+            onRevokeSession={(session) =>
+              runAction(
+                `session:${session.id}`,
+                () =>
+                  requestJson(`/api/auth/sessions/${encodeURIComponent(session.id)}`, {
+                    method: 'DELETE',
+                  }),
+                'Device session signed out.'
+              )
+            }
+            onRevokeAll={() =>
+              runAction(
+                'sessions:all',
+                () => requestJson('/api/auth/sessions', { method: 'DELETE' }),
+                'Signed out all other devices.'
+              )
+            }
+          />
+        )}
+        {tab === 'security' && (
+          <SecurityTab
+            user={user}
+            tokens={data.tokens}
+            error={data.errors.tokens}
+            advanced={advanced}
+            busyAction={busyAction}
+            requestJson={requestJson}
+            onNotify={notify}
+            onReload={loadAccount}
+            onCopy={copyText}
+            onRevokeToken={(token) =>
+              runAction(
+                `token:${token.id}`,
+                () =>
+                  requestJson(`/api/auth/tokens/${encodeURIComponent(token.id)}`, {
+                    method: 'DELETE',
+                  }),
+                'Access token revoked.'
+              )
+            }
+          />
+        )}
+        {tab === 'activity' && (
+          <ActivityTab
+            activity={data.activity}
+            error={data.errors.activity}
+            advanced={advanced}
+            query={query}
+            onRetry={loadAccount}
+          />
         )}
       </main>
 

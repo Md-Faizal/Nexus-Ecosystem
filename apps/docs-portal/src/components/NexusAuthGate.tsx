@@ -24,6 +24,16 @@ export function NexusAuthGate({
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [introReady, setIntroReady] = useState(() =>
+    typeof window !== 'undefined' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+
+  useEffect(() => {
+    if (introReady) return undefined;
+    const t = window.setTimeout(() => setIntroReady(true), 650);
+    return () => window.clearTimeout(t);
+  }, [introReady]);
 
   useEffect(() => {
     if (countdown <= 0) return undefined;
@@ -221,17 +231,32 @@ export function NexusAuthGate({
   return (
     <div className="relative min-h-screen flex items-center justify-center p-4 sm:p-6">
       <DynamicHalftoneBackground />
-      <div className="relative z-10 w-full max-w-[440px] squircle-surface rounded-[24px] p-6 sm:p-7 space-y-5 page-in">
-        <div className="flex flex-col items-center gap-1.5 pb-1">
+      <div
+        className={`relative z-10 w-full max-w-[440px] squircle-surface rounded-[24px] p-6 sm:p-7 overflow-hidden transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+          introReady ? 'space-y-5' : 'min-h-[270px] flex flex-col items-center justify-center'
+        }`}
+      >
+        <div
+          className={`flex flex-col items-center gap-1.5 transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+            introReady ? 'pb-1' : 'py-10'
+          }`}
+        >
           <img
             src="/favicon.svg?v=fz"
             alt="FZ monogram"
-            className="w-24 h-auto drop-shadow-[0_0_14px_rgba(137,255,0,0.28)]"
+            className={`h-auto drop-shadow-[0_0_14px_rgba(137,255,0,0.28)] transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+              introReady ? 'w-24 scale-100' : 'w-[150px] scale-105'
+            }`}
           />
-          <span className="text-[10px] font-bold tracking-[0.2em] text-slate-500">
-            NEXUS
-          </span>
+          {introReady && (
+            <span className="text-[10px] font-bold tracking-[0.2em] text-slate-500 content-in">
+              NEXUS
+            </span>
+          )}
         </div>
+
+        {introReady && (
+          <div className="space-y-5 content-in w-full">
 
         <div className="flex items-center justify-between">
           <h1 className="text-lg font-bold tracking-tight text-white">
@@ -513,6 +538,8 @@ export function NexusAuthGate({
             </button>
           </div>
         </div>
+          </div>
+        )}
       </div>
     </div>
   );

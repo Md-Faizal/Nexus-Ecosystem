@@ -151,8 +151,9 @@ export default function App() {
   const [quorumLoading, setQuorumLoading] = useState(false);
   const [quorumError, setQuorumError] = useState<string | null>(null);
 
-  // Profile menu & auth gate
+  // Profile menu & auth gate (never render dashboard before /api/auth/me resolves)
   const [profile, setProfile] = useState<AuthProfile | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
   const [signedOut, setSignedOut] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const profileRef = useRef<HTMLDivElement>(null);
@@ -233,6 +234,8 @@ export default function App() {
           setSignedOut(false);
           return r.json();
         }
+        setSignedOut(true);
+        setProfile(null);
         return null;
       })
       .then((data) => {
@@ -244,9 +247,17 @@ export default function App() {
             email: u.email,
             avatarUrl: u.avatar_url || u.avatarUrl || undefined,
           });
+          setSignedOut(false);
+        } else {
+          setSignedOut(true);
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        setSignedOut(true);
+      })
+      .finally(() => {
+        setAuthChecked(true);
+      });
   };
 
   useEffect(() => {
@@ -537,7 +548,15 @@ export default function App() {
 
   const liveNodes: QuorumCandidate[] = quorum?.candidates || quorum?.nodes || [];
 
-  if (signedOut) {
+  if (!authChecked) {
+    return (
+      <div className="relative min-h-screen">
+        <DynamicHalftoneBackground />
+      </div>
+    );
+  }
+
+  if (signedOut || !profile) {
     return <NexusAuthGate productName="Nexus Docs Hub" onSuccess={loadProfile} />;
   }
 
