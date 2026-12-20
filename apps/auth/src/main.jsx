@@ -66,6 +66,16 @@ try {
   // ignore
 }
 
+function withFromAuth(urlString) {
+  try {
+    const u = new URL(urlString);
+    u.searchParams.set('from_auth', '1');
+    return u.toString();
+  } catch {
+    return urlString;
+  }
+}
+
 function AuthHostApp() {
   const nextUrl = resolveSafeNext();
   const productName = resolveProductName(nextUrl);
@@ -79,7 +89,7 @@ function AuthHostApp() {
       .then((res) => {
         if (!active) return;
         if (res.ok) {
-          window.location.replace(nextUrl);
+          window.location.replace(withFromAuth(nextUrl));
           return;
         }
         setChecked(true);
@@ -111,7 +121,12 @@ function AuthHostApp() {
         // ignore
       }
     }
-    window.location.replace(nextUrl);
+    try {
+      sessionStorage.setItem('nexus_ripple_done', '1');
+    } catch {
+      // ignore
+    }
+    window.location.replace(withFromAuth(nextUrl));
   };
 
   return (

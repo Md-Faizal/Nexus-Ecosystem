@@ -562,10 +562,29 @@ export default function App() {
 
   const liveNodes: QuorumCandidate[] = quorum?.candidates || quorum?.nodes || [];
 
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('from_auth')) {
+      url.searchParams.delete('from_auth');
+      window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+    }
+  }, []);
+
   if (!authChecked || signedOut || !profile) {
     return (
       <div className="relative min-h-screen">
         <DynamicHalftoneBackground />
+        <div className="fixed top-4 left-1/2 z-40 -translate-x-1/2 w-[calc(100%-24px)] max-w-4xl">
+          <header className="floating-dock rounded-full px-2.5 sm:px-3.5 py-1.5 flex items-center justify-between gap-2 sm:gap-3">
+            <div className="flex items-center gap-2.5 min-w-0 pl-1">
+              <img
+                src="/favicon.svg?v=fz"
+                alt="FZ"
+                className="h-6 w-auto shrink-0 drop-shadow-[0_0_12px_rgba(137,255,0,0.28)]"
+              />
+            </div>
+          </header>
+        </div>
       </div>
     );
   }

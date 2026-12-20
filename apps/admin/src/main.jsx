@@ -1,6 +1,6 @@
 import React, { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { DynamicHalftoneBackground } from '@nexus/ui';
+import { DynamicHalftoneBackground, fzMonogram } from '@nexus/ui';
 import AdminApp from './AdminApp';
 import './admin.css';
 
@@ -50,16 +50,36 @@ function AdminRoot() {
       localStorage.removeItem('nexus_auth_token');
       localStorage.removeItem('nexus_auth_user');
       localStorage.removeItem('faizal_admin_pin');
+      sessionStorage.removeItem('nexus_ripple_done');
     } catch {
       // ignore
     }
     window.location.replace(`/api/auth/sso-logout?next=${encodeURIComponent('https://admin.faizal.uk/')}`);
   };
 
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('from_auth')) {
+      url.searchParams.delete('from_auth');
+      window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+    }
+  }, []);
+
   if (!checked || !user) {
     return (
       <div className="nexus-admin-root relative min-h-screen">
         <DynamicHalftoneBackground />
+        <div className="fixed top-4 left-1/2 z-40 -translate-x-1/2 w-[calc(100%-24px)] max-w-4xl">
+          <header className="floating-dock rounded-full px-2.5 sm:px-3.5 py-1.5 flex items-center justify-between gap-2 sm:gap-3">
+            <div className="flex items-center gap-2.5 min-w-0 pl-1">
+              <img
+                src={fzMonogram}
+                alt="FZ"
+                className="h-6 w-auto shrink-0 drop-shadow-[0_0_12px_rgba(137,255,0,0.28)]"
+              />
+            </div>
+          </header>
+        </div>
       </div>
     );
   }

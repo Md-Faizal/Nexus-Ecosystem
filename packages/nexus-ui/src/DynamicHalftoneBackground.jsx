@@ -1,26 +1,48 @@
 import { useEffect, useRef } from 'react';
 
+function shouldSkipRipple() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('from_auth') === '1') {
+      return true;
+    }
+    if (sessionStorage.getItem('nexus_ripple_done') === '1') {
+      return true;
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
 /**
  * Live HTML5 canvas halftone wave grid matching Zentra's bottom-to-top liquid
  * wavefront intro reveal, auto-adapting to light/dark themes and reduced motion.
  */
 export function DynamicHalftoneBackground({ className = '', drawFromBottom = true }) {
   const canvasRef = useRef(null);
-  const revealPendingRef = useRef(Boolean(drawFromBottom));
+  const initialSkip = typeof window !== 'undefined' && shouldSkipRipple();
+  const shouldReveal = Boolean(drawFromBottom) && !initialSkip;
+  const revealPendingRef = useRef(shouldReveal);
   const revealStartRef = useRef(null);
-  const revealProgressRef = useRef(drawFromBottom ? 0 : 1);
+  const revealProgressRef = useRef(shouldReveal ? 0 : 1);
 
   useEffect(() => {
-    if (drawFromBottom) {
+    if (shouldReveal) {
       revealPendingRef.current = true;
       revealStartRef.current = null;
       revealProgressRef.current = 0;
+      try {
+        sessionStorage.setItem('nexus_ripple_done', '1');
+      } catch {
+        // ignore
+      }
     } else {
       revealPendingRef.current = false;
       revealStartRef.current = null;
       revealProgressRef.current = 1;
     }
-  }, [drawFromBottom]);
+  }, [shouldReveal]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
