@@ -4,14 +4,11 @@ on:
   push:
     branches: [master, main]
     paths:
-      - 'apps/web/src/portfolio/**'
-      - 'apps/web/src/shared/**'
-      - 'apps/web/src/sdk/**'
-      - 'apps/web/src/assets/**'
-      - 'apps/web/index.html'
-      - 'apps/web/vite.config.js'
-      - 'apps/web/package.json'
-      - 'apps/web/package-lock.json'
+      - 'apps/portfolio/**'
+      - 'packages/nexus-ui/**'
+      - 'packages/nexus-auth/**'
+      - 'package.json'
+      - 'package-lock.json'
       - '.github/workflows/deploy-portfolio.yml'
   workflow_dispatch:
 
@@ -35,21 +32,19 @@ jobs:
         with:
           node-version: 22
           cache: 'npm'
-          cache-dependency-path: 'apps/web/package-lock.json'
 
       - name: Install & Build Portfolio
         run: |
-          cd apps/web
           npm ci --prefer-offline --no-audit --no-fund
           npm run build:portfolio
-          test -s dist/index.html
-          sed -i -E "s#(/assets/[^\"?]+)(\")#\\1?deploy=${GITHUB_SHA}\\2#g" dist/index.html
+          test -s apps/portfolio/dist/index.html
+          sed -i -E "s#(/assets/[^\"?]+)(\")#\\1?deploy=${GITHUB_SHA}\\2#g" apps/portfolio/dist/index.html
 
       - name: Upload dist
         uses: actions/upload-artifact@v4
         with:
           name: portfolio-dist
-          path: apps/web/dist/
+          path: apps/portfolio/dist/
           retention-days: 3
 
   deploy:
@@ -103,7 +98,7 @@ jobs:
             local host="$1"
             ssh -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key "$host" \
               "mkdir -p $TARGET_DIR"
-            rsync -az --delete --no-owner --no-group --omit-dir-times \
+            rsync -az --delete-after --delay-updates --no-owner --no-group --omit-dir-times \
               -e "ssh -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key" \
               dist/ "$host:$TARGET_DIR/"
             ssh -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key "$host" \
@@ -127,7 +122,7 @@ jobs:
           PEER_CMD="ssh -o StrictHostKeyChecking=no -o ConnectTimeout=8 -i /home/ubuntu/.ssh/cockpit-container-of-souls ubuntu@10.0.0.195"
           if $PEER_CMD "echo PING" >/dev/null 2>&1; then
             $PEER_CMD "mkdir -p $TARGET_DIR"
-            rsync -az --delete --no-owner --no-group --omit-dir-times -e "$PEER_CMD" \
+            rsync -az --delete-after --delay-updates --no-owner --no-group --omit-dir-times -e "$PEER_CMD" \
               "$TARGET_DIR/" :"$TARGET_DIR/"
             $PEER_CMD "chmod -R a+rX $TARGET_DIR"
             echo "Synced portfolio dist to cos."

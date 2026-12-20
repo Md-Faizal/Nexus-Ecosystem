@@ -4,18 +4,12 @@ on:
   push:
     branches: [master, main]
     paths:
-      - 'apps/web/src/auth/**'
-      - 'apps/web/src/account/**'
-      - 'apps/web/src/shared/**'
-      - 'apps/web/src/sdk/**'
-      - 'apps/web/src/assets/**'
-      - 'apps/web/auth.html'
-      - 'apps/web/account.html'
-      - 'apps/web/vite.auth.config.js'
-      - 'apps/web/vite.account.config.js'
-      - 'apps/web/package.json'
-      - 'apps/web/package-lock.json'
+      - 'apps/auth/**'
+      - 'apps/account/**'
       - 'packages/nexus-ui/**'
+      - 'packages/nexus-auth/**'
+      - 'package.json'
+      - 'package-lock.json'
       - 'infra/deploy/nginx/auth.faizal.uk'
       - '.github/workflows/deploy-auth.yml'
   workflow_dispatch:
@@ -40,27 +34,24 @@ jobs:
         with:
           node-version: 22
           cache: 'npm'
-          cache-dependency-path: 'apps/web/package-lock.json'
 
       - name: Install & Build Auth + Account
         run: |
-          cd apps/web
           npm ci --prefer-offline --no-audit --no-fund
           npm run build:auth
           npm run build:account
-          test -s dist-auth/auth.html
-          test -s dist-account/account.html
-          sed -i -E "s#(/auth-assets/[^\"?]+)(\")#\\1?deploy=${GITHUB_SHA}\\2#g" dist-auth/auth.html
-          sed -i -E "s#(/account-assets/[^\"?]+)(\")#\\1?deploy=${GITHUB_SHA}\\2#g" dist-account/account.html
+          test -s apps/auth/dist/index.html
+          test -s apps/account/dist/index.html
+          sed -i -E "s#(/auth-assets/[^\"?]+)(\")#\\1?deploy=${GITHUB_SHA}\\2#g" apps/auth/dist/index.html
+          sed -i -E "s#(/account-assets/[^\"?]+)(\")#\\1?deploy=${GITHUB_SHA}\\2#g" apps/account/dist/index.html
 
-      - name: Upload dist-auth, dist-account & nginx vhost
+      - name: Upload auth, account dist & nginx vhost
         uses: actions/upload-artifact@v4
         with:
           name: auth-account-dist
           path: |
-            apps/web/dist-auth/
-            apps/web/dist-account/
-            apps/web/public/favicon.svg
+            apps/auth/dist/
+            apps/account/dist/
             infra/deploy/nginx/auth.faizal.uk
           retention-days: 3
 
@@ -117,20 +108,20 @@ jobs:
               "mkdir -p $PUBLIC_DIR/auth-assets $PUBLIC_DIR/account-assets"
             rsync -az --delete-after --delay-updates --no-owner --no-group --omit-dir-times \
               -e "ssh -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key" \
-              apps/web/dist-auth/auth-assets/ "$host:$PUBLIC_DIR/auth-assets/"
+              apps/auth/dist/auth-assets/ "$host:$PUBLIC_DIR/auth-assets/"
             rsync -az --delete-after --delay-updates --no-owner --no-group --omit-dir-times \
               -e "ssh -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key" \
-              apps/web/dist-account/account-assets/ "$host:$PUBLIC_DIR/account-assets/"
+              apps/account/dist/account-assets/ "$host:$PUBLIC_DIR/account-assets/"
             scp -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key \
-              apps/web/dist-auth/auth.html "$host:$PUBLIC_DIR/auth.html"
+              apps/auth/dist/index.html "$host:$PUBLIC_DIR/auth.html"
             scp -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key \
-              apps/web/dist-account/account.html "$host:$PUBLIC_DIR/account.html"
+              apps/account/dist/index.html "$host:$PUBLIC_DIR/account.html"
             scp -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key \
-              apps/web/public/favicon.svg "$host:$PUBLIC_DIR/favicon.svg"
+              apps/auth/dist/favicon.svg "$host:$PUBLIC_DIR/favicon.svg"
             scp -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key \
               infra/deploy/nginx/auth.faizal.uk "$host:/tmp/auth.faizal.uk"
             ssh -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key "$host" "
-              chmod a+r $PUBLIC_DIR/auth.html $PUBLIC_DIR/account.html && chmod -R a+rX $PUBLIC_DIR/auth-assets $PUBLIC_DIR/account-assets
+              chmod a+r $PUBLIC_DIR/auth.html $PUBLIC_DIR/account.html $PUBLIC_DIR/favicon.svg && chmod -R a+rX $PUBLIC_DIR/auth-assets $PUBLIC_DIR/account-assets
               sudo cp /tmp/auth.faizal.uk /etc/nginx/sites-available/auth.faizal.uk
               sudo ln -sf /etc/nginx/sites-available/auth.faizal.uk /etc/nginx/sites-enabled/auth.faizal.uk
               sudo rm -f /tmp/auth.faizal.uk
@@ -167,7 +158,7 @@ jobs:
               "$PUBLIC_DIR/favicon.svg" ubuntu@10.0.0.195:"$PUBLIC_DIR/favicon.svg"
             scp -o StrictHostKeyChecking=no -i /home/ubuntu/.ssh/cockpit-container-of-souls \
               /etc/nginx/sites-available/auth.faizal.uk ubuntu@10.0.0.195:/tmp/auth.faizal.uk
-            $PEER_CMD "chmod a+r $PUBLIC_DIR/auth.html $PUBLIC_DIR/account.html && chmod -R a+rX $PUBLIC_DIR/auth-assets $PUBLIC_DIR/account-assets && sudo cp /tmp/auth.faizal.uk /etc/nginx/sites-available/auth.faizal.uk && sudo ln -sf /etc/nginx/sites-available/auth.faizal.uk /etc/nginx/sites-enabled/auth.faizal.uk && sudo rm -f /tmp/auth.faizal.uk && sudo nginx -t && sudo systemctl reload nginx"
+            $PEER_CMD "chmod a+r $PUBLIC_DIR/auth.html $PUBLIC_DIR/account.html $PUBLIC_DIR/favicon.svg && chmod -R a+rX $PUBLIC_DIR/auth-assets $PUBLIC_DIR/account-assets && sudo cp /tmp/auth.faizal.uk /etc/nginx/sites-available/auth.faizal.uk && sudo ln -sf /etc/nginx/sites-available/auth.faizal.uk /etc/nginx/sites-enabled/auth.faizal.uk && sudo rm -f /tmp/auth.faizal.uk && sudo nginx -t && sudo systemctl reload nginx"
             echo "Synced auth & account assets to cos."
           else
             echo "Warning: cos not reachable via internal VCN."

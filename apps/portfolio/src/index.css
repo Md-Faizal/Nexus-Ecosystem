@@ -1,0 +1,111 @@
+@import url('https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&family=Inter:wght@300;400;500;600;700&family=Share+Tech+Mono&display=swap');
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+@import "@nexus/ui/tokens.css";
+
+/* Melodrama Variable Font (All Weights 300-700 in ONE Ultra-Fast 40KB Modern WOFF2) */
+@font-face {
+  font-family: 'Melodrama';
+  src: url('./assets/fonts/Melodrama-Variable.woff2') format('woff2');
+  font-weight: 300 700;
+  font-display: swap;
+  font-style: normal;
+}
+
+:root {
+  --bg-primary: #ffffff;
+  --bg-secondary: #fafafa;
+  --text-primary: #0f172a;
+  --text-muted: #64748b;
+  --border-color: #e2e8f0;
+  --accent-color: #000000;
+  --border-radius: 12px;
+}
+
+[data-theme='dark'] {
+  --bg-primary: var(--nexus-bg-void);
+  --bg-secondary: var(--nexus-bg-card);
+  --text-primary: var(--nexus-text-primary);
+  --text-muted: #94a3b8;
+  --border-color: #27272a;
+  --accent-color: #ffffff;
+}
+
+@layer base {
+  * {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+  }
+
+  html {
+    scroll-behavior: smooth;
+  }
+
+  html.lenis {
+    /* Let Lenis handle scrolling when active */
+    scroll-behavior: auto;
+  }
+
+  body {
+    font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background-color: #000000;
+    color: var(--text-primary);
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    min-height: 100vh;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    font-family: 'Inter', system-ui, sans-serif;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+  }
+
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  button {
+    font-family: inherit;
+  }
+}
+
+/* Hide scrollbars globally but keep scroll functionality */
+::-webkit-scrollbar {
+  display: none;
+}
+
+* {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Selection styling for title text */
+.title-and-desc-text::selection {
+  background-color: #3a3a3a;
+  color: #ffffff;
+}
+
+.title-and-desc-text ::-moz-selection {
+  background-color: #3a3a3a;
+  color: #ffffff;
+}
+
+/* Custom Scrollbar Utility */
+.hover\:scale-x-180 {
+  transition: scale 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  transform-origin: center center;
+}
+
+.hover\:scale-x-180:hover {
+  scale: 1.8 1;
+}
+
+.scale-x-200 {
+  scale: 2 1;
+}
+
+

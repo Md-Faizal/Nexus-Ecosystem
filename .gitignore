@@ -8,8 +8,13 @@ services/*/target/
 apps/*/target/
 personal-site-rust
 
+# Dependencies
+node_modules/
+apps/*/node_modules/
+
 # Production builds
 dist/
+apps/*/dist/
 apps/web/dist/
 apps/web/dist-auth/
 apps/web/dist-account/

@@ -1,0 +1,11 @@
+{
+  "name": "@nexus/auth-app",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5177 --host",
+    "build": "vite build",
+    "preview": "vite preview --port 4177"
+  }
+}

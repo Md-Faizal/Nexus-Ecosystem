@@ -4,15 +4,11 @@ on:
   push:
     branches: [master, main]
     paths:
-      - 'apps/web/src/admin/**'
-      - 'apps/web/src/shared/**'
-      - 'apps/web/src/sdk/**'
-      - 'apps/web/src/assets/**'
-      - 'apps/web/admin.html'
-      - 'apps/web/vite.admin.config.js'
-      - 'apps/web/package.json'
-      - 'apps/web/package-lock.json'
+      - 'apps/admin/**'
       - 'packages/nexus-ui/**'
+      - 'packages/nexus-auth/**'
+      - 'package.json'
+      - 'package-lock.json'
       - 'infra/deploy/nginx/admin.faizal.uk'
       - '.github/workflows/deploy-admin.yml'
   workflow_dispatch:
@@ -37,23 +33,20 @@ jobs:
         with:
           node-version: 22
           cache: 'npm'
-          cache-dependency-path: 'apps/web/package-lock.json'
 
       - name: Install & Build Admin
         run: |
-          cd apps/web
           npm ci --prefer-offline --no-audit --no-fund
           npm run build:admin
-          test -s dist-admin/admin.html
-          sed -i -E "s#(/admin-assets/[^\"?]+)(\")#\\1?deploy=${GITHUB_SHA}\\2#g" dist-admin/admin.html
+          test -s apps/admin/dist/index.html
+          sed -i -E "s#(/admin-assets/[^\"?]+)(\")#\\1?deploy=${GITHUB_SHA}\\2#g" apps/admin/dist/index.html
 
-      - name: Upload dist-admin + nginx vhost
+      - name: Upload admin dist + nginx vhost
         uses: actions/upload-artifact@v4
         with:
           name: admin-dist
           path: |
-            apps/web/dist-admin/
-            apps/web/public/favicon.svg
+            apps/admin/dist/
             infra/deploy/nginx/admin.faizal.uk
           retention-days: 3
 
@@ -110,15 +103,15 @@ jobs:
               "mkdir -p $PUBLIC_DIR/admin-assets"
             rsync -az --delete-after --delay-updates --no-owner --no-group --omit-dir-times \
               -e "ssh -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key" \
-              apps/web/dist-admin/admin-assets/ "$host:$PUBLIC_DIR/admin-assets/"
+              apps/admin/dist/admin-assets/ "$host:$PUBLIC_DIR/admin-assets/"
             scp -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key \
-              apps/web/dist-admin/admin.html "$host:$PUBLIC_DIR/admin.html"
+              apps/admin/dist/index.html "$host:$PUBLIC_DIR/admin.html"
             scp -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key \
-              apps/web/public/favicon.svg "$host:$PUBLIC_DIR/favicon.svg"
+              apps/admin/dist/favicon.svg "$host:$PUBLIC_DIR/favicon.svg"
             scp -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key \
               infra/deploy/nginx/admin.faizal.uk "$host:/tmp/admin.faizal.uk"
             ssh -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key "$host" "
-              chmod a+r $PUBLIC_DIR/admin.html && chmod -R a+rX $PUBLIC_DIR/admin-assets
+              chmod a+r $PUBLIC_DIR/admin.html $PUBLIC_DIR/favicon.svg && chmod -R a+rX $PUBLIC_DIR/admin-assets
               sudo cp /tmp/admin.faizal.uk /etc/nginx/sites-available/admin.faizal.uk
               sudo ln -sf /etc/nginx/sites-available/admin.faizal.uk /etc/nginx/sites-enabled/admin.faizal.uk
               sudo rm -f /tmp/admin.faizal.uk
@@ -151,7 +144,7 @@ jobs:
               "$PUBLIC_DIR/favicon.svg" ubuntu@10.0.0.195:"$PUBLIC_DIR/favicon.svg"
             scp -o StrictHostKeyChecking=no -i /home/ubuntu/.ssh/cockpit-container-of-souls \
               /etc/nginx/sites-available/admin.faizal.uk ubuntu@10.0.0.195:/tmp/admin.faizal.uk
-            $PEER_CMD "chmod a+r $PUBLIC_DIR/admin.html && chmod -R a+rX $PUBLIC_DIR/admin-assets && sudo cp /tmp/admin.faizal.uk /etc/nginx/sites-available/admin.faizal.uk && sudo ln -sf /etc/nginx/sites-available/admin.faizal.uk /etc/nginx/sites-enabled/admin.faizal.uk && sudo rm -f /tmp/admin.faizal.uk && sudo nginx -t && sudo systemctl reload nginx"
+            $PEER_CMD "chmod a+r $PUBLIC_DIR/admin.html $PUBLIC_DIR/favicon.svg && chmod -R a+rX $PUBLIC_DIR/admin-assets && sudo cp /tmp/admin.faizal.uk /etc/nginx/sites-available/admin.faizal.uk && sudo ln -sf /etc/nginx/sites-available/admin.faizal.uk /etc/nginx/sites-enabled/admin.faizal.uk && sudo rm -f /tmp/admin.faizal.uk && sudo nginx -t && sudo systemctl reload nginx"
             echo "Synced admin assets to cos."
           else
             echo "Warning: cos not reachable via internal VCN."

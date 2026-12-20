@@ -1,0 +1,11 @@
+{
+  "name": "@nexus/auth",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.js",
+    "./sdk": "./src/nexus-auth.js",
+    "./modal": "./src/NexusAuthModal.jsx"
+  }
+}
