@@ -38,7 +38,7 @@ export default function NexusAuthModal({
   const [errorMsg, setErrorMsg] = useState(null);
   const [successMsg, setSuccessMsg] = useState(null);
   const [countdown, setCountdown] = useState(0);
-  const [introReady, setIntroReady] = useState(true);
+  const [introReady, setIntroReady] = useState(!fullPage || reduceMotion || justLoggedOut);
   const [authPhase, setAuthPhase] = useState(justLoggedOut ? 'locking' : 'idle'); // 'idle' | 'locking' | 'unlocking' | 'exiting'
   const [flyingLogo, setFlyingLogo] = useState(null);
   const [flyingActive, setFlyingActive] = useState(false);
@@ -111,8 +111,11 @@ export default function NexusAuthModal({
   }, [justLoggedOut, authPhase]);
 
   useEffect(() => {
-    setIntroReady(true);
-  }, [isOpen, fullPage]);
+    setIntroReady(!fullPage || reduceMotion || justLoggedOut);
+    if (!isOpen || !fullPage || reduceMotion || justLoggedOut) return undefined;
+    const timer = window.setTimeout(() => setIntroReady(true), 420);
+    return () => window.clearTimeout(timer);
+  }, [isOpen, fullPage, reduceMotion, justLoggedOut]);
 
   useEffect(() => {
     return () => {
@@ -422,39 +425,52 @@ export default function NexusAuthModal({
             if (!fullPage && event.target === event.currentTarget) onClose?.();
           }}
         >
-          <div
-            className={`nexus-auth-dialog${fullPage ? ' nexus-auth-dialog--page' : ''}${fullPage && !introReady ? ' is-intro' : ''}`}
-            style={{
+          <motion.div
+            layout={!reduceMotion && authPhase === 'idle'}
+            initial={{ opacity: 0, scale: 0.97, y: 12 }}
+            animate={{
               opacity: authPhase === 'exiting' ? 0 : 1,
-              transform: authPhase === 'exiting' ? 'scale(0.97) translateY(-10px)' : 'scale(1) translateY(0)',
-              filter: authPhase === 'exiting' ? 'blur(8px)' : 'none',
-              transition: 'opacity 0.28s ease, transform 0.36s cubic-bezier(0.16, 1, 0.3, 1), filter 0.28s ease',
+              scale: authPhase === 'exiting' ? 0.97 : 1,
+              y: authPhase === 'exiting' ? -10 : 0,
+              filter: authPhase === 'exiting' ? 'blur(8px)' : 'blur(0px)',
             }}
+            exit={{ opacity: 0, scale: 0.98, y: 8 }}
+            transition={{
+              layout: { duration: reduceMotion ? 0 : 0.65, ease: [0.16, 1, 0.3, 1] },
+              duration: reduceMotion ? 0 : 0.28,
+            }}
+            className={`nexus-auth-dialog${fullPage ? ' nexus-auth-dialog--page' : ''}${fullPage && !introReady ? ' is-intro' : ''}`}
           >
-            <div
+            <motion.div
+              layout={!reduceMotion && authPhase === 'idle'}
               data-auth-state={brandAuthState}
               className={`nexus-auth-brand${fullPage && !introReady ? ' nexus-auth-brand--intro' : ''}${!fullPage ? ' nexus-auth-brand--dialog' : ''}`}
+              transition={{ layout: { duration: reduceMotion ? 0 : 0.65, ease: [0.16, 1, 0.3, 1] } }}
             >
-              <img
+              <motion.img
                 ref={brandImgRef}
+                layout={!reduceMotion && authPhase === 'idle'}
                 src={fzMonogram}
                 alt="FZ monogram"
                 className={flyingLogo ? 'is-flying-source' : undefined}
               />
               {introReady && (
-                <span>
+                <motion.span initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
                   {authPhase === 'locking'
                     ? 'SIGNED OUT'
                     : authPhase === 'unlocking'
                       ? 'ACCESS GRANTED'
                       : 'NEXUS'}
-                </span>
+                </motion.span>
               )}
-            </div>
+            </motion.div>
 
             {(!fullPage || introReady) && (
-              <div
-                className={`nexus-auth-form${authPhase === 'unlocking' || authPhase === 'exiting' ? ' animate-login-exit' : ' content-in'}`}
+              <motion.div
+                className={`nexus-auth-form${authPhase === 'unlocking' || authPhase === 'exiting' ? ' animate-login-exit' : ''}`}
+                initial={fullPage && !reduceMotion ? { opacity: 0, y: 16 } : false}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: reduceMotion ? 0 : 0.35, delay: fullPage && !reduceMotion ? 0.08 : 0 }}
               >
                 <div className="flex items-center justify-between mb-6">
             <div className="flex items-center gap-3">
@@ -850,9 +866,9 @@ export default function NexusAuthModal({
               </button>
             </div>
           </div>
-              </div>
+              </motion.div>
             )}
-          </div>
+          </motion.div>
         </motion.div>
       </AnimatePresence>
 
