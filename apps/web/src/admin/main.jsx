@@ -156,7 +156,7 @@ function StandaloneAdminApp() {
     localStorage.removeItem('nexus_auth_token');
     localStorage.removeItem('nexus_auth_user');
     localStorage.removeItem('faizal_admin_pin');
-    window.location.replace(`/api/auth/sso-logout?next=${encodeURIComponent('https://faizal.uk/admin')}`);
+    window.location.replace(`/api/auth/sso-logout?next=${encodeURIComponent('https://admin.faizal.uk/')}`);
   };
 
   useEffect(() => {

@@ -41,7 +41,7 @@ function resolveProductName(nextUrl) {
     const u = new URL(nextUrl, window.location.origin);
     if (u.hostname === 'docs.faizal.uk') return 'Nexus Docs Hub';
     if (u.hostname === 'mail.faizal.uk') return 'Stalwart Mail';
-    if (u.pathname.startsWith('/admin')) return 'Nexus Admin Console';
+    if (u.hostname === 'admin.faizal.uk' || u.pathname.startsWith('/admin')) return 'Nexus Admin Console';
     if (u.pathname.startsWith('/account')) return 'Nexus Account';
     if (u.hostname.endsWith('.faizal.uk')) return `Nexus ${u.hostname.split('.')[0]}`;
   } catch {

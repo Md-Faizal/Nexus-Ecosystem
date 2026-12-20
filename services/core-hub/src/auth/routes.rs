@@ -826,7 +826,7 @@ async fn sso_login_page(
         .next
         .as_deref()
         .filter(|u| is_safe_sso_redirect(u))
-        .unwrap_or("https://faizal.uk/admin")
+        .unwrap_or("https://admin.faizal.uk/")
         .to_string();
 
     if let Some(user) = auth_user {

@@ -718,7 +718,7 @@ export default function App() {
                 </div>
                 <div className="py-1 space-y-0.5">
                   <a
-                    href="https://faizal.uk/admin"
+                    href="https://admin.faizal.uk/"
                     target="_blank"
                     rel="noreferrer"
                     className="flex items-center justify-between px-3 py-2 rounded-xl text-xs text-slate-200 hover:bg-white/[0.06]"

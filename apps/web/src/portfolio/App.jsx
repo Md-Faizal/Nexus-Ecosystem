@@ -103,7 +103,7 @@ function App() {
 
     if (logoClickCountRef.current >= 5) {
       logoClickCountRef.current = 0;
-      window.location.href = `https://auth.faizal.uk/?next=${encodeURIComponent('https://faizal.uk/admin')}`;
+      window.location.href = `https://auth.faizal.uk/?next=${encodeURIComponent('https://admin.faizal.uk/')}`;
       return;
     }
 
