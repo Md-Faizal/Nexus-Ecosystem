@@ -154,6 +154,7 @@ export default function App() {
   const [profile, setProfile] = useState<AuthProfile | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [signedOut, setSignedOut] = useState(false);
+  const [dashExiting, setDashExiting] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const profileRef = useRef<HTMLDivElement>(null);
 
@@ -350,12 +351,16 @@ export default function App() {
   };
 
   const handleLogout = () => {
+    setProfileOpen(false);
+    setDashExiting(true);
     try {
       localStorage.removeItem('nexus_auth_token');
     } catch {
       // ignore
     }
-    window.location.href = `https://faizal.uk/api/auth/sso-logout?next=${encodeURIComponent('https://docs.faizal.uk/')}`;
+    window.setTimeout(() => {
+      window.location.href = `https://faizal.uk/api/auth/sso-logout?next=${encodeURIComponent('https://docs.faizal.uk/')}`;
+    }, 520);
   };
 
   const q = query.trim().toLowerCase();
@@ -566,7 +571,7 @@ export default function App() {
   }
 
   return (
-    <div className="relative min-h-screen flex flex-col pt-20 pb-28">
+    <div className={`relative min-h-screen flex flex-col pt-20 pb-28 ${dashExiting ? 'animate-dashboard-exit' : 'animate-dashboard-enter'}`}>
       <DynamicHalftoneBackground />
       {/* Floating Glass Header Dock */}
       <div className="fixed top-4 left-1/2 z-40 -translate-x-1/2 w-[calc(100%-24px)] max-w-4xl">

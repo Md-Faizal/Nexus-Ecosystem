@@ -70,6 +70,7 @@ function AuthHostApp() {
   const nextUrl = resolveSafeNext();
   const productName = resolveProductName(nextUrl);
   const [checked, setChecked] = useState(false);
+  const [exiting, setExiting] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -93,6 +94,7 @@ function AuthHostApp() {
   }, [nextUrl]);
 
   const handleSuccess = async (token) => {
+    setExiting(true);
     if (token) {
       try {
         localStorage.setItem('nexus_auth_token', token);
@@ -110,20 +112,22 @@ function AuthHostApp() {
         // ignore
       }
     }
-    window.location.replace(nextUrl);
+    window.setTimeout(() => window.location.replace(nextUrl), 380);
   };
 
   return (
     <div className="relative min-h-screen" style={{ backgroundColor: 'var(--nexus-bg)', color: 'var(--nexus-text)' }}>
       <DynamicHalftoneBackground />
       {checked && (
-        <NexusAuthModal
-          isOpen
-          fullPage
-          productName={productName}
-          onClose={() => window.location.assign(nextUrl)}
-          onSuccess={handleSuccess}
-        />
+        <div className={exiting ? 'animate-login-exit' : 'animate-login-enter'}>
+          <NexusAuthModal
+            isOpen
+            fullPage
+            productName={productName}
+            onClose={() => window.location.assign(nextUrl)}
+            onSuccess={handleSuccess}
+          />
+        </div>
       )}
     </div>
   );

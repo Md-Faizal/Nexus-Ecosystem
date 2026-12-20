@@ -267,9 +267,88 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   .page-in,
-  .content-in {
+  .content-in,
+  .animate-dashboard-enter,
+  .animate-dashboard-exit,
+  .animate-login-enter,
+  .animate-login-exit {
     animation: none;
   }
+}
+
+/* ─── ZENTRA LOGIN / LOGOUT MORPH TRANSITIONS (shared across all Nexus sites) ─── */
+@keyframes dashboard-enter {
+  0% {
+    opacity: 0;
+    transform: translateY(-24px) scale(0.985);
+    filter: blur(10px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0px);
+  }
+}
+
+@keyframes dashboard-exit {
+  0% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0px);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-26px) scale(0.98);
+    filter: blur(12px);
+  }
+}
+
+@keyframes login-enter {
+  0% {
+    opacity: 0;
+    transform: translateY(-24px) scale(0.985);
+    filter: blur(10px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0px);
+  }
+}
+
+@keyframes login-section-exit {
+  0% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0px);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-24px) scale(0.98);
+    filter: blur(10px);
+  }
+}
+
+.animate-dashboard-enter {
+  animation: dashboard-enter 0.75s cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity, filter;
+}
+
+.animate-dashboard-exit {
+  animation: dashboard-exit 0.65s cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity, filter;
+  pointer-events: none;
+}
+
+.animate-login-enter {
+  animation: login-enter 0.7s cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity, filter;
+}
+
+.animate-login-exit {
+  animation: login-section-exit 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity, filter;
+  pointer-events: none;
 }
 
 ::selection {

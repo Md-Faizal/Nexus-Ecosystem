@@ -73,6 +73,7 @@ export default function AccountCenter() {
   const [signedOut, setSignedOut] = useState(false);
   const [busyAction, setBusyAction] = useState('');
   const [notice, setNotice] = useState(null);
+  const [dashExiting, setDashExiting] = useState(false);
 
   // Basic / Advanced toggle (matches docs portal)
   const [advanced, setAdvanced] = useState(() => {
@@ -435,13 +436,17 @@ export default function AccountCenter() {
   const handleLogout = async () => {
     setBusyAction('sign-out');
     setProfileOpen(false);
+    setDashExiting(true);
     try {
       await nexusAuth.logout();
+    } catch {
+      // ignore
+    }
+    window.setTimeout(() => {
       setUser(null);
       setSignedOut(true);
-    } finally {
       setBusyAction('');
-    }
+    }, 520);
   };
 
   const initials = (user?.full_name || user?.email || 'MF')
@@ -466,7 +471,7 @@ export default function AccountCenter() {
   }
 
   return (
-    <div className="nexus-account-root relative min-h-screen flex flex-col pt-20 pb-28">
+    <div className={`nexus-account-root relative min-h-screen flex flex-col pt-20 pb-28 ${dashExiting ? 'animate-dashboard-exit' : 'animate-dashboard-enter'}`}>
       <DynamicHalftoneBackground />
 
       {/* Floating Glass Header Dock (copied from docs portal) */}

@@ -49,6 +49,13 @@ export default function AdminApp({ user, onLogout }) {
   const [refreshing, setRefreshing] = useState(false);
   const [busyAction, setBusyAction] = useState('');
   const [notice, setNotice] = useState(null);
+  const [dashExiting, setDashExiting] = useState(false);
+
+  const handleAnimatedLogout = () => {
+    setProfileOpen(false);
+    setDashExiting(true);
+    window.setTimeout(() => onLogout(), 520);
+  };
 
   // Live API state (zero hardcoded node names, IPs, ports, or services)
   const [quorum, setQuorum] = useState(null);
@@ -313,7 +320,7 @@ export default function AdminApp({ user, onLogout }) {
     .toUpperCase();
 
   return (
-    <div className="nexus-admin-root relative min-h-screen flex flex-col pt-20 pb-28">
+    <div className={`nexus-admin-root relative min-h-screen flex flex-col pt-20 pb-28 ${dashExiting ? 'animate-dashboard-exit' : 'animate-dashboard-enter'}`}>
       <DynamicHalftoneBackground />
 
       {/* Floating Glass Header Dock (exact match to Docs & Account) */}
@@ -499,7 +506,7 @@ export default function AdminApp({ user, onLogout }) {
                 <div className="pt-1 border-t border-white/[0.08]">
                   <button
                     type="button"
-                    onClick={onLogout}
+                    onClick={handleAnimatedLogout}
                     className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs text-rose-300 hover:bg-rose-500/10 cursor-pointer"
                   >
                     <LogOut className="w-3.5 h-3.5" />
@@ -679,7 +686,7 @@ export default function AdminApp({ user, onLogout }) {
                 `Probe sent to ${to}.`
               )
             }
-            onLogout={onLogout}
+            onLogout={handleAnimatedLogout}
           />
         )}
       </main>
