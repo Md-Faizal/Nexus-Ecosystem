@@ -39,6 +39,7 @@ import {
 } from './data/catalog';
 import { AnimatedSegmentedSlider } from './components/AnimatedSegmentedSlider';
 import { BetterStackLogo, CloudflareLogo, GitHubLogo } from './components/BrandLogos';
+import { DynamicHalftoneBackground } from './components/DynamicHalftoneBackground';
 
 type Tab = 'docs' | 'sites' | 'infra' | 'links' | 'agent';
 type ThemeMode = 'system' | 'light' | 'dark';
@@ -158,6 +159,7 @@ export default function App() {
   const [searchIdx, setSearchIdx] = useState(0);
   const searchRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const preSearchTabRef = useRef<{ tab: Tab; docId: string | null } | null>(null);
 
   // Better Stack monitor IDs (shared localStorage keys with ClusterTab.jsx)
   const [monitorIds, setMonitorIds] = useState<Record<string, string>>(() => {
@@ -174,6 +176,14 @@ export default function App() {
   });
   const [editingMonitors, setEditingMonitors] = useState(false);
 
+  const restorePreSearchTab = () => {
+    if (preSearchTabRef.current) {
+      setTab(preSearchTabRef.current.tab);
+      setSelectedDocId(preSearchTabRef.current.docId);
+      preSearchTabRef.current = null;
+    }
+  };
+
   useEffect(() => {
     const onOutside = (e: MouseEvent) => {
       if (profileRef.current && !profileRef.current.contains(e.target as Node)) {
@@ -187,10 +197,13 @@ export default function App() {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         searchInputRef.current?.focus();
-        setSearchOpen(true);
       } else if (e.key === 'Escape') {
         setSearchOpen(false);
         setProfileOpen(false);
+        if (preSearchTabRef.current) {
+          setQuery('');
+          restorePreSearchTab();
+        }
       }
     };
     document.addEventListener('mousedown', onOutside);
@@ -371,9 +384,17 @@ export default function App() {
     [q]
   );
 
-  // Auto-switch to the best matching tab when the current tab has 0 matches for the search query
+  // Auto-switch to the best matching tab when the current tab has 0 matches; remember origin tab to restore on cancel
   useEffect(() => {
-    if (!q || q.length < 2) return;
+    if (!q || q.length < 2) {
+      if (!q && preSearchTabRef.current) {
+        restorePreSearchTab();
+      }
+      return;
+    }
+    if (!preSearchTabRef.current) {
+      preSearchTabRef.current = { tab, docId: selectedDocId };
+    }
     const counts: Record<Tab, number> = {
       docs: sortedDocs.length + DOC_PROJECTS.reduce((n, d) => n + (d.volumes || []).filter((v) => v.title.toLowerCase().includes(q)).length, 0),
       sites: filteredSites.length,
@@ -499,6 +520,7 @@ export default function App() {
   }, [q]);
 
   const runSearchHit = (hit: SearchHit) => {
+    preSearchTabRef.current = null;
     setSearchOpen(false);
     setQuery('');
     hit.onSelect();
@@ -514,7 +536,8 @@ export default function App() {
   const liveNodes: QuorumCandidate[] = quorum?.candidates || quorum?.nodes || [];
 
   return (
-    <div className="min-h-screen flex flex-col pt-20 pb-28">
+    <div className="relative min-h-screen flex flex-col pt-20 pb-28">
+      <DynamicHalftoneBackground />
       {/* Floating Glass Header Dock */}
       <div className="fixed top-4 left-1/2 z-40 -translate-x-1/2 w-[calc(100%-24px)] max-w-4xl">
         <header className="floating-dock rounded-full px-2.5 sm:px-3.5 py-1.5 flex items-center justify-between gap-2 sm:gap-3">
@@ -545,11 +568,14 @@ export default function App() {
             <input
               ref={searchInputRef}
               value={query}
-              onFocus={() => setSearchOpen(true)}
+              onFocus={() => {
+                if (query.trim().length > 0) setSearchOpen(true);
+              }}
               onChange={(e) => {
-                setQuery(e.target.value);
+                const next = e.target.value;
+                setQuery(next);
                 setSearchIdx(0);
-                setSearchOpen(true);
+                setSearchOpen(next.trim().length > 0);
               }}
               onKeyDown={(e) => {
                 if (e.key === 'ArrowDown') {
@@ -574,6 +600,8 @@ export default function App() {
                 onClick={() => {
                   setQuery('');
                   setSearchIdx(0);
+                  setSearchOpen(false);
+                  restorePreSearchTab();
                   searchInputRef.current?.focus();
                 }}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-white transition"
@@ -582,8 +610,8 @@ export default function App() {
               </button>
             )}
 
-            {searchOpen && (
-              <div className="absolute left-0 right-0 mt-2.5 squircle-surface p-1.5 pr-1 z-50 content-in max-h-80 overflow-y-auto docs-scroll">
+            {searchOpen && q.length > 0 && (
+              <div className="absolute left-0 right-0 mt-2.5 squircle-surface p-1.5 z-50 content-in max-h-80 overflow-y-auto no-scrollbar">
                 {searchResults.length === 0 ? (
                   <div className="px-3 py-4 text-center text-xs text-slate-500">
                     No matches for "{query}"
@@ -701,7 +729,7 @@ export default function App() {
       </div>
 
       {/* Main Content with utkal/uca Page Transition */}
-      <main key={`${tab}-${selectedDocId ?? 'list'}`} className="page-in flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-6 space-y-5">
+      <main key={`${tab}-${selectedDocId ?? 'list'}`} className="relative z-10 page-in flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-6 space-y-5">
         {/* DOCS: Uniform List -> Detail View */}
         {tab === 'docs' && !selectedDoc && (
           <section className="squircle-surface p-3 sm:p-4">

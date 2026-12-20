@@ -4,11 +4,9 @@
 
 :root {
   color-scheme: light;
-  --nexus-bg: #f4f6f8;
-  --nexus-surface: #ffffff;
-  --nexus-border: rgba(15, 23, 42, 0.09);
-  --nexus-dock-bg: rgba(255, 255, 255, 0.78);
-  --nexus-dock-border: rgba(15, 23, 42, 0.11);
+  --nexus-bg: #f3f5f8;
+  --nexus-surface: rgba(255, 255, 255, 0.88);
+  --nexus-border: rgba(15, 23, 42, 0.1);
   --nexus-lime: #89ff00;
   --nexus-text: #0f172a;
   --nexus-text-muted: #64748b;
@@ -16,11 +14,9 @@
 
 .dark {
   color-scheme: dark;
-  --nexus-bg: #06080b;
-  --nexus-surface: #0c1016;
-  --nexus-border: rgba(255, 255, 255, 0.085);
-  --nexus-dock-bg: rgba(12, 16, 22, 0.78);
-  --nexus-dock-border: rgba(255, 255, 255, 0.11);
+  --nexus-bg: #05070a;
+  --nexus-surface: rgba(14, 17, 23, 0.82);
+  --nexus-border: rgba(255, 255, 255, 0.09);
   --nexus-text: #f4f7fb;
   --nexus-text-muted: #94a3b8;
 }
@@ -29,43 +25,8 @@ body {
   font-family: "Inter", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   background-color: var(--nexus-bg);
   color: var(--nexus-text);
-  position: relative;
   min-height: 100vh;
   transition: background-color 0.25s ease, color 0.2s ease;
-}
-
-/* Adaptive halftone-dot circle pattern (matching user light/dark reference, subtle opacity) */
-body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background-image:
-    radial-gradient(ellipse 75% 45% at 50% -15%, rgba(137, 255, 0, 0.11), transparent),
-    radial-gradient(circle, rgba(15, 23, 42, 0.085) 1.35px, transparent 1.5px),
-    radial-gradient(circle, rgba(15, 23, 42, 0.045) 0.9px, transparent 1.1px);
-  background-size: 100% 100%, 26px 26px, 26px 26px;
-  background-position: 0 0, 0 0, 13px 13px;
-  mask-image:
-    radial-gradient(circle at 18% 22%, #000 0%, #000 18%, transparent 32%),
-    radial-gradient(circle at 72% 18%, #000 0%, #000 16%, transparent 30%),
-    radial-gradient(circle at 46% 52%, #000 0%, #000 20%, transparent 35%),
-    radial-gradient(circle at 86% 68%, #000 0%, #000 18%, transparent 33%),
-    radial-gradient(circle at 22% 82%, #000 0%, #000 17%, transparent 31%);
-  -webkit-mask-image:
-    radial-gradient(circle at 18% 22%, #000 0%, #000 18%, transparent 32%),
-    radial-gradient(circle at 72% 18%, #000 0%, #000 16%, transparent 30%),
-    radial-gradient(circle at 46% 52%, #000 0%, #000 20%, transparent 35%),
-    radial-gradient(circle at 86% 68%, #000 0%, #000 18%, transparent 33%),
-    radial-gradient(circle at 22% 82%, #000 0%, #000 17%, transparent 31%);
-}
-
-.dark body::before {
-  background-image:
-    radial-gradient(ellipse 75% 45% at 50% -15%, rgba(137, 255, 0, 0.09), transparent),
-    radial-gradient(circle, rgba(255, 255, 255, 0.14) 1.35px, transparent 1.5px),
-    radial-gradient(circle, rgba(255, 255, 255, 0.07) 0.9px, transparent 1.1px);
 }
 
 .font-mono-code {
@@ -74,55 +35,76 @@ body::before {
 
 .squircle-surface {
   background-color: var(--nexus-surface);
+  backdrop-filter: blur(18px) saturate(145%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
   border: 1px solid var(--nexus-border);
   border-radius: 22px;
-  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04), 0 14px 34px -16px rgba(15, 23, 42, 0.08);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.6),
+    0 2px 6px rgba(15, 23, 42, 0.04),
+    0 14px 34px -16px rgba(15, 23, 42, 0.09);
   transition: background-color 0.2s ease, border-color 0.2s ease;
 }
 
 .dark .squircle-surface {
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35), 0 18px 42px -18px rgba(0, 0, 0, 0.7);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.35),
+    0 2px 6px rgba(0, 0, 0, 0.4),
+    0 18px 42px -18px rgba(0, 0, 0, 0.78);
 }
 
+/* Frosted liquid-glass beveled docks with subtle angular specular highlight */
 .floating-dock {
-  background: var(--nexus-dock-bg);
-  backdrop-filter: blur(22px) saturate(165%);
-  -webkit-backdrop-filter: blur(22px) saturate(165%);
-  border: 1px solid var(--nexus-dock-border);
-  box-shadow: 0 12px 32px -10px rgba(15, 23, 42, 0.16);
+  background:
+    linear-gradient(
+      140deg,
+      rgba(255, 255, 255, 0.9) 0%,
+      rgba(244, 247, 251, 0.78) 52%,
+      rgba(255, 255, 255, 0.86) 100%
+    );
+  backdrop-filter: blur(30px) saturate(185%);
+  -webkit-backdrop-filter: blur(30px) saturate(185%);
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  box-shadow:
+    /* raised bevel angular rim */
+    inset 1px 1px 0 rgba(255, 255, 255, 0.95),
+    inset -1px -1px 0 rgba(15, 23, 42, 0.08),
+    inset 0 8px 18px -12px rgba(255, 255, 255, 0.85),
+    /* grounding drop shadow */
+    0 1px 2px rgba(15, 23, 42, 0.08),
+    0 16px 38px -10px rgba(15, 23, 42, 0.22);
 }
 
 .dark .floating-dock {
+  background:
+    linear-gradient(
+      140deg,
+      rgba(44, 48, 56, 0.82) 0%,
+      rgba(24, 27, 34, 0.8) 48%,
+      rgba(34, 38, 46, 0.84) 100%
+    );
+  border: 1px solid rgba(255, 255, 255, 0.16);
   box-shadow:
-    0 12px 36px -8px rgba(0, 0, 0, 0.75),
-    0 0 0 1px rgba(137, 255, 0, 0.06) inset;
+    /* subtle angular liquid-glass bevel matching reference */
+    inset 1px 1px 0 rgba(255, 255, 255, 0.26),
+    inset -1px -1px 0 rgba(255, 255, 255, 0.07),
+    inset 0 10px 22px -14px rgba(255, 255, 255, 0.18),
+    inset 0 -8px 16px -12px rgba(0, 0, 0, 0.55),
+    /* deep lifted shadow */
+    0 2px 6px rgba(0, 0, 0, 0.55),
+    0 18px 44px -10px rgba(0, 0, 0, 0.85);
 }
 
-/* Light mode text/surface harmonization for Tailwind slate/white utilities inside dark-first cards */
-:root:not(.dark) .text-white {
-  color: #0f172a;
-}
-:root:not(.dark) .text-slate-100 {
-  color: #0f172a;
-}
-:root:not(.dark) .text-slate-200 {
-  color: #1e293b;
-}
-:root:not(.dark) .text-slate-300 {
-  color: #334155;
-}
-:root:not(.dark) .text-slate-400 {
-  color: #475569;
-}
-:root:not(.dark) .text-slate-500 {
-  color: #64748b;
-}
-:root:not(.dark) .text-slate-600 {
-  color: #94a3b8;
-}
-:root:not(.dark) .text-\[\#89ff00\] {
-  color: #3f7d00;
-}
+/* Light mode text/surface harmonization */
+:root:not(.dark) .text-white { color: #0f172a; }
+:root:not(.dark) .text-slate-100 { color: #0f172a; }
+:root:not(.dark) .text-slate-200 { color: #1e293b; }
+:root:not(.dark) .text-slate-300 { color: #334155; }
+:root:not(.dark) .text-slate-400 { color: #475569; }
+:root:not(.dark) .text-slate-500 { color: #64748b; }
+:root:not(.dark) .text-slate-600 { color: #94a3b8; }
+:root:not(.dark) .text-\[\#89ff00\] { color: #3f7d00; }
 :root:not(.dark) .border-white\/\[0\.06\],
 :root:not(.dark) .border-white\/\[0\.07\],
 :root:not(.dark) .border-white\/\[0\.08\],
@@ -151,14 +133,17 @@ body::before {
 :root:not(.dark) .hover\:bg-white\/\[0\.1\]:hover {
   background-color: rgba(15, 23, 42, 0.07);
 }
-:root:not(.dark) .bg-slate-900 {
-  background-color: #f8fafc;
+:root:not(.dark) .bg-slate-900 { background-color: #f8fafc; }
+:root:not(.dark) .text-rose-300 { color: #be123c; }
+:root:not(.dark) .text-sky-300 { color: #0369a1; }
+
+/* Hide visible scrollbar while keeping scroll active */
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
 }
-:root:not(.dark) .text-rose-300 {
-  color: #be123c;
-}
-:root:not(.dark) .text-sky-300 {
-  color: #0369a1;
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 .page-in {
@@ -192,36 +177,4 @@ body::before {
 }
 .dark ::selection {
   color: #e9ffcf;
-}
-
-/* Rounded scrollbar for search dropdown and overflow panels */
-.docs-scroll {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(100, 116, 139, 0.45) transparent;
-}
-.dark .docs-scroll {
-  scrollbar-color: rgba(137, 255, 0, 0.28) transparent;
-}
-.docs-scroll::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-.docs-scroll::-webkit-scrollbar-track {
-  background: transparent;
-  margin: 8px 0;
-}
-.docs-scroll::-webkit-scrollbar-thumb {
-  background-color: rgba(100, 116, 139, 0.4);
-  border-radius: 999px;
-  border: 2px solid transparent;
-  background-clip: padding-box;
-}
-.dark .docs-scroll::-webkit-scrollbar-thumb {
-  background-color: rgba(137, 255, 0, 0.28);
-}
-.docs-scroll::-webkit-scrollbar-thumb:hover {
-  background-color: rgba(100, 116, 139, 0.65);
-}
-.dark .docs-scroll::-webkit-scrollbar-thumb:hover {
-  background-color: rgba(137, 255, 0, 0.5);
 }
