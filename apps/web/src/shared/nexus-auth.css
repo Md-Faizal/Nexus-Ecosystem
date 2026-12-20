@@ -176,6 +176,20 @@
   color: #334155;
 }
 
+:root:not(.dark) .nexus-auth-form .text-white {
+  color: #0f172a;
+}
+
+:root:not(.dark) .nexus-auth-form .text-neutral-400,
+:root:not(.dark) .nexus-auth-form .text-neutral-500 {
+  color: #475569;
+}
+
+:root:not(.dark) .nexus-auth-form .hover\:text-white:hover,
+:root:not(.dark) .nexus-auth-form .hover\:text-white:focus {
+  color: #0f172a;
+}
+
 :root:not(.dark) .nexus-auth-social-btn {
   background: #ffffff;
   border-color: rgba(15, 23, 42, 0.14);
