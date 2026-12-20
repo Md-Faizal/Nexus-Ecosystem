@@ -88,10 +88,8 @@ server {
         add_header X-Content-Type-Options "nosniff" always;
     }
 
-    # React Docs Hub SPA (published by Nexus-Ecosystem apps/docs-portal)
+    # React Docs Hub SPA shell (auth checked in-app via /api/auth/me; /macos/, /pdf/, and /api/ stay server-gated)
     location / {
-        auth_request /_nexus_auth;
-        error_page 401 403 = @nexus_login;
         try_files $uri $uri/ /index.html;
     }
 
