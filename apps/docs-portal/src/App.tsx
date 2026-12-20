@@ -40,6 +40,7 @@ import {
 import { AnimatedSegmentedSlider } from './components/AnimatedSegmentedSlider';
 import { BetterStackLogo, CloudflareLogo, GitHubLogo } from './components/BrandLogos';
 import { DynamicHalftoneBackground } from './components/DynamicHalftoneBackground';
+import { NexusAuthGate } from './components/NexusAuthGate';
 
 type Tab = 'docs' | 'sites' | 'infra' | 'links' | 'agent';
 type ThemeMode = 'system' | 'light' | 'dark';
@@ -48,6 +49,7 @@ type PingState = { status: 'idle' | 'pinging' | 'up' | 'error'; ms?: number };
 interface AuthProfile {
   name?: string;
   email?: string;
+  avatarUrl?: string;
 }
 
 interface QuorumCandidate {
@@ -149,8 +151,9 @@ export default function App() {
   const [quorumLoading, setQuorumLoading] = useState(false);
   const [quorumError, setQuorumError] = useState<string | null>(null);
 
-  // Profile menu
+  // Profile menu & auth gate
   const [profile, setProfile] = useState<AuthProfile | null>(null);
+  const [signedOut, setSignedOut] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const profileRef = useRef<HTMLDivElement>(null);
 
@@ -214,41 +217,40 @@ export default function App() {
     };
   }, []);
 
-  useEffect(() => {
-    let active = true;
-    fetch('/api/auth/me', { credentials: 'include' })
+  const loadProfile = () => {
+    const token = localStorage.getItem('nexus_auth_token');
+    fetch('/api/auth/me', {
+      credentials: 'include',
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    })
       .then((r) => {
-        if (!active) return null;
         if (r.status === 401 || r.status === 403) {
-          const bounced = sessionStorage.getItem('nexus_docs_auth_bounce');
-          if (!bounced) {
-            sessionStorage.setItem('nexus_docs_auth_bounce', '1');
-            window.location.replace(
-              `https://faizal.uk/api/auth/sso-login?next=${encodeURIComponent(window.location.href)}`
-            );
-          }
+          setSignedOut(true);
+          setProfile(null);
           return null;
         }
         if (r.ok) {
-          sessionStorage.removeItem('nexus_docs_auth_bounce');
+          setSignedOut(false);
           return r.json();
         }
         return null;
       })
       .then((data) => {
-        if (!active || !data) return;
+        if (!data) return;
         const u = data.user || data.data || data;
         if (u && (u.email || u.username || u.name)) {
           setProfile({
             name: u.name || u.full_name || u.display_name || u.username || 'Admin',
             email: u.email,
+            avatarUrl: u.avatar_url || u.avatarUrl || undefined,
           });
         }
       })
       .catch(() => {});
-    return () => {
-      active = false;
-    };
+  };
+
+  useEffect(() => {
+    loadProfile();
   }, []);
 
   const fetchQuorum = async () => {
@@ -535,6 +537,10 @@ export default function App() {
 
   const liveNodes: QuorumCandidate[] = quorum?.candidates || quorum?.nodes || [];
 
+  if (signedOut) {
+    return <NexusAuthGate productName="Nexus Docs Hub" onSuccess={loadProfile} />;
+  }
+
   return (
     <div className="relative min-h-screen flex flex-col pt-20 pb-28">
       <DynamicHalftoneBackground />
@@ -653,8 +659,12 @@ export default function App() {
               onClick={() => setProfileOpen((v) => !v)}
               className="liquid-glass-pill flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full"
             >
-              <span className="h-6 w-6 rounded-full bg-[#89ff00]/15 border border-[#89ff00]/35 flex items-center justify-center text-[10px] font-mono-code font-bold text-[#89ff00]">
-                {initials}
+              <span className="h-6 w-6 rounded-full bg-[#89ff00]/15 border border-[#89ff00]/35 flex items-center justify-center text-[10px] font-mono-code font-bold text-[#89ff00] overflow-hidden shrink-0">
+                {profile?.avatarUrl ? (
+                  <img src={profile.avatarUrl} alt="" className="w-full h-full object-cover" />
+                ) : (
+                  initials
+                )}
               </span>
               <span className="hidden sm:inline text-xs font-medium text-slate-200 max-w-[110px] truncate">
                 {profile?.name || 'Account'}

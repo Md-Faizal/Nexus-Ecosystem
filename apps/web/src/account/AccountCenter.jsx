@@ -481,7 +481,7 @@ export default function AccountCenter() {
             <img
               src={monogramComplete}
               alt="FZ"
-              className="h-5 w-auto shrink-0 drop-shadow-[0_0_12px_rgba(137,255,0,0.28)]"
+              className="h-6 w-auto shrink-0 drop-shadow-[0_0_12px_rgba(137,255,0,0.28)]"
             />
             <span className="hidden sm:flex items-center gap-2 min-w-0">
               <span className="text-sm font-semibold text-white truncate">Account</span>
