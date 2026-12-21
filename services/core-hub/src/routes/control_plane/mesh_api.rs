@@ -30,6 +30,7 @@ pub struct NodeInfo {
     pub os_version: String,
     pub arch: String,
     pub agent_version: String,
+    pub source: String,
     pub status: String, // "online" | "offline"
     pub last_seen_secs: u64,
     pub features: HashMap<String, bool>,
@@ -184,6 +185,11 @@ async fn handle_node_connection(socket: WebSocket, state: SharedState, authentic
                             let arch = payload.get("arch").and_then(|v| v.as_str()).unwrap_or("unknown").to_string();
                             let agent_ver = payload.get("agent_version").and_then(|v| v.as_str()).unwrap_or("0.1.0").to_string();
                             let features: HashMap<String, bool> = serde_json::from_value(payload.get("features").cloned().unwrap_or(serde_json::json!({}))).unwrap_or_default();
+                            let source = if features.get("mobile") == Some(&true) || os.eq_ignore_ascii_case("android") {
+                                "android"
+                            } else {
+                                "agent"
+                            };
 
                             info!("Fleet Node Connected: {} ({}, {})", node_id, hostname, os);
 
@@ -217,17 +223,18 @@ async fn handle_node_connection(socket: WebSocket, state: SharedState, authentic
                             tokio::spawn(async move {
                                 let conn = db.lock().await;
                                 let _ = conn.execute(
-                                    r#"INSERT INTO fleet_nodes_history (node_id, hostname, os, os_version, arch, agent_version, status, last_seen)
-                                       VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'online', CURRENT_TIMESTAMP)
+                                    r#"INSERT INTO fleet_nodes_history (node_id, hostname, os, os_version, arch, agent_version, source, status, last_seen)
+                                       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'online', CURRENT_TIMESTAMP)
                                        ON CONFLICT(node_id) DO UPDATE SET
                                            hostname = excluded.hostname,
                                            os = excluded.os,
                                            os_version = excluded.os_version,
                                            arch = excluded.arch,
                                            agent_version = excluded.agent_version,
+                                           source = excluded.source,
                                            status = 'online',
                                            last_seen = CURRENT_TIMESTAMP"#,
-                                    rusqlite::params![nid_db, host_db, os_db, os_ver_db, arch_db, agent_ver_db],
+                                    rusqlite::params![nid_db, host_db, os_db, os_ver_db, arch_db, agent_ver_db, source],
                                 );
                             });
 
@@ -241,6 +248,7 @@ async fn handle_node_connection(socket: WebSocket, state: SharedState, authentic
                                     os_version: os_ver,
                                     arch,
                                     agent_version: agent_ver,
+                                    source: source.into(),
                                     status: "online".into(),
                                     last_seen_secs: 0,
                                     features,
@@ -491,7 +499,7 @@ pub async fn list_nodes(State(state): State<SharedState>) -> Json<Vec<NodeInfo>>
 
     // 1. Fetch persisted node history from SQLite
     let conn = state.db.lock().await;
-    if let Ok(mut stmt) = conn.prepare("SELECT node_id, hostname, os, os_version, arch, agent_version, status, last_seen, last_telemetry, last_models FROM fleet_nodes_history") {
+    if let Ok(mut stmt) = conn.prepare("SELECT node_id, hostname, os, os_version, arch, agent_version, status, last_seen, last_telemetry, last_models, source FROM fleet_nodes_history") {
         if let Ok(rows) = stmt.query_map([], |row| {
             let nid: String = row.get(0)?;
             let host: String = row.get(1)?;
@@ -503,6 +511,7 @@ pub async fn list_nodes(State(state): State<SharedState>) -> Json<Vec<NodeInfo>>
             let _last_seen_str: String = row.get(7)?;
             let last_tel_str: Option<String> = row.get(8)?;
             let last_models_str: Option<String> = row.get(9)?;
+            let source: String = row.get(10)?;
 
             let telemetry: Option<serde_json::Value> = last_tel_str.and_then(|s| serde_json::from_str(&s).ok());
             let models: Vec<String> = last_models_str.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
@@ -514,6 +523,7 @@ pub async fn list_nodes(State(state): State<SharedState>) -> Json<Vec<NodeInfo>>
                 os_version: os_ver,
                 arch,
                 agent_version: agent_ver,
+                source,
                 status: "offline".into(),
                 last_seen_secs: 999999,
                 features: HashMap::new(),
@@ -536,6 +546,11 @@ pub async fn list_nodes(State(state): State<SharedState>) -> Json<Vec<NodeInfo>>
         if let Some(sess) = sessions.get(&id) {
             node.status = "online".into();
             node.last_seen_secs = sess.last_seen.elapsed().as_secs();
+            node.source = if sess.features.get("mobile") == Some(&true) || sess.os.eq_ignore_ascii_case("android") {
+                "android".into()
+            } else {
+                "agent".into()
+            };
             node.features = sess.features.clone();
             node.models = sess.models.clone();
             node.telemetry = sess.latest_telemetry.clone();
@@ -546,56 +561,93 @@ pub async fn list_nodes(State(state): State<SharedState>) -> Json<Vec<NodeInfo>>
         node_map.insert(id, node);
     }
 
+    let backend_id = state.config.node_name.trim().to_string();
+    if !backend_id.is_empty() && !node_map.contains_key(&backend_id) {
+        let mut sys = sysinfo::System::new();
+        sys.refresh_cpu_all();
+        sys.refresh_memory();
+        let total_bytes = sys.total_memory();
+        let used_bytes = sys.used_memory();
+        let used_pct = if total_bytes > 0 {
+            used_bytes as f32 / total_bytes as f32 * 100.0
+        } else {
+            0.0
+        };
+        let backend_hostname = sysinfo::System::host_name().unwrap_or_else(|| backend_id.clone());
+        let cpu_model = sys.cpus().first().map(|cpu| cpu.brand().to_string()).unwrap_or_default();
+        node_map.insert(
+            backend_id.clone(),
+            NodeInfo {
+                node_id: backend_id.clone(),
+                hostname: backend_hostname.clone(),
+                os: sysinfo::System::name().unwrap_or_else(|| "Unknown".into()),
+                os_version: sysinfo::System::os_version().unwrap_or_default(),
+                arch: std::env::consts::ARCH.into(),
+                agent_version: env!("CARGO_PKG_VERSION").into(),
+                source: "backend".into(),
+                status: "online".into(),
+                last_seen_secs: 0,
+                features: HashMap::from([("backend".into(), true)]),
+                models: Vec::new(),
+                telemetry: Some(serde_json::json!({
+                    "hostname": backend_hostname,
+                    "os_label": format!(
+                        "{} {}",
+                        sysinfo::System::name().unwrap_or_else(|| "Unknown".into()),
+                        sysinfo::System::os_version().unwrap_or_default()
+                    ),
+                    "uptime_secs": sysinfo::System::uptime(),
+                    "cpu": {
+                        "model": cpu_model,
+                        "logical_cores": sys.cpus().len(),
+                        "usage_pct": sys.global_cpu_usage()
+                    },
+                    "memory": {
+                        "total_bytes": total_bytes,
+                        "used_bytes": used_bytes,
+                        "used_pct": used_pct
+                    }
+                })),
+                fitness: None,
+                authenticated: false,
+            },
+        );
+    }
+
     let mut result: Vec<NodeInfo> = node_map.into_values().collect();
 
-    // 3. Attach Dynamic Fitness Percentage Score to each node
+    // Only calculate fitness when the node has real, current resource telemetry.
     for node in &mut result {
-        let is_cloud = {
-            let h = node.hostname.to_lowercase();
-            let os = node.os.to_lowercase();
-            h.contains("mac") || h.contains("cos") || h.contains("pro") || h.contains("oracle") || h.contains("gcp") || (os.contains("linux") && !h.contains("potato"))
-        };
+        node.fitness = if node.status == "online" {
+            node.telemetry.as_ref().and_then(|telemetry| {
+                let cpu_usage = telemetry
+                    .get("cpu")
+                    .and_then(|cpu| cpu.get("usage_pct"))
+                    .and_then(|value| value.as_f64())? as f32;
+                let memory = telemetry.get("memory")?;
+                let total_bytes = memory.get("total_bytes").and_then(|value| value.as_u64())?;
+                let used_bytes = memory.get("used_bytes").and_then(|value| value.as_u64())?;
+                if total_bytes == 0 {
+                    return None;
+                }
 
-        let (cpu_usage, free_ram_pct) = if let Some(ref tel) = node.telemetry {
-            let cpu = tel.get("cpu").and_then(|c| c.get("usage_pct")).and_then(|v| v.as_f64()).unwrap_or(15.0) as f32;
-            let mem = tel.get("memory");
-            let free_pct = if let Some(m) = mem {
-                let total = m.get("total_mb").and_then(|v| v.as_f64()).unwrap_or(8000.0) as f32;
-                let used = m.get("used_mb").and_then(|v| v.as_f64()).unwrap_or(4000.0) as f32;
-                if total > 0.0 { ((total - used) / total * 100.0).clamp(0.0, 100.0) } else { 50.0 }
-            } else {
-                50.0
-            };
-            (cpu, free_pct)
+                let ram_headroom_pct =
+                    (100.0 - used_bytes as f32 / total_bytes as f32 * 100.0).clamp(0.0, 100.0);
+                let cpu_headroom_pct = (100.0 - cpu_usage).clamp(0.0, 100.0);
+                let fitness_pct = (0.55 * ram_headroom_pct + 0.45 * cpu_headroom_pct)
+                    .clamp(0.0, 100.0);
+                Some(serde_json::json!({
+                    "fitness_pct": (fitness_pct * 10.0).round() / 10.0,
+                    "tier": node.source,
+                    "ram_headroom_pct": (ram_headroom_pct * 10.0).round() / 10.0,
+                    "cpu_headroom_pct": (cpu_headroom_pct * 10.0).round() / 10.0,
+                    "role_label": format!("{} node", node.source),
+                    "metrics_available": true
+                }))
+            })
         } else {
-            (10.0, 60.0)
+            None
         };
-
-        let cpu_headroom_pct = (100.0 - cpu_usage).clamp(0.0, 100.0);
-        let network_health = if node.status == "online" { 100.0 } else { 0.0 };
-        let resource_score = 0.40 * free_ram_pct + 0.35 * cpu_headroom_pct + 0.25 * network_health;
-        let tier_factor = if is_cloud { 1.0 } else { 0.70 };
-        let fitness_pct = (resource_score * tier_factor).clamp(0.0, 100.0);
-
-        let role_label = if node.status != "online" {
-            "○ Offline Node"
-        } else if is_cloud && fitness_pct >= 85.0 {
-            "👑 Active Cloud Coordinator"
-        } else if is_cloud {
-            "⚡ Warm Quorum Standby"
-        } else {
-            "🛡️ Edge Worker Standby"
-        };
-
-        node.fitness = Some(serde_json::json!({
-            "fitness_pct": (fitness_pct * 10.0).round() / 10.0,
-            "tier": if is_cloud { "cloud" } else { "edge" },
-            "is_cloud": is_cloud,
-            "ram_headroom_pct": (free_ram_pct * 10.0).round() / 10.0,
-            "cpu_headroom_pct": (cpu_headroom_pct * 10.0).round() / 10.0,
-            "role_label": role_label,
-            "services_healthy": node.status == "online"
-        }));
     }
 
     // Sort: online first, then by highest fitness percentage score
@@ -606,6 +658,224 @@ pub async fn list_nodes(State(state): State<SharedState>) -> Json<Vec<NodeInfo>>
     });
 
     Json(result)
+}
+
+#[derive(Deserialize)]
+pub struct RegisterManualNodePayload {
+    pub node_id: String,
+    pub hostname: String,
+    pub os: String,
+    #[serde(default)]
+    pub os_version: String,
+    #[serde(default)]
+    pub arch: String,
+}
+
+#[derive(Deserialize)]
+pub struct UpdateNodeMetadataPayload {
+    pub hostname: String,
+    pub os: String,
+    #[serde(default)]
+    pub os_version: String,
+    #[serde(default)]
+    pub arch: String,
+}
+
+fn validate_node_metadata(hostname: &str, os: &str, os_version: &str, arch: &str) -> Result<(), &'static str> {
+    if hostname.trim().is_empty() || hostname.len() > 255 {
+        return Err("Hostname is required and must be at most 255 characters.");
+    }
+    if os.trim().is_empty() || os.len() > 64 {
+        return Err("Operating system is required and must be at most 64 characters.");
+    }
+    if os_version.len() > 128 || arch.len() > 64 {
+        return Err("OS version or architecture is too long.");
+    }
+    Ok(())
+}
+
+fn valid_node_id(node_id: &str) -> bool {
+    !node_id.trim().is_empty()
+        && node_id.len() <= 128
+        && node_id
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || "-_.:".contains(ch))
+}
+
+pub async fn register_manual_node(
+    State(state): State<SharedState>,
+    Json(payload): Json<RegisterManualNodePayload>,
+) -> impl IntoResponse {
+    let node_id = payload.node_id.trim();
+    if !valid_node_id(node_id) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"success": false, "error": "Node ID may contain only letters, numbers, '.', '_', ':' or '-' (max 128 characters)."})),
+        )
+            .into_response();
+    }
+    if node_id == state.config.node_name.trim() {
+        return (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({"success": false, "error": "The serving backend is registered automatically and cannot be added manually."})),
+        )
+            .into_response();
+    }
+    if let Err(message) = validate_node_metadata(&payload.hostname, &payload.os, &payload.os_version, &payload.arch) {
+        return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"success": false, "error": message}))).into_response();
+    }
+
+    let sessions = state.fleet.sessions.read().await;
+    if sessions.contains_key(node_id) {
+        return (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({"success": false, "error": "This node is already connected and was discovered automatically."})),
+        )
+            .into_response();
+    }
+
+    let conn = state.db.lock().await;
+    let inserted = match conn.execute(
+        "INSERT OR IGNORE INTO fleet_nodes_history (node_id, hostname, os, os_version, arch, agent_version, source, status, last_seen) VALUES (?1, ?2, ?3, ?4, ?5, '', 'manual', 'offline', CURRENT_TIMESTAMP)",
+        rusqlite::params![node_id, payload.hostname.trim(), payload.os.trim(), payload.os_version.trim(), payload.arch.trim()],
+    ) {
+        Ok(rows) => rows,
+        Err(error) => {
+            error!("Failed to register manual fleet node {}: {}", node_id, error);
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"success": false, "error": "Could not save node registration."}))).into_response();
+        }
+    };
+    if inserted == 0 {
+        return (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({"success": false, "error": "A node with this ID already exists."})),
+        )
+            .into_response();
+    }
+    drop(conn);
+
+    let node = NodeInfo {
+        node_id: node_id.into(),
+        hostname: payload.hostname.trim().into(),
+        os: payload.os.trim().into(),
+        os_version: payload.os_version.trim().into(),
+        arch: payload.arch.trim().into(),
+        agent_version: String::new(),
+        source: "manual".into(),
+        status: "offline".into(),
+        last_seen_secs: 999999,
+        features: HashMap::new(),
+        models: Vec::new(),
+        telemetry: None,
+        fitness: None,
+        authenticated: false,
+    };
+    state.fleet.known_nodes.write().await.insert(node_id.into(), node.clone());
+    (StatusCode::CREATED, Json(serde_json::json!({"success": true, "node": node}))).into_response()
+}
+
+pub async fn update_node_metadata(
+    State(state): State<SharedState>,
+    Path(node_id): Path<String>,
+    Json(payload): Json<UpdateNodeMetadataPayload>,
+) -> impl IntoResponse {
+    if node_id == state.config.node_name.trim() {
+        return (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({"success": false, "error": "The serving backend is managed automatically."})),
+        )
+            .into_response();
+    }
+    if let Err(message) = validate_node_metadata(&payload.hostname, &payload.os, &payload.os_version, &payload.arch) {
+        return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"success": false, "error": message}))).into_response();
+    }
+
+    let sessions = state.fleet.sessions.read().await;
+    if sessions.contains_key(&node_id) {
+        return (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({"success": false, "error": "Disconnect the node before editing its reported identity."})),
+        )
+            .into_response();
+    }
+    let conn = state.db.lock().await;
+    let updated = match conn.execute(
+        "UPDATE fleet_nodes_history SET hostname = ?1, os = ?2, os_version = ?3, arch = ?4 WHERE node_id = ?5 AND source != 'backend'",
+        rusqlite::params![payload.hostname.trim(), payload.os.trim(), payload.os_version.trim(), payload.arch.trim(), node_id],
+    ) {
+        Ok(rows) => rows,
+        Err(error) => {
+            error!("Failed to update fleet node {}: {}", node_id, error);
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"success": false, "error": "Could not update node metadata."}))).into_response();
+        }
+    };
+    drop(conn);
+    if updated == 0 {
+        return (StatusCode::NOT_FOUND, Json(serde_json::json!({"success": false, "error": "Node not found."}))).into_response();
+    }
+
+    if let Some(node) = state.fleet.known_nodes.write().await.get_mut(&node_id) {
+        node.hostname = payload.hostname.trim().into();
+        node.os = payload.os.trim().into();
+        node.os_version = payload.os_version.trim().into();
+        node.arch = payload.arch.trim().into();
+    }
+    (StatusCode::OK, Json(serde_json::json!({"success": true, "status": "updated"}))).into_response()
+}
+
+pub async fn forget_node(
+    State(state): State<SharedState>,
+    Path(node_id): Path<String>,
+) -> impl IntoResponse {
+    if node_id == state.config.node_name.trim() {
+        return (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({"success": false, "error": "The serving backend is managed automatically."})),
+        )
+            .into_response();
+    }
+    let sessions = state.fleet.sessions.read().await;
+    if sessions.contains_key(&node_id) {
+        return (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({"success": false, "error": "Disconnect the node before forgetting it. A reconnecting authenticated agent will register again."})),
+        )
+            .into_response();
+    }
+
+    let removal: Result<bool, rusqlite::Error> = {
+        let mut conn = state.db.lock().await;
+        (|| {
+            let transaction = conn.transaction()?;
+            let deleted = transaction.execute(
+                "DELETE FROM fleet_nodes_history WHERE node_id = ?1 AND source != 'backend'",
+                [&node_id],
+            )?;
+            if deleted == 0 {
+                return Ok(false);
+            }
+            transaction.execute(
+                "DELETE FROM node_installed_apps WHERE node_id = ?1",
+                [&node_id],
+            )?;
+            transaction.commit()?;
+            Ok(true)
+        })()
+    };
+    match removal {
+        Ok(true) => {}
+        Ok(false) => {
+            return (StatusCode::NOT_FOUND, Json(serde_json::json!({"success": false, "error": "Node not found."}))).into_response();
+        }
+        Err(error) => {
+            error!("Failed to remove fleet node {}: {}", node_id, error);
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"success": false, "error": "Could not remove node."}))).into_response();
+        }
+    }
+
+    state.fleet.known_nodes.write().await.remove(&node_id);
+    state.quorum.node_scores.write().await.remove(&node_id);
+    (StatusCode::OK, Json(serde_json::json!({"success": true, "status": "forgotten"}))).into_response()
 }
 
 #[derive(Deserialize)]

@@ -3,9 +3,12 @@ import {
   Bot,
   Boxes,
   Cpu,
+  Monitor,
   Network,
   Package,
+  Pencil,
   Play,
+  Plus,
   Power,
   RefreshCw,
   Server,
@@ -28,6 +31,145 @@ const SUB_TABS = [
   { id: 'mesh', label: 'Mesh' },
 ];
 
+const OS_OPTIONS = ['Linux', 'Windows', 'macOS', 'Android'];
+
+function NodeEditorModal({ mode, node, busy, onClose, onSave }) {
+  const [form, setForm] = useState(() => ({
+    node_id: node?.node_id || '',
+    hostname: node?.hostname || '',
+    os: node?.os || '',
+    os_version: node?.os_version || '',
+    arch: node?.arch || '',
+  }));
+  const isEditing = mode === 'edit';
+
+  const submit = async (event) => {
+    event.preventDefault();
+    const saved = await onSave(form);
+    if (saved) onClose();
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      role="presentation"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !busy) onClose();
+      }}
+    >
+      <form
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="node-editor-title"
+        onSubmit={submit}
+        className="w-full max-w-xl rounded-3xl border border-white/10 bg-[#0b1014] p-5 shadow-2xl sm:p-7"
+      >
+        <div className="mb-5">
+          <div className="text-[10px] font-mono-code uppercase tracking-[0.2em] text-[#89ff00]">
+            Node registry
+          </div>
+          <h2 id="node-editor-title" className="mt-1 text-lg font-semibold text-white">
+            {isEditing ? 'Edit node details' : 'Register a node'}
+          </h2>
+          <p className="mt-1 text-xs leading-relaxed text-slate-400">
+            {isEditing
+              ? 'Changes apply to this saved record. An online agent’s next authenticated report becomes authoritative.'
+              : 'This creates an offline registry entry. The CLI or Android app still needs to connect and authenticate before the node is live.'}
+          </p>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="space-y-1.5 sm:col-span-2">
+            <span className="text-[11px] font-medium text-slate-300">Node ID</span>
+            <input
+              required
+              maxLength={128}
+              pattern="[A-Za-z0-9._:-]+"
+              value={form.node_id}
+              onChange={(event) => setForm((current) => ({ ...current, node_id: event.target.value }))}
+              disabled={isEditing || busy}
+              placeholder="Use the ID configured by the agent"
+              className="w-full rounded-xl border border-white/10 bg-black/35 px-3 py-2.5 text-sm text-white placeholder:text-slate-600 disabled:opacity-50"
+            />
+            <span className="block text-[10px] text-slate-500">
+              Stable ID; manual entries are claimed automatically when an agent connects with this exact ID.
+            </span>
+          </label>
+
+          <label className="space-y-1.5">
+            <span className="text-[11px] font-medium text-slate-300">Hostname / device name</span>
+            <input
+              required
+              maxLength={255}
+              value={form.hostname}
+              onChange={(event) => setForm((current) => ({ ...current, hostname: event.target.value }))}
+              disabled={busy}
+              className="w-full rounded-xl border border-white/10 bg-black/35 px-3 py-2.5 text-sm text-white"
+            />
+          </label>
+
+          <label className="space-y-1.5">
+            <span className="text-[11px] font-medium text-slate-300">Operating system</span>
+            <select
+              required
+              value={form.os}
+              onChange={(event) => setForm((current) => ({ ...current, os: event.target.value }))}
+              disabled={busy}
+              className="w-full rounded-xl border border-white/10 bg-black/35 px-3 py-2.5 text-sm text-white"
+            >
+              <option value="" disabled>Select OS</option>
+              {[...new Set([...OS_OPTIONS, ...(form.os && !OS_OPTIONS.includes(form.os) ? [form.os] : [])])].map((os) => (
+                <option key={os} value={os}>{os}</option>
+              ))}
+            </select>
+          </label>
+
+          <label className="space-y-1.5">
+            <span className="text-[11px] font-medium text-slate-300">OS version</span>
+            <input
+              maxLength={128}
+              value={form.os_version}
+              onChange={(event) => setForm((current) => ({ ...current, os_version: event.target.value }))}
+              disabled={busy}
+              className="w-full rounded-xl border border-white/10 bg-black/35 px-3 py-2.5 text-sm text-white"
+            />
+          </label>
+
+          <label className="space-y-1.5">
+            <span className="text-[11px] font-medium text-slate-300">Architecture</span>
+            <input
+              maxLength={64}
+              value={form.arch}
+              onChange={(event) => setForm((current) => ({ ...current, arch: event.target.value }))}
+              disabled={busy}
+              placeholder="Optional"
+              className="w-full rounded-xl border border-white/10 bg-black/35 px-3 py-2.5 text-sm text-white placeholder:text-slate-600"
+            />
+          </label>
+        </div>
+
+        <div className="mt-6 flex justify-end gap-2">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onClose}
+            className="rounded-full border border-white/10 px-4 py-2 text-xs text-slate-300 disabled:opacity-50"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={busy}
+            className="inline-flex items-center gap-2 rounded-full bg-[#89ff00] px-4 py-2 text-xs font-semibold text-[#06080b] disabled:opacity-50"
+          >
+            {busy ? 'Saving…' : isEditing ? 'Save changes' : 'Register node'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
 export function ClusterPage({
   quorum,
   fleetNodes,
@@ -39,6 +181,9 @@ export function ClusterPage({
   refreshing,
   onNodeCommand,
   onNodeFeatures,
+  onCreateNode,
+  onUpdateNode,
+  onForgetNode,
   onStoreAction,
   onOciTrigger,
   onPurgeDummy,
@@ -47,6 +192,7 @@ export function ClusterPage({
   const [containerNames, setContainerNames] = useState({});
   const [modelNames, setModelNames] = useState({});
   const [pollIntervals, setPollIntervals] = useState({});
+  const [nodeDialog, setNodeDialog] = useState(null);
   const q = (query || '').trim().toLowerCase();
 
   const nodes = (fleetNodes || []).filter(
@@ -57,6 +203,8 @@ export function ClusterPage({
   const apps = (storeApps || []).filter(
     (a) => !q || `${a.name || ''} ${a.id || ''} ${a.description || ''}`.toLowerCase().includes(q)
   );
+  const onlineCount = nodes.filter((node) => node.status === 'online').length;
+  const manualCount = nodes.filter((node) => node.source === 'manual').length;
 
   return (
     <div className="space-y-4">
@@ -75,16 +223,37 @@ export function ClusterPage({
       {sub === 'nodes' && (
         <div className="space-y-4">
           <section className="squircle-surface p-5 space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Server className="w-4 h-4 text-[#89ff00]" />
-                <h2 className="text-sm font-semibold text-white">Live Nodes ({nodes.length})</h2>
+            <div className="flex flex-col gap-4 border-b border-white/[0.06] pb-4 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <div className="flex items-center gap-2">
+                  <Server className="w-4 h-4 text-[#89ff00]" />
+                  <h2 className="text-base font-semibold text-white">Node fleet</h2>
+                </div>
+                <p className="mt-1 text-xs text-slate-400">
+                  Authenticated agents and the serving backend appear automatically. Manual records stay pending until claimed.
+                </p>
               </div>
-              {quorum?.term != null && (
-                <span className="text-[11px] font-mono-code text-slate-400">
-                  term {quorum.term} · {quorum.quorum_healthy ? 'healthy' : 'degraded'}
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded-full border border-[#89ff00]/20 bg-[#89ff00]/[0.06] px-3 py-1.5 text-[10px] font-mono-code text-[#89ff00]">
+                  {onlineCount} online
                 </span>
-              )}
+                <span className="rounded-full border border-white/[0.08] px-3 py-1.5 text-[10px] font-mono-code text-slate-400">
+                  {manualCount} pending
+                </span>
+                {quorum?.term != null && (
+                  <span className="rounded-full border border-white/[0.08] px-3 py-1.5 text-[10px] font-mono-code text-slate-400">
+                    quorum {quorum.term} · {quorum.quorum_healthy ? 'healthy' : 'degraded'}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setNodeDialog({ mode: 'create', node: null })}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#89ff00] px-3.5 py-2 text-xs font-semibold text-[#06080b] transition hover:bg-[#9eff2c]"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Add node
+                </button>
+              </div>
             </div>
 
             {nodes.length === 0 ? (
@@ -98,7 +267,10 @@ export function ClusterPage({
                 {nodes.map((n, i) => {
                   const id = n.node_id || n.hostname || `node-${i + 1}`;
                   const online = (n.status || '').toLowerCase() === 'online';
-                  const canControl = online && n.authenticated === true;
+                  const isMobile = n.source === 'android' || n.features?.mobile === true;
+                  const isBackend = n.source === 'backend';
+                  const canControl = online && n.authenticated === true && !isMobile && !isBackend;
+                  const canEdit = !online && !isBackend;
                   const telemetry = online ? n.telemetry : null;
                   const cpu = telemetry?.cpu;
                   const memory = telemetry?.memory;
@@ -108,10 +280,19 @@ export function ClusterPage({
                   const services = telemetry?.services || [];
                   const disks = telemetry?.disks || [];
                   const features = n.features || {};
+                  const reportsMinecraftMode = features.minecraft_mode === true;
                   const models = n.models || ai?.models || [];
                   const osSupported = ['linux', 'windows', 'macos'].some((os) =>
                     (n.os || '').toLowerCase().includes(os)
                   );
+                  const isLinux = (n.os || '').toLowerCase().includes('linux');
+                  const sourceLabel = isBackend
+                    ? 'PERSONAL SITE BACKEND'
+                    : isMobile
+                      ? 'ANDROID MESH WITNESS'
+                      : n.source === 'manual'
+                        ? 'MANUAL REGISTRATION'
+                        : 'CLI AGENT';
                   const commandBusy = Boolean(busyAction);
                   const dispatch = (action, args = []) => onNodeCommand(id, action, args);
                   const modelInput = modelNames[id] || '';
@@ -143,10 +324,34 @@ export function ClusterPage({
                           >
                             {(n.status || 'UNKNOWN').toUpperCase()}
                           </span>
-                          {n.authenticated && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-mono-code border border-white/[0.08] text-slate-400">
+                            {sourceLabel}
+                          </span>
+                          {n.authenticated && !isMobile && (
                             <span className="px-2 py-0.5 rounded-full text-[10px] font-mono-code border border-sky-400/25 text-sky-300">
                               AUTHENTICATED
                             </span>
+                          )}
+                          {!isBackend && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={!canEdit || Boolean(busyAction)}
+                                onClick={() => setNodeDialog({ mode: 'edit', node: n })}
+                                title={online ? 'Disconnect the node before editing its reported identity' : 'Edit saved node details'}
+                                className="inline-flex items-center gap-1 rounded-full border border-white/[0.1] px-2.5 py-1 text-[10px] text-slate-300 hover:border-[#89ff00]/30 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                              >
+                                <Pencil className="h-3 w-3" />
+                                Edit
+                              </button>
+                              <ConfirmButton
+                                label={n.source === 'manual' ? 'Delete' : 'Forget'}
+                                confirmLabel={n.source === 'manual' ? 'Delete record' : 'Confirm forget'}
+                                icon={Trash2}
+                                disabled={online || Boolean(busyAction)}
+                                onConfirm={() => onForgetNode(id, n.source)}
+                              />
+                            </>
                           )}
                         </div>
                       </header>
@@ -278,19 +483,26 @@ export function ClusterPage({
                         </>
                       ) : (
                         <div className="rounded-xl border border-amber-400/15 bg-amber-400/[0.04] px-3 py-2 text-[11px] text-amber-200/80">
-                          {online
-                            ? 'Connected, waiting for the first telemetry report.'
-                            : 'Offline — cached telemetry is hidden so stale readings are not presented as live.'}
+                          {isMobile && online
+                            ? 'Connected Android mesh witness. The app reports heartbeats and quorum votes, but does not publish device telemetry or accept CLI remote commands.'
+                            : n.source === 'manual'
+                              ? 'Registered manually and awaiting an authenticated agent with this exact node ID.'
+                              : online
+                                ? 'Connected, waiting for the first telemetry report.'
+                                : 'Offline — cached telemetry is hidden so stale readings are not presented as live.'}
                         </div>
                       )}
 
-                      {Object.keys(features).length > 0 && (
+                      {n.source === 'agent' && Object.keys(features).length > 0 && (
                         <div className="space-y-2 border-t border-white/[0.06] pt-3">
                           <div className="text-[10px] font-mono-code uppercase tracking-wider text-slate-500">
                             Agent features · toggle sends remote configuration
                           </div>
                           <div className="flex flex-wrap gap-2">
-                            {Object.entries(features).sort(([a], [b]) => a.localeCompare(b)).map(([feature, enabled]) => (
+                            {Object.entries(features)
+                              .filter(([feature]) => feature !== 'minecraft_mode')
+                              .sort(([a], [b]) => a.localeCompare(b))
+                              .map(([feature, enabled]) => (
                               <button
                                 key={feature}
                                 type="button"
@@ -305,7 +517,7 @@ export function ClusterPage({
                               >
                                 {feature}: {enabled ? 'ON' : 'OFF'}
                               </button>
-                            ))}
+                              ))}
                           </div>
                           <div className="flex flex-wrap items-center gap-2">
                             <label htmlFor={`poll-interval-${id}`} className="text-[11px] text-slate-400">
@@ -346,13 +558,13 @@ export function ClusterPage({
 
                       <div className="space-y-3 border-t border-white/[0.06] pt-3">
                         <div className="text-[10px] font-mono-code uppercase tracking-wider text-slate-500">
-                          Remote controls · {canControl ? 'available' : 'requires online authenticated agent'}
+                          Remote controls · {canControl ? 'available' : isMobile ? 'not supported by the Android witness client' : isBackend ? 'monitor only' : 'requires online authenticated CLI agent'}
                         </div>
                         {canControl && osSupported && (
                           <div className="flex flex-wrap gap-2">
                             <ConfirmButton
-                              label="Reboot"
-                              confirmLabel="Confirm reboot"
+                              label="Restart"
+                              confirmLabel="Confirm restart"
                               icon={Power}
                               disabled={commandBusy}
                               onConfirm={() => dispatch('reboot')}
@@ -370,6 +582,30 @@ export function ClusterPage({
                               icon={Power}
                               disabled={commandBusy}
                               onConfirm={() => dispatch('sleep')}
+                            />
+                          </div>
+                        )}
+                        {canControl && isLinux && reportsMinecraftMode && (
+                          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-400/15 bg-emerald-400/[0.035] p-3">
+                            <div className="mr-2 min-w-0 flex-1">
+                              <div className="text-xs font-medium text-white">Minecraft host mode</div>
+                              <div className="mt-0.5 text-[10px] text-slate-400">
+                                Linux agent confirmed the Minecraft systemd service and server configuration.
+                              </div>
+                            </div>
+                            <ConfirmButton
+                              label="Minecraft mode"
+                              confirmLabel="Switch to Minecraft"
+                              icon={Power}
+                              disabled={commandBusy}
+                              onConfirm={() => dispatch('minecraft_mode')}
+                            />
+                            <ConfirmButton
+                              label="Desktop mode"
+                              confirmLabel="Restore desktop"
+                              icon={Monitor}
+                              disabled={commandBusy}
+                              onConfirm={() => dispatch('normal_mode')}
                             />
                           </div>
                         )}
@@ -553,6 +789,21 @@ export function ClusterPage({
             </div>
           )}
         </section>
+      )}
+
+      {nodeDialog && (
+        <NodeEditorModal
+          key={`${nodeDialog.mode}-${nodeDialog.node?.node_id || 'new'}`}
+          mode={nodeDialog.mode}
+          node={nodeDialog.node}
+          busy={Boolean(busyAction)}
+          onClose={() => setNodeDialog(null)}
+          onSave={(payload) =>
+            nodeDialog.mode === 'edit'
+              ? onUpdateNode(nodeDialog.node.node_id, payload)
+              : onCreateNode(payload)
+          }
+        />
       )}
     </div>
   );

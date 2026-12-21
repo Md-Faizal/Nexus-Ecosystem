@@ -81,6 +81,10 @@ impl MeshClient {
         // Send NodeHello immediately
         let mut features = self.config.features.clone();
         features.insert("mail_relay".to_string(), true);
+        features.insert(
+            "minecraft_mode".to_string(),
+            crate::modules::minecraft::MinecraftManager::is_dedicated_mode_configured(),
+        );
         let hello = MeshMessage::NodeHello {
             hostname: self.config.hostname.clone(),
             os: self.config.os.clone(),
@@ -586,13 +590,12 @@ impl MeshClient {
                 { ("true", vec![]) }
             }
             "restart_service" => {
-                let s_name = args.first().map(|s| s.as_str()).unwrap_or("");
                 #[cfg(target_os = "windows")]
-                { ("powershell", vec!["-Command", "Restart-Service", s_name]) }
+                { ("powershell", vec!["-NoProfile", "-NonInteractive", "-Command", "Restart-Service -Name $env:NEXUS_SERVICE_NAME"]) }
                 #[cfg(target_os = "macos")]
-                { ("launchctl", vec!["kickstart", "-k", s_name]) }
+                { ("launchctl", vec!["kickstart", "-k", args.first().map(|s| s.as_str()).unwrap_or("")]) }
                 #[cfg(target_os = "linux")]
-                { ("systemctl", vec!["restart", s_name]) }
+                { ("systemctl", vec!["restart", args.first().map(|s| s.as_str()).unwrap_or("")]) }
                 #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
                 { ("true", vec![]) }
             }
@@ -614,10 +617,15 @@ impl MeshClient {
             }
         };
 
-        let output = tokio::process::Command::new(cmd)
-            .args(&cmd_args)
-            .output()
-            .await;
+        let mut process = tokio::process::Command::new(cmd);
+        process.args(&cmd_args);
+        #[cfg(target_os = "windows")]
+        if action == "restart_service" {
+            if let Some(service_name) = args.first() {
+                process.env("NEXUS_SERVICE_NAME", service_name);
+            }
+        }
+        let output = process.output().await;
 
         let elapsed = start.elapsed().as_millis() as u64;
 

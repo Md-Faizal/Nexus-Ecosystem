@@ -18,6 +18,28 @@ pub enum ServerType {
 pub struct MinecraftManager;
 
 impl MinecraftManager {
+    pub fn is_dedicated_mode_configured() -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            let server_dir = Self::resolve_minecraft_dir();
+            let has_server_config = server_dir.join("server.properties").is_file()
+                && server_dir.join("user_jvm_args.txt").is_file();
+            let has_systemd_unit = std::process::Command::new("systemctl")
+                .args(["show", "--property=LoadState", "--value", "minecraft-server.service"])
+                .output()
+                .map(|output| {
+                    output.status.success()
+                        && String::from_utf8_lossy(&output.stdout).trim() == "loaded"
+                })
+                .unwrap_or(false);
+            has_server_config && has_systemd_unit
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            false
+        }
+    }
+
     /// Auto-detects the server engine type and startup command within a directory
     pub fn detect_server_launch(dir: &Path) -> (ServerType, String, String) {
         // 1. Check for Forge unix/win args in libraries

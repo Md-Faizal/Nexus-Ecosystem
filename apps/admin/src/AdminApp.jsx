@@ -598,6 +598,38 @@ export default function AdminApp({ user, onLogout }) {
                 `Feature configuration sent to ${nodeId}.`
               )
             }
+            onCreateNode={(node) =>
+              runAction(
+                'fleet-node-create',
+                () =>
+                  nexusAuth.request('/api/fleet/nodes', {
+                    method: 'POST',
+                    body: JSON.stringify(node),
+                  }),
+                `Node ${node.node_id} registered; it will become live after an authenticated agent connects.`
+              )
+            }
+            onUpdateNode={(nodeId, node) =>
+              runAction(
+                `fleet-node-edit-${nodeId}`,
+                () =>
+                  nexusAuth.request(`/api/fleet/nodes/${encodeURIComponent(nodeId)}`, {
+                    method: 'PUT',
+                    body: JSON.stringify(node),
+                  }),
+                `Node ${nodeId} updated.`
+              )
+            }
+            onForgetNode={(nodeId) =>
+              runAction(
+                `fleet-node-forget-${nodeId}`,
+                () =>
+                  nexusAuth.request(`/api/fleet/nodes/${encodeURIComponent(nodeId)}`, {
+                    method: 'DELETE',
+                  }),
+                `Node ${nodeId} removed from the registry. A reconnecting agent will register again.`
+              )
+            }
             onStoreAction={(appId, action) =>
               runAction(
                 `store-${appId}-${action}`,

@@ -208,6 +208,7 @@ fn init_schema(conn: &Connection) -> Result<()> {
             os_version TEXT,
             arch TEXT NOT NULL,
             agent_version TEXT NOT NULL,
+            source TEXT NOT NULL DEFAULT 'agent',
             status TEXT NOT NULL DEFAULT 'offline',
             last_seen DATETIME DEFAULT CURRENT_TIMESTAMP,
             last_telemetry TEXT,
@@ -482,6 +483,12 @@ fn init_schema(conn: &Connection) -> Result<()> {
 
     // Safe migration for central synced 4-digit unlock PIN
     let _ = conn.execute("ALTER TABLE users ADD COLUMN pin_hash TEXT", []);
+
+    // Distinguish manually registered placeholders, agents, Android witnesses and backend records.
+    let _ = conn.execute(
+        "ALTER TABLE fleet_nodes_history ADD COLUMN source TEXT NOT NULL DEFAULT 'agent'",
+        [],
+    );
 
     // Safe migrations for Steam-style Nexus Storefront rich metadata
     let _ = conn.execute("ALTER TABLE store_apps ADD COLUMN long_description TEXT NOT NULL DEFAULT ''", []);

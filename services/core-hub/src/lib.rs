@@ -17,7 +17,7 @@ use axum::{
     http::{header, StatusCode},
     middleware::from_fn_with_state,
     response::IntoResponse,
-    routing::{delete, get, post},
+    routing::{delete, get, post, put},
     Router,
 };
 pub use config::AppConfig;
@@ -199,7 +199,14 @@ pub async fn run_server(config: AppConfig) -> Result<(), Box<dyn std::error::Err
         .route("/oci-allocator/trigger", post(routes::health_api::trigger_oci_check))
         .route("/oci-allocator/send-mail", post(routes::health_api::send_oci_digest))
         .merge(write_only_secret_routes)
-        .route("/fleet/nodes", get(routes::mesh_api::list_nodes))
+        .route(
+            "/fleet/nodes",
+            get(routes::mesh_api::list_nodes).post(routes::mesh_api::register_manual_node),
+        )
+        .route(
+            "/fleet/nodes/:id",
+            put(routes::mesh_api::update_node_metadata).delete(routes::mesh_api::forget_node),
+        )
         .route("/fleet/purge-dummy", post(routes::mesh_api::purge_dummy_fleet_data))
         .route("/fleet/provision-node", post(routes::mesh_api::provision_bare_metal_node))
         .route("/fleet/telemetry/bedrock", get(routes::health_api::get_bedrock_telemetry))
