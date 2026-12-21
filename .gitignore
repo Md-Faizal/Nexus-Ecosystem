@@ -29,6 +29,7 @@ frontend/dist-admin/
 .env
 .env.*
 !.env.example
+resend.text
 
 # Local SQLite databases
 *.db

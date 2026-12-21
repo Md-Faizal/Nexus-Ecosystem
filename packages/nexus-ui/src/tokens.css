@@ -16,10 +16,9 @@
   --nexus-text: #0f172a;
   --nexus-text-muted: #64748b;
   --nexus-ambient-glow: radial-gradient(
-    ellipse 80% 50% at 50% -8%,
-    rgba(137, 255, 0, 0.22) 0%,
-    rgba(16, 185, 129, 0.065) 38%,
-    transparent 74%
+    ellipse 70% 40% at 50% -15%,
+    rgba(137, 255, 0, 0.09),
+    transparent
   );
 }
 
@@ -33,12 +32,6 @@
   --nexus-border: rgba(255, 255, 255, 0.09);
   --nexus-text: #f4f7fb;
   --nexus-text-muted: #94a3b8;
-  --nexus-ambient-glow: radial-gradient(
-    ellipse 80% 50% at 50% -8%,
-    rgba(137, 255, 0, 0.18) 0%,
-    rgba(16, 185, 129, 0.07) 38%,
-    transparent 74%
-  );
 }
 
 .nexus-halftone-background {
