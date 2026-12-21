@@ -1674,13 +1674,23 @@ pub async fn get_mail_relay_status(State(state): State<SharedState>) -> Response
     };
     let candidates = compute_candidate_relay_scores(&state).await;
 
-    let resend_key = if !state.config.resend_api_key.trim().is_empty() {
-        Some("configured (env)".to_string())
+    let encrypted_resend_configured = crate::db::get_setting(&state.db, "resend_api_key_encrypted")
+        .await
+        .filter(|key| !key.trim().is_empty())
+        .is_some();
+    let env_resend_configured = !state.config.resend_api_key.trim().is_empty();
+    let legacy_resend_configured = crate::db::get_setting(&state.db, "resend_api_key")
+        .await
+        .filter(|key| !key.trim().is_empty())
+        .is_some();
+    let (resend_configured, resend_details) = if encrypted_resend_configured {
+        (true, "configured (encrypted admin override)")
+    } else if env_resend_configured {
+        (true, "configured (environment)")
+    } else if legacy_resend_configured {
+        (true, "configured (legacy database setting)")
     } else {
-        crate::db::get_setting(&state.db, "resend_api_key")
-            .await
-            .filter(|k| !k.trim().is_empty())
-            .map(|_| "configured (db)".to_string())
+        (false, "not configured")
     };
 
     let brevo_host = &state.config.smtp_host;
@@ -1699,9 +1709,9 @@ pub async fn get_mail_relay_status(State(state): State<SharedState>) -> Response
         "success": true,
         "cloud_tier": {
             "resend": {
-                "status": if resend_key.is_some() { "active_primary" } else { "unconfigured" },
-                "configured": resend_key.is_some(),
-                "details": resend_key.unwrap_or_else(|| "Set RESEND_API_KEY in settings".into()),
+                "status": if resend_configured { "active_primary" } else { "unconfigured" },
+                "configured": resend_configured,
+                "details": resend_details,
                 "protocol": "HTTPS REST (Port 443)"
             },
             "brevo": {

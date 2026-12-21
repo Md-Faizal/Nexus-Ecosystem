@@ -251,8 +251,10 @@ export default function AdminApp({ user, onLogout }) {
       await fn();
       notify('success', okMsg);
       await fetchAll();
+      return true;
     } catch (err) {
       notify('error', err?.message || 'Action failed.');
+      return false;
     } finally {
       setBusyAction('');
     }
@@ -656,6 +658,7 @@ export default function AdminApp({ user, onLogout }) {
             messages={messages}
             analytics={analytics}
             projects={projects}
+            mailStatus={mailStatus}
             query={query}
             busyAction={busyAction}
             onDeleteMessage={(id) =>
@@ -684,6 +687,17 @@ export default function AdminApp({ user, onLogout }) {
                 'test-email',
                 () => nexusAuth.request('/api/test-email', { method: 'POST', body: JSON.stringify({ to }) }),
                 `Probe sent to ${to}.`
+              )
+            }
+            onSaveResendApiKey={(apiKey) =>
+              runAction(
+                'resend-api-key',
+                () =>
+                  nexusAuth.request('/api/resend-api-key', {
+                    method: 'POST',
+                    body: JSON.stringify({ api_key: apiKey }),
+                  }),
+                'Resend API key saved securely.'
               )
             }
             onLogout={handleAnimatedLogout}

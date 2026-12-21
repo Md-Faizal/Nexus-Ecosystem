@@ -356,13 +356,28 @@ async fn dispatch_resilient_email_with_sender_and_text(
         .unwrap_or(&config.sender_name);
 
     // ── Tier 1A: Resend Cloud HTTPS API (Port 443) ───────────────────────────
-    let resend_key = if !config.resend_api_key.trim().is_empty() {
-        Some(config.resend_api_key.clone())
-    } else {
-        get_setting(db, "resend_api_key").await.filter(|k| !k.trim().is_empty())
-    };
-
     let mut cloud_errors = Vec::new();
+    let encrypted_resend_key = get_setting(db, "resend_api_key_encrypted")
+        .await
+        .filter(|key| !key.trim().is_empty());
+    let decrypted_resend_key = match encrypted_resend_key {
+        Some(ciphertext) => match crate::secrets::decrypt_resend_api_key(&ciphertext) {
+            Ok(key) => Some(key),
+            Err(error) => {
+                warn!("Could not decrypt encrypted Resend API key: {}", error);
+                cloud_errors.push(format!("Resend encrypted key unavailable: {}", error));
+                None
+            }
+        },
+        None => None,
+    };
+    let resend_key = match decrypted_resend_key {
+        Some(key) => Some(key),
+        None if !config.resend_api_key.trim().is_empty() => Some(config.resend_api_key.clone()),
+        None => get_setting(db, "resend_api_key")
+            .await
+            .filter(|key| !key.trim().is_empty()),
+    };
 
     if let Some(ref api_key) = resend_key {
         match send_via_resend_with_text(

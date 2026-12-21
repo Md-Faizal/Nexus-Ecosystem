@@ -9,6 +9,7 @@ pub mod middleware;
 pub mod models;
 pub mod quorum;
 pub mod routes;
+pub mod secrets;
 pub mod state;
 
 use axum::{
@@ -154,6 +155,16 @@ pub async fn run_server(config: AppConfig) -> Result<(), Box<dyn std::error::Err
     // Spawn Native Rust Mail Auto-Responder Engine (Direct IMAP Ingress & SMTP Acknowledgment)
     auto_responder::start_auto_responder(state.clone());
 
+    let write_only_secret_routes = Router::new()
+        .route(
+            "/resend-api-key",
+            post(routes::settings::update_resend_api_key),
+        )
+        .layer(from_fn_with_state(
+            state.clone(),
+            middleware::require_admin_session_middleware,
+        ));
+
     // Admin protected sub-router
     let admin_routes = Router::new()
         .route("/messages", get(routes::contact::get_messages))
@@ -187,6 +198,7 @@ pub async fn run_server(config: AppConfig) -> Result<(), Box<dyn std::error::Err
         .route("/oci-allocator/status", get(routes::health_api::get_oci_status))
         .route("/oci-allocator/trigger", post(routes::health_api::trigger_oci_check))
         .route("/oci-allocator/send-mail", post(routes::health_api::send_oci_digest))
+        .merge(write_only_secret_routes)
         .route("/fleet/nodes", get(routes::mesh_api::list_nodes))
         .route("/fleet/purge-dummy", post(routes::mesh_api::purge_dummy_fleet_data))
         .route("/fleet/provision-node", post(routes::mesh_api::provision_bare_metal_node))

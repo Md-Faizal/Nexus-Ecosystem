@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { BarChart3, Globe, LogOut, Mail, Plus, Send, Trash2 } from 'lucide-react';
+import { BarChart3, Globe, KeyRound, LogOut, Mail, Plus, Send, Trash2 } from 'lucide-react';
 import { ConfirmButton, EmptyState, SubNavPills, formatDate } from '../components/ui';
 
 const SUB_TABS = [
@@ -13,12 +13,14 @@ export function SettingsPage({
   messages,
   analytics,
   projects,
+  mailStatus,
   query,
   busyAction,
   onDeleteMessage,
   onAddProject,
   onDeleteProject,
   onSendTestEmail,
+  onSaveResendApiKey,
   onLogout,
 }) {
   const [sub, setSub] = useState('system');
@@ -26,6 +28,7 @@ export function SettingsPage({
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [link, setLink] = useState('');
+  const [resendApiKey, setResendApiKey] = useState('');
   const q = (query || '').trim().toLowerCase();
 
   const filteredMessages = messages.filter(
@@ -47,6 +50,15 @@ export function SettingsPage({
     onSendTestEmail(testTo.trim());
     setTestTo('');
   };
+
+  const submitResendApiKey = async (e) => {
+    e.preventDefault();
+    const apiKey = resendApiKey.trim();
+    if (!apiKey) return;
+    if (await onSaveResendApiKey(apiKey)) setResendApiKey('');
+  };
+
+  const resendStatus = mailStatus?.cloud_tier?.resend;
 
   return (
     <div className="space-y-4">
@@ -72,6 +84,45 @@ export function SettingsPage({
               >
                 <Send className="w-3.5 h-3.5" />
                 Send probe
+              </button>
+            </form>
+          </section>
+
+          <section className="squircle-surface p-5 space-y-3">
+            <div className="flex items-start gap-3">
+              <KeyRound className="w-4 h-4 mt-0.5 text-[#89ff00]" />
+              <div>
+                <h2 className="text-sm font-semibold text-white">Resend API key</h2>
+                <p className="text-xs text-slate-400 mt-1">
+                  Status: {resendStatus?.configured ? resendStatus.details : 'Not configured'}
+                </p>
+                <p className="text-xs text-slate-500 mt-1">
+                  Write-only. The key is encrypted before storage and is never returned to this page.
+                </p>
+              </div>
+            </div>
+            <form onSubmit={submitResendApiKey} className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="password"
+                name="resend-api-key"
+                autoComplete="new-password"
+                autoCapitalize="none"
+                spellCheck={false}
+                required
+                minLength={10}
+                maxLength={512}
+                value={resendApiKey}
+                onChange={(e) => setResendApiKey(e.target.value)}
+                placeholder="Enter a replacement Resend API key"
+                aria-label="New Resend API key"
+                className="liquid-glass-pill flex-1 px-4 py-2 rounded-full text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-[#89ff00]/50"
+              />
+              <button
+                type="submit"
+                disabled={Boolean(busyAction)}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold bg-[#89ff00] hover:bg-[#9eff2c] text-[#06080b] transition cursor-pointer disabled:opacity-50"
+              >
+                Save key
               </button>
             </form>
           </section>

@@ -58,6 +58,8 @@
 
 ## 3. Mailer & Hosted Pages
 - **Mailer Identity (`mailer.rs` / `email_flows.rs`):** Auth email templates share one Nexus Auth layout and include both HTML and plain-text alternatives. The centralized `send_auth_email` bridge uses Resend, then configured SMTP (STARTTLS by default), then the durable mail spool; queue-write failures are returned to the caller. Auth mail uses the `Nexus Auth` sender display name (separate from system health reports).
+- **Resend Key Control:** The Admin Console accepts a replacement key through an admin-session-only `POST /api/resend-api-key`; there is no key-read endpoint and the response never contains the value. The key is AES-256-GCM encrypted in the shared LiteFS settings database. Every node must receive the same base64-encoded 32-byte `NEXUS_RESEND_KEY_ENCRYPTION_KEY` out of band; it is not committed to the repository. The encrypted admin override takes precedence over `RESEND_API_KEY`, which remains an environment fallback.
+- **Core Hub Database:** Core-hub nodes use `/app/database-litefs/messages.db`; replica nodes open the LiteFS file read-only and forward writes to the elected writer.
 - **Hosted Dark-Mode Web Pages (`pages.rs`):**
   - `/admin/auth/verify` (Magic Link + `nexus-mobile://auth-callback`)
   - `/admin/auth/reset` (Link-based password reset form)

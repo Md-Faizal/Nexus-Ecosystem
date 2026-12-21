@@ -1,8 +1,14 @@
 use crate::models::{SettingItem, UpdateSettingRequest};
 use crate::state::SharedState;
-use axum::{extract::State, response::IntoResponse, Json};
+use axum::{
+    extract::State,
+    http::{header, StatusCode},
+    response::IntoResponse,
+    Json,
+};
 use rusqlite::params;
-use tracing::info;
+use serde::Deserialize;
+use tracing::{error, info};
 
 fn is_sensitive_setting(key: &str) -> bool {
     let k = key.to_ascii_lowercase();
@@ -42,6 +48,15 @@ pub async fn update_setting(
     State(state): State<SharedState>,
     Json(payload): Json<UpdateSettingRequest>,
 ) -> impl IntoResponse {
+    if payload.key.eq_ignore_ascii_case("resend_api_key")
+        || payload.key.eq_ignore_ascii_case("resend_api_key_encrypted")
+    {
+        return Json(serde_json::json!({
+            "success": false,
+            "error": "Use the dedicated Resend API key control"
+        }));
+    }
+
     info!(
         "Updating setting: {} = {}",
         payload.key,
@@ -59,6 +74,84 @@ pub async fn update_setting(
     ) {
         Ok(_) => Json(serde_json::json!({ "success": true })),
         Err(e) => Json(serde_json::json!({ "success": false, "error": e.to_string() })),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct ResendApiKeyUpdateRequest {
+    api_key: String,
+}
+
+pub async fn update_resend_api_key(
+    State(state): State<SharedState>,
+    Json(payload): Json<ResendApiKeyUpdateRequest>,
+) -> impl IntoResponse {
+    let api_key = payload.api_key.trim();
+    if !api_key.starts_with("re_")
+        || !(10..=512).contains(&api_key.len())
+        || api_key.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            [(header::CACHE_CONTROL, "no-store")],
+            Json(serde_json::json!({
+                "success": false,
+                "error": "Resend API key format is invalid"
+            })),
+        )
+            .into_response();
+    }
+
+    let encrypted_key = match crate::secrets::encrypt_resend_api_key(api_key) {
+        Ok(value) => value,
+        Err(reason) => {
+            error!("Resend API key update unavailable: {}", reason);
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                [(header::CACHE_CONTROL, "no-store")],
+                Json(serde_json::json!({
+                    "success": false,
+                    "error": "Resend key encryption is not configured"
+                })),
+            )
+                .into_response();
+        }
+    };
+
+    let mut conn = state.db.lock().await;
+    let result = (|| {
+        let tx = conn.transaction()?;
+        tx.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('resend_api_key_encrypted', ?1)",
+            params![encrypted_key],
+        )?;
+        tx.execute("DELETE FROM settings WHERE key = 'resend_api_key'", [])?;
+        tx.commit()
+    })();
+
+    match result {
+        Ok(_) => (
+            StatusCode::OK,
+            [(header::CACHE_CONTROL, "no-store")],
+            Json(serde_json::json!({
+                "success": true,
+                "configured": true,
+                "source": "encrypted_admin_override"
+            })),
+        )
+            .into_response(),
+        Err(e) => {
+            error!("Failed to persist encrypted Resend API key: {}", e);
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                [(header::CACHE_CONTROL, "no-store")],
+                Json(serde_json::json!({
+                    "success": false,
+                    "error": "Failed to save Resend API key"
+                })),
+            )
+                .into_response()
+        }
     }
 }
 

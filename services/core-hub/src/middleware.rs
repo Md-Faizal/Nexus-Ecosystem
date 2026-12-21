@@ -56,11 +56,7 @@ pub async fn ip_blacklist_middleware(
     next.run(req).await
 }
 
-pub async fn require_admin_middleware(
-    State(state): State<SharedState>,
-    req: Request,
-    next: Next,
-) -> Response {
+fn admin_credential(req: &Request, allow_legacy: bool) -> String {
     let auth_header = req
         .headers()
         .get("authorization")
@@ -91,8 +87,12 @@ pub async fn require_admin_middleware(
             })
         });
 
-    let raw_token = auth_header
-        .or(cookie_token)
+    let token = auth_header.or(cookie_token);
+    if !allow_legacy {
+        return token.unwrap_or_default();
+    }
+
+    token
         .or_else(|| {
             req.headers()
                 .get("x-admin-pin")
@@ -106,23 +106,23 @@ pub async fn require_admin_middleware(
                     .map(|pair| pair.trim_start_matches("pin=").to_string())
             })
         })
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
 
-    // 0. Check for Legacy/CLI Admin PIN (x-admin-pin, ?pin=, or raw Authorization)
-    if !raw_token.is_empty() && raw_token == state.config.admin_pin {
-        return next.run(req).await;
+async fn is_admin_credential_valid(state: &SharedState, raw_token: &str, allow_pin: bool) -> bool {
+    if allow_pin && !raw_token.is_empty() && raw_token == state.config.admin_pin {
+        return true;
     }
 
-    // 1. Check for Machine Personal Access Token (PAT)
     if raw_token.starts_with("nex_live_") {
-        let token_hash = crate::auth::crypto::sha256_hash(&raw_token);
+        let token_hash = crate::auth::crypto::sha256_hash(raw_token);
         let conn = state.db.lock().await;
         let is_valid: bool = conn
             .query_row(
                 r#"
                 SELECT 1 FROM api_tokens t
                 JOIN users u ON u.id = t.user_id
-                WHERE t.token_hash = ?1 
+                WHERE t.token_hash = ?1
                   AND u.status = 'active'
                   AND (u.role = 'owner' OR u.role = 'admin')
                   AND (t.expires_at IS NULL OR t.expires_at > CURRENT_TIMESTAMP)
@@ -137,29 +137,25 @@ pub async fn require_admin_middleware(
                 "UPDATE api_tokens SET last_used_at = CURRENT_TIMESTAMP WHERE token_hash = ?1",
                 rusqlite::params![token_hash],
             );
-            drop(conn);
-            return next.run(req).await;
+            return true;
         }
-        drop(conn);
     }
 
-    // 2. Check for Modern Signed JWT Session Token (with cluster continuity secret)
-    if let Ok(claims) = state.verify_jwt_claims(&raw_token) {
-        let is_admin: bool = {
-            let conn = state.db.lock().await;
-            conn.query_row(
+    if let Ok(claims) = state.verify_jwt_claims(raw_token) {
+        let conn = state.db.lock().await;
+        return conn
+            .query_row(
                 "SELECT 1 FROM users WHERE id = ?1 AND status = 'active' AND token_version = ?2 AND (role = 'owner' OR role = 'admin')",
                 rusqlite::params![claims.sub, claims.token_version],
                 |_| Ok(true),
             )
-            .unwrap_or(false)
-        };
-
-        if is_admin {
-            return next.run(req).await;
-        }
+            .unwrap_or(false);
     }
 
+    false
+}
+
+fn unauthorized_admin_response() -> Response {
     (
         StatusCode::FORBIDDEN,
         Json(serde_json::json!({
@@ -168,6 +164,30 @@ pub async fn require_admin_middleware(
         })),
     )
         .into_response()
+}
+
+pub async fn require_admin_middleware(
+    State(state): State<SharedState>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let raw_token = admin_credential(&req, true);
+    if is_admin_credential_valid(&state, &raw_token, true).await {
+        return next.run(req).await;
+    }
+    unauthorized_admin_response()
+}
+
+pub async fn require_admin_session_middleware(
+    State(state): State<SharedState>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let raw_token = admin_credential(&req, false);
+    if is_admin_credential_valid(&state, &raw_token, false).await {
+        return next.run(req).await;
+    }
+    unauthorized_admin_response()
 }
 
 /// Per-IP sliding-window rate limiter for auth, PIN, and visitor/contact write endpoints.
