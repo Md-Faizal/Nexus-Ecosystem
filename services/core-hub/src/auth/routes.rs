@@ -914,27 +914,50 @@ async fn request_magic_link(
     let code_id = format!("code_{}", uuid::Uuid::new_v4().simple());
     let expires_at = (Utc::now() + chrono::Duration::minutes(15)).to_rfc3339();
 
-    let _ = conn.execute(
+    if let Err(e) = conn.execute(
         r#"
         INSERT INTO auth_codes (id, email, code_hash, code_type, expires_at)
         VALUES (?1, ?2, ?3, 'magic_link', ?4)
         "#,
         params![code_id, email, token_hash, expires_at],
-    );
+    ) {
+        error!("Failed to save magic link: {}", e);
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({
+                "success": false,
+                "error": "Unable to create a sign-in link. Please try again."
+            })),
+        );
+    }
 
     let verify_url = format!("https://faizal.uk/admin/auth/verify?token={}", raw_token);
-
-    // Dispatch email asynchronously
-    let config = state.config.clone();
-    let db = state.db.clone();
-    let recipient = email.clone();
-    tokio::spawn(async move {
-        if let Err(e) =
-            send_magic_link_email(&config, &db, &recipient, &verify_url, &product_name).await
-        {
-            error!("Failed to send magic link email: {}", e);
+    drop(conn);
+    if let Err(e) = send_magic_link_email(
+        &state.config,
+        &state.db,
+        &email,
+        &verify_url,
+        &product_name,
+    )
+    .await
+    {
+        error!("Failed to send magic link email: {}", e);
+        let cleanup_conn = state.db.lock().await;
+        if let Err(cleanup_error) = cleanup_conn.execute(
+            "DELETE FROM auth_codes WHERE id = ?1 AND code_type = 'magic_link' AND used_at IS NULL",
+            params![code_id],
+        ) {
+            error!("Failed to remove undelivered magic link: {}", cleanup_error);
         }
-    });
+        return (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({
+                "success": false,
+                "error": "Unable to deliver the sign-in link. Please try again."
+            })),
+        );
+    }
 
     (
         StatusCode::OK,
@@ -1021,7 +1044,7 @@ async fn send_otp(
 ) -> impl IntoResponse {
     let product_name = describe_client_product(&headers, None);
     let email = payload.email.trim().to_lowercase();
-    let conn = state.db.lock().await;
+    let mut conn = state.db.lock().await;
     if payload.allow_create == Some(false) {
         let exists: bool = conn
             .query_row("SELECT 1 FROM users WHERE LOWER(email) = ?1", params![email], |_| Ok(true))
@@ -1043,36 +1066,65 @@ async fn send_otp(
     let code_id = format!("otp_{}", uuid::Uuid::new_v4().simple());
     let expires_at = (Utc::now() + chrono::Duration::minutes(10)).to_rfc3339();
 
-    // Invalidate previous unused OTPs for this email
-    let _ = conn.execute(
-        "DELETE FROM auth_codes WHERE email = ?1 AND code_type = 'otp' AND used_at IS NULL",
-        params![email],
-    );
+    let save_result = (|| -> rusqlite::Result<()> {
+        let transaction = conn.transaction()?;
+        transaction.execute(
+            "DELETE FROM auth_codes WHERE email = ?1 AND code_type = 'otp' AND used_at IS NULL",
+            params![email],
+        )?;
+        transaction.execute(
+            r#"
+            INSERT INTO auth_codes (id, email, code_hash, code_type, expires_at)
+            VALUES (?1, ?2, ?3, 'otp', ?4)
+            "#,
+            params![code_id, email, code_hash, expires_at],
+        )?;
+        transaction.commit()
+    })();
 
-    let _ = conn.execute(
-        r#"
-        INSERT INTO auth_codes (id, email, code_hash, code_type, expires_at)
-        VALUES (?1, ?2, ?3, 'otp', ?4)
-        "#,
-        params![code_id, email, code_hash, expires_at],
-    );
+    if let Err(e) = save_result {
+        error!("Failed to save OTP verification code: {}", e);
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({
+                "success": false,
+                "error": "Unable to create a verification code. Please try again."
+            })),
+        );
+    }
 
-    let config = state.config.clone();
-    let db = state.db.clone();
-    let recipient = email.clone();
-    let code_to_send = otp_code.clone();
-    tokio::spawn(async move {
-        if let Err(e) = send_otp_email(&config, &db, &recipient, &code_to_send, &product_name).await
-        {
-            error!("Failed to send OTP verification email: {}", e);
+    drop(conn);
+    if let Err(e) = send_otp_email(
+        &state.config,
+        &state.db,
+        &email,
+        &otp_code,
+        &product_name,
+    )
+    .await
+    {
+        error!("Failed to send OTP verification email: {}", e);
+        let cleanup_conn = state.db.lock().await;
+        if let Err(cleanup_error) = cleanup_conn.execute(
+            "DELETE FROM auth_codes WHERE id = ?1 AND code_type = 'otp' AND used_at IS NULL",
+            params![code_id],
+        ) {
+            error!("Failed to remove undelivered OTP verification code: {}", cleanup_error);
         }
-    });
+        return (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({
+                "success": false,
+                "error": "Unable to deliver the verification code. Please try again."
+            })),
+        );
+    }
 
     (
         StatusCode::OK,
         Json(json!({
             "success": true,
-            "message": "6-digit verification code has been sent to your email."
+            "message": "A 6-digit verification code is being delivered to your email."
         })),
     )
 }

@@ -815,27 +815,27 @@ pub async fn get_node_relay_success_rate(db: &DbPool, node_id: &str) -> f32 {
     (sent as f32 / total as f32 * 100.0).clamp(0.0, 100.0)
 }
 
-pub async fn get_spool_stats(db: &DbPool) -> (i64, i64, i64) {
+pub async fn get_spool_stats(db: &DbPool) -> rusqlite::Result<(i64, i64, i64)> {
     let conn = db.lock().await;
     let pending: i64 = conn.query_row(
         "SELECT COUNT(*) FROM mail_spool WHERE status = 'pending' OR status = 'relaying'",
         [],
         |r| r.get(0),
-    ).unwrap_or(0);
+    )?;
 
     let sent: i64 = conn.query_row(
         "SELECT COUNT(*) FROM mail_spool WHERE status = 'sent'",
         [],
         |r| r.get(0),
-    ).unwrap_or(0);
+    )?;
 
     let failed: i64 = conn.query_row(
         "SELECT COUNT(*) FROM mail_spool WHERE status = 'failed'",
         [],
         |r| r.get(0),
-    ).unwrap_or(0);
+    )?;
 
-    (pending, sent, failed)
+    Ok((pending, sent, failed))
 }
 
 pub async fn is_mail_responder_cooldown(db: &DbPool, email: &str, cooldown_days: i64) -> bool {

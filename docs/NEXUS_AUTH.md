@@ -14,9 +14,11 @@
    - Netflix/Amazon-style secondary option (`"Use Email OTP instead"`).
    - Codes are SHA-256 hashed in `auth_codes`, expire in 10 minutes, and enforce a 5-attempt limit.
    - Supports `allow_create: false` on Sign In: returns `404` (`account_exists: false`) for unregistered emails so clients can prompt **"Create an account"**.
+   - `/otp/send` replaces prior unused codes transactionally and reports success only after the email is delivered or safely queued; persistence or delivery failures return an error.
 3. **Magic Link** (`POST /api/auth/magic-link`, `GET /api/auth/verify-magic-link`)
    - Single-use 32-byte random token (15-minute TTL) verified via `GET /admin/auth/verify?token=...`.
    - Deep-links into Android Mobile via `nexus-mobile://auth-callback?token=...`.
+   - `/magic-link` reports persistence or delivery failures instead of returning success for a link that cannot be used.
 4. **Password Reset + Instant Login (Spotify-Style)** (`POST /api/auth/password-reset/request`, `POST /api/auth/password-reset/confirm`)
    - Generates **both** a 1-hour `password_reset` token (`/admin/auth/reset?token=...`) and a 15-minute `magic_link` token (`/admin/auth/verify?token=...`).
    - Sends one email with **"Log in immediately without a password →"** and **"Reset Password →"**.

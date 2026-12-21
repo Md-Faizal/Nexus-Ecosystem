@@ -20,6 +20,7 @@ export function ServicesPage({
 }) {
   const [sub, setSub] = useState('services');
   const q = (query || '').trim().toLowerCase();
+  const spoolQueue = mailStatus?.spool_queue;
 
   const filtered = services.filter(
     (s) =>
@@ -150,17 +151,28 @@ export function ServicesPage({
           <div className="divide-y divide-white/[0.06] text-xs">
             <div className="py-2.5 flex items-center justify-between">
               <span className="text-slate-400">Pending spool</span>
-              <span className="font-mono-code text-white">{mailStatus?.pending_count ?? 0}</span>
+              <span className="font-mono-code text-white">
+                {spoolQueue?.pending ?? (refreshing ? 'Loading…' : 'Unavailable')}
+              </span>
             </div>
             <div className="py-2.5 flex items-center justify-between">
               <span className="text-slate-400">Sent</span>
-              <span className="font-mono-code text-white">{mailStatus?.sent_count ?? 0}</span>
+              <span className="font-mono-code text-white">
+                {spoolQueue?.sent ?? (refreshing ? 'Loading…' : 'Unavailable')}
+              </span>
             </div>
             <div className="py-2.5 flex items-center justify-between">
               <span className="text-slate-400">Failed</span>
-              <span className="font-mono-code text-white">{mailStatus?.failed_count ?? 0}</span>
+              <span className="font-mono-code text-white">
+                {spoolQueue?.failed ?? (refreshing ? 'Loading…' : 'Unavailable')}
+              </span>
             </div>
           </div>
+          {spoolQueue?.last_error && (
+            <p className="text-xs text-rose-300 break-words" role="status">
+              Latest relay error: {spoolQueue.last_error}
+            </p>
+          )}
         </section>
       )}
     </div>

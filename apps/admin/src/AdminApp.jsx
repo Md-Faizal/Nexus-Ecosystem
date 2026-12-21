@@ -227,7 +227,7 @@ export default function AdminApp({ user, onLogout }) {
       if (val(2)?.services) setServices(val(2).services);
       if (val(3)) setStoreApps(val(3).apps || (Array.isArray(val(3)) ? val(3) : []));
       if (val(4)) setOciStatus(val(4));
-      if (val(5)) setMailStatus(val(5));
+      setMailStatus(val(5));
       if (Array.isArray(val(6))) setMessages(val(6));
       if (Array.isArray(val(7))) setProjects(val(7));
       if (Array.isArray(val(8))) setAccessLogs(val(8));

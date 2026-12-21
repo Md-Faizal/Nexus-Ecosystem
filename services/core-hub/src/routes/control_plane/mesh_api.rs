@@ -1657,8 +1657,21 @@ pub async fn drain_spool_to_best_node(state: &SharedState) -> usize {
     dispatched
 }
 
-pub async fn get_mail_relay_status(State(state): State<SharedState>) -> Json<serde_json::Value> {
-    let (pending, sent, failed) = crate::db::get_spool_stats(&state.db).await;
+pub async fn get_mail_relay_status(State(state): State<SharedState>) -> Response {
+    let (pending, sent, failed) = match crate::db::get_spool_stats(&state.db).await {
+        Ok(stats) => stats,
+        Err(e) => {
+            error!("Failed to read mail relay spool status: {}", e);
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({
+                    "success": false,
+                    "error": "Mail relay status is temporarily unavailable"
+                })),
+            )
+                .into_response();
+        }
+    };
     let candidates = compute_candidate_relay_scores(&state).await;
 
     let resend_key = if !state.config.resend_api_key.trim().is_empty() {
@@ -1712,6 +1725,7 @@ pub async fn get_mail_relay_status(State(state): State<SharedState>) -> Json<ser
         "mesh_nodes": candidates,
         "optimal_node": candidates.first().map(|c| c.node_id.clone())
     }))
+    .into_response()
 }
 
 pub async fn trigger_mail_spool_drain(State(state): State<SharedState>) -> Json<serde_json::Value> {
