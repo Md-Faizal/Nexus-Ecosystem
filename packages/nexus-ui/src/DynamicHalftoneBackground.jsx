@@ -279,7 +279,7 @@ export function DynamicHalftoneBackground({ className = '', drawFromBottom = tru
     <canvas
       ref={canvasRef}
       aria-hidden="true"
-      className={`pointer-events-none fixed inset-0 z-0 ${className}`}
+      className={`pointer-events-none fixed inset-0 z-0 nexus-halftone-background ${className}`}
     />
   );
 }
