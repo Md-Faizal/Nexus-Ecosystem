@@ -536,6 +536,7 @@ pub async fn list_nodes(State(state): State<SharedState>) -> Json<Vec<NodeInfo>>
         if let Some(sess) = sessions.get(&id) {
             node.status = "online".into();
             node.last_seen_secs = sess.last_seen.elapsed().as_secs();
+            node.features = sess.features.clone();
             node.models = sess.models.clone();
             node.telemetry = sess.latest_telemetry.clone();
             node.authenticated = sess.authenticated;
@@ -669,12 +670,13 @@ pub async fn update_node_features(
     Path(node_id): Path<String>,
     Json(payload): Json<FeatureUpdatePayload>,
 ) -> impl IntoResponse {
-    let sessions = state.fleet.sessions.read().await;
-    let session = match sessions.get(&node_id) {
+    let mut sessions = state.fleet.sessions.write().await;
+    let session = match sessions.get_mut(&node_id) {
         Some(s) => s,
         None => return (StatusCode::NOT_FOUND, Json(serde_json::json!({"error": "Node not connected"}))),
     };
 
+    let features = payload.features;
     let frame = serde_json::json!({
         "frame_id": 2,
         "node_id": "hub",
@@ -682,13 +684,16 @@ pub async fn update_node_features(
         "msg": {
             "type": "config_sync",
             "payload": {
-                "features": payload.features,
+                "features": features.clone(),
                 "poll_interval_secs": payload.poll_interval_secs
             }
         }
     });
 
-    let _ = session.ws_tx.send(frame.to_string()).await;
+    if session.ws_tx.send(frame.to_string()).await.is_err() {
+        return (StatusCode::BAD_GATEWAY, Json(serde_json::json!({"error": "Failed to send feature configuration"})));
+    }
+    session.features = features;
     (StatusCode::OK, Json(serde_json::json!({"status": "updated"})))
 }
 

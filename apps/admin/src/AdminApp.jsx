@@ -248,8 +248,8 @@ export default function AdminApp({ user, onLogout }) {
   const runAction = async (id, fn, okMsg) => {
     setBusyAction(id);
     try {
-      await fn();
-      notify('success', okMsg);
+      const result = await fn();
+      notify('success', typeof okMsg === 'function' ? okMsg(result) : okMsg);
       await fetchAll();
       return true;
     } catch (err) {
@@ -561,11 +561,43 @@ export default function AdminApp({ user, onLogout }) {
             fleetNodes={fleetNodes}
             storeApps={storeApps}
             ociStatus={ociStatus}
-            advanced={advanced}
             query={query}
             busyAction={busyAction}
             onRefresh={fetchAll}
             refreshing={refreshing}
+            onNodeCommand={(nodeId, action, args = []) =>
+              runAction(
+                `node-${nodeId}-${action}`,
+                async () => {
+                  const result = await nexusAuth.request(
+                    `/api/fleet/nodes/${encodeURIComponent(nodeId)}/command`,
+                    {
+                      method: 'POST',
+                      body: JSON.stringify({ action, args }),
+                    }
+                  );
+                  if (result?.success === false) {
+                    throw new Error(result.stderr || `${action} failed on ${nodeId}.`);
+                  }
+                  return result;
+                },
+                (result) =>
+                  result?.stdout?.trim()
+                    ? `${action} completed on ${nodeId}: ${result.stdout.trim().slice(0, 120)}`
+                    : `${action} completed on ${nodeId}.`
+              )
+            }
+            onNodeFeatures={(nodeId, features, pollIntervalSecs) =>
+              runAction(
+                `node-${nodeId}-config`,
+                () =>
+                  nexusAuth.request(`/api/fleet/nodes/${encodeURIComponent(nodeId)}/features`, {
+                    method: 'POST',
+                    body: JSON.stringify({ features, poll_interval_secs: pollIntervalSecs }),
+                  }),
+                `Feature configuration sent to ${nodeId}.`
+              )
+            }
             onStoreAction={(appId, action) =>
               runAction(
                 `store-${appId}-${action}`,
