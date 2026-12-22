@@ -9,6 +9,7 @@ pub mod middleware;
 pub mod models;
 pub mod oci_allocator;
 pub mod quorum;
+pub mod r2_backup;
 pub mod routes;
 pub mod secrets;
 pub mod state;
@@ -158,6 +159,9 @@ pub async fn run_server(config: AppConfig) -> Result<(), Box<dyn std::error::Err
 
     // Spawn optional native Rust OCI Capacity Allocator addon (ENABLE_OCI_ALLOCATOR=true)
     oci_allocator::start_oci_allocator(state.clone());
+
+    // Spawn optional direct Cloudflare R2 SQLite backup worker (ENABLE_R2_BACKUP=true)
+    r2_backup::start_r2_backup_worker(state.clone());
 
     let write_only_secret_routes = Router::new()
         .route(
