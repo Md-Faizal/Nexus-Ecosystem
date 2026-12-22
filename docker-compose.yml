@@ -1,14 +1,11 @@
 services:
   personal-site:
     container_name: personal-site-rust
-    build:
-      context: .
-      dockerfile: Dockerfile
-      args:
-        BUILDKIT_INLINE_CACHE: "1"
-    image: personal-site:latest
+    image: ${NEXUS_HUB_IMAGE:-ghcr.io/md-faizal/personal-site-rust:latest}
     restart: unless-stopped
     network_mode: host
+    env_file:
+      - .env
     environment:
       - PORT=${PORT:-3002}
       - DB_PATH=${DB_PATH:-/app/database-litefs/messages.db}
@@ -31,12 +28,11 @@ services:
       - RESEND_API_KEY=${RESEND_API_KEY:-}
       - NEXUS_RESEND_KEY_ENCRYPTION_KEY=${NEXUS_RESEND_KEY_ENCRYPTION_KEY:-}
     volumes:
-      # Pre-compiled CI binary & SPA assets (zero docker build on VMs)
-      - /home/ubuntu/stack/apps/personal-site/personal-site-rust:/app/personal-site-rust:ro
+      # Frontend static assets (deploy independently via rsync)
       - /home/ubuntu/stack/apps/personal-site/frontend/dist:/app/frontend/dist:ro
       # Persistent SQLite database directory (keeps .db, -wal, -shm together across container recreates)
       - /home/ubuntu/stack/apps/personal-site/backend:/app/data
-      # LiteFS distributed SQLite FUSE mount (same pattern as MacOS.db; rshared required for FUSE)
+      # LiteFS distributed SQLite FUSE mount (rshared required for FUSE)
       - /home/ubuntu/MacOS-Production/database-litefs:/app/database-litefs:rshared
       # Dynamic uploads (profile pics, project images)
       - /home/ubuntu/stack/apps/personal-site/public:/app/public
@@ -44,16 +40,12 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - /home/ubuntu/stack/ops/ipc:/run/stack-service-ipc
       - /usr/local/bin/docker-static:/usr/local/bin/docker:ro
-    # Reserve ~200 MiB for Linux/Nginx/SSH on 952 MiB VMs to prevent swap-thrashing
-    deploy:
-      resources:
-        limits:
-          memory: 750M
-        reservations:
-          memory: 32M
+    # Hard limit: mem_limit == memswap_limit prevents container swap thrashing on 952 MiB VMs
+    mem_limit: ${HUB_MEM_LIMIT:-112m}
+    memswap_limit: ${HUB_MEM_LIMIT:-112m}
+    cpus: ${HUB_CPUS:-0.4}
     logging:
       driver: "json-file"
       options:
         max-size: "5m"
         max-file: "2"
-
