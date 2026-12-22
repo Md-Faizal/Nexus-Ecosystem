@@ -7,6 +7,7 @@ pub mod mail_gateway;
 pub mod mailer;
 pub mod middleware;
 pub mod models;
+pub mod oci_allocator;
 pub mod quorum;
 pub mod routes;
 pub mod secrets;
@@ -155,6 +156,9 @@ pub async fn run_server(config: AppConfig) -> Result<(), Box<dyn std::error::Err
     // Spawn Native Rust Mail Auto-Responder Engine (Direct IMAP Ingress & SMTP Acknowledgment)
     auto_responder::start_auto_responder(state.clone());
 
+    // Spawn optional native Rust OCI Capacity Allocator addon (ENABLE_OCI_ALLOCATOR=true)
+    oci_allocator::start_oci_allocator(state.clone());
+
     let write_only_secret_routes = Router::new()
         .route(
             "/resend-api-key",
@@ -198,6 +202,7 @@ pub async fn run_server(config: AppConfig) -> Result<(), Box<dyn std::error::Err
         .route("/oci-allocator/status", get(routes::health_api::get_oci_status))
         .route("/oci-allocator/trigger", post(routes::health_api::trigger_oci_check))
         .route("/oci-allocator/send-mail", post(routes::health_api::send_oci_digest))
+        .route("/oci-allocator/control", post(routes::health_api::control_oci_allocator))
         .merge(write_only_secret_routes)
         .route(
             "/fleet/nodes",

@@ -13,7 +13,7 @@ use tracing::{error, info, warn};
 ///
 /// Priority:
 ///   1. User-set custom SMTP (notification_email + smtp_password in DB settings)
-///   2. Config defaults → stalwart-mail or Brevo relay on port 587
+///   2. Config defaults → Stalwart Mail SMTP relay on port 587
 ///
 /// TLS mode is controlled by `config.smtp_tls`:
 ///   "tls"      → implicit TLS (port 465)
@@ -84,7 +84,7 @@ pub async fn build_transport(
         }
     }
 
-    // 2. Default: configured host (Brevo relay or internal Stalwart)
+    // 2. Default: configured SMTP host (Stalwart Mail)
     let transport = build_transport_for(
         &config.smtp_host,
         config.smtp_port,
@@ -179,7 +179,7 @@ async fn send_via_resend_with_text(
     }
 }
 
-/// Send email via standard SMTP transport (Brevo / Stalwart / Gmail)
+/// Send email via standard SMTP transport (Stalwart / custom SMTP)
 pub async fn send_via_smtp(
     config: &AppConfig,
     db: &DbPool,
@@ -280,7 +280,7 @@ async fn send_via_smtp_with_sender_and_text(
 
 /// Dispatch email through the Nexus Resilient Multi-Tier Engine:
 ///   Tier 1A: Resend Cloud HTTPS API (Port 443 - zero block risk)
-///   Tier 1B: Primary SMTP Relay (Brevo / Stalwart port 587 STARTTLS)
+///   Tier 1B: Primary SMTP Relay (Stalwart port 587 STARTTLS)
 ///   Tier 2:  Doomsday Local Mesh Spool (SQLite buffer + Reverse WS Drain)
 pub async fn dispatch_resilient_email(
     config: &AppConfig,
@@ -396,7 +396,7 @@ async fn dispatch_resilient_email_with_sender_and_text(
                 return Ok(());
             }
             Err(e) => {
-                warn!("Tier 1A (Resend) failed: {}. Falling back to Tier 1B (Brevo/SMTP)...", e);
+                warn!("Tier 1A (Resend) failed: {}. Falling back to Tier 1B (Stalwart SMTP)...", e);
                 cloud_errors.push(format!("Resend: {}", e));
             }
         }
@@ -404,7 +404,7 @@ async fn dispatch_resilient_email_with_sender_and_text(
         cloud_errors.push("Resend: unconfigured API key".into());
     }
 
-    // ── Tier 1B: Primary SMTP Relay (Brevo port 587) ─────────────────────────
+    // ── Tier 1B: Primary SMTP Relay (Stalwart port 587) ─────────────────────
     match send_via_smtp_with_sender_and_text(
         config,
         db,
@@ -417,7 +417,7 @@ async fn dispatch_resilient_email_with_sender_and_text(
     .await
     {
         Ok(_) => {
-            let _ = mark_mail_spool_sent(db, &mail_id, "brevo_smtp").await;
+            let _ = mark_mail_spool_sent(db, &mail_id, "stalwart_smtp").await;
             return Ok(());
         }
         Err(e) => {

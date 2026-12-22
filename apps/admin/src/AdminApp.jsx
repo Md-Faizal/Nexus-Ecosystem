@@ -648,6 +648,24 @@ export default function AdminApp({ user, onLogout }) {
                 'OCI capacity check triggered.'
               )
             }
+            onOciTogglePause={(paused) =>
+              runAction(
+                'oci-control',
+                () =>
+                  nexusAuth.request('/api/oci-allocator/control', {
+                    method: 'POST',
+                    body: JSON.stringify({ paused }),
+                  }),
+                paused ? 'OCI allocator paused.' : 'OCI allocator resumed.'
+              )
+            }
+            onOciSendDigest={() =>
+              runAction(
+                'oci-digest',
+                () => nexusAuth.request('/api/oci-allocator/send-mail', { method: 'POST' }),
+                'OCI status digest sent via Stalwart.'
+              )
+            }
             onPurgeDummy={() =>
               runAction(
                 'purge-dummy',

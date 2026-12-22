@@ -653,7 +653,7 @@ pub async fn test_email(
     let subject = "Nexus Fleet Mail Resilience Probe (Tier 1 & 2)";
     let body = r#"<div style="font-family:sans-serif;padding:24px;background:#0d0e12;color:#f3f4f6;border-radius:12px;border:1px solid #262626;">
         <h2 style="color:#89ff00;margin-top:0;">⚡ Nexus Fleet Mail Delivery Verified</h2>
-        <p>Your Rust Axum server resilient mail cascade (Resend Cloud API / Brevo Relay / Doomsday Mesh Spool) is operating with full failover protection.</p>
+        <p>Your Rust Axum server resilient mail cascade (Resend Cloud API / Stalwart Mail SMTP / Doomsday Mesh Spool) is operating with full failover protection.</p>
         <p style="font-size:12px;color:#888;">Dispatched via Nexus Fleet Resilient Dispatcher</p>
     </div>"#.to_string();
 
@@ -669,127 +669,59 @@ pub async fn test_email(
 pub async fn send_oci_digest(
     State(state): State<SharedState>,
 ) -> impl IntoResponse {
-    let script_path = "/home/ubuntu/stack/ops/scripts/oci_stack_allocator.py";
-    if std::path::Path::new(script_path).exists() {
-        let output = tokio::process::Command::new("python3")
-            .arg(script_path)
-            .arg("--send-mail")
-            .output()
-            .await;
-
-        match output {
-            Ok(out) if out.status.success() => {
-                Json(serde_json::json!({
-                    "success": true,
-                    "message": "OCI Capacity Hunter digest dispatched to configured emails."
-                }))
-            }
-            Ok(out) => {
-                let err = String::from_utf8_lossy(&out.stderr).to_string();
-                Json(serde_json::json!({
-                    "success": false,
-                    "error": if err.is_empty() { "Command failed".into() } else { err }
-                }))
-            }
-            Err(e) => {
-                Json(serde_json::json!({
-                    "success": false,
-                    "error": e.to_string()
-                }))
-            }
-        }
-    } else {
-        // Fallback: send directly via Brevo mailer using current state file
-        let state_path = "/home/ubuntu/stack/ops/oci_state.json";
-        let state_content = std::fs::read_to_string(state_path).unwrap_or_default();
-        let state_val: serde_json::Value = serde_json::from_str(&state_content).unwrap_or_default();
-
-        let recipient = "me@faizal.uk, mohammad0faizal@gmail.com";
-        let subject = format!("⚡ [OCI Capacity Hunter] Manual Digest ({})", Utc::now().format("%Y-%m-%d %H:%M UTC"));
-        let body = format!(
-            r#"<div style="font-family:sans-serif;padding:24px;background:#0b0c10;color:#f0f0f0;border-radius:12px;">
-                <h2 style="color:#89ff00;">⚡ OCI Capacity Hunter Manual Digest</h2>
-                <p>Status: <strong>{}</strong></p>
-                <p>Total Retries: <strong>{}</strong></p>
-                <p>Attempts Today: <strong>{}</strong></p>
-                <p>Latest Message: <span style="color:#f87171;">{}</span></p>
-                <p>Last Attempt: {}</p>
-            </div>"#,
-            state_val.get("status").and_then(|v| v.as_str()).unwrap_or("SEARCHING"),
-            state_val.get("total_attempts").and_then(|v| v.as_i64()).unwrap_or(0),
-            state_val.get("attempts_today").and_then(|v| v.as_i64()).unwrap_or(0),
-            state_val.get("last_message").and_then(|v| v.as_str()).unwrap_or("Active"),
-            state_val.get("last_attempt_at").and_then(|v| v.as_str()).unwrap_or("N/A")
-        );
-
-        match send_report_email(&state.config, &state.db, recipient, &subject, body).await {
-            Ok(_) => Json(serde_json::json!({ "success": true, "message": "Manual digest sent to me@faizal.uk & mohammad0faizal@gmail.com" })),
-            Err(e) => Json(serde_json::json!({ "success": false, "error": e }))
-        }
+    match crate::oci_allocator::send_digest_email(&state.config, &state.db).await {
+        Ok(transport) => Json(serde_json::json!({
+            "success": true,
+            "transport": transport,
+            "message": format!("OCI Allocator digest dispatched via {transport}.")
+        })),
+        Err(e) => Json(serde_json::json!({
+            "success": false,
+            "error": e
+        })),
     }
 }
 
 pub async fn get_oci_status() -> impl IntoResponse {
-    let state_paths = [
-        "/home/ubuntu/stack/ops/oci_state.json",
-        "/home/ubuntu/stack/apps/personal-site/public/assets/oci_state.json",
-        "public/assets/oci_state.json",
-    ];
-    for path in state_paths {
-        if let Ok(content) = tokio::fs::read_to_string(path).await {
-            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&content) {
-                return (axum::http::StatusCode::OK, Json(val)).into_response();
-            }
-        }
-    }
-    (
-        axum::http::StatusCode::OK,
-        Json(serde_json::json!({
-            "status": "NOT_CONFIGURED",
-            "message": "OCI state file not yet initialized"
-        })),
-    ).into_response()
+    let st = crate::oci_allocator::load_state();
+    (axum::http::StatusCode::OK, Json(st)).into_response()
 }
 
 pub async fn trigger_oci_check(
-    State(_state): State<SharedState>,
+    State(state): State<SharedState>,
 ) -> impl IntoResponse {
-    let script_path = "/home/ubuntu/stack/ops/scripts/oci_stack_allocator.py";
-    if std::path::Path::new(script_path).exists() {
-        let output = tokio::process::Command::new("python3")
-            .arg(script_path)
-            .output()
-            .await;
-
-        match output {
-            Ok(out) if out.status.success() => {
-                let stdout = String::from_utf8_lossy(&out.stdout).to_string();
-                Json(serde_json::json!({
-                    "success": true,
-                    "message": "OCI Allocator check executed successfully.",
-                    "output": stdout
-                }))
-            }
-            Ok(out) => {
-                let err = String::from_utf8_lossy(&out.stderr).to_string();
-                let out_str = String::from_utf8_lossy(&out.stdout).to_string();
-                Json(serde_json::json!({
-                    "success": false,
-                    "error": if err.is_empty() { out_str } else { err }
-                }))
-            }
-            Err(e) => {
-                Json(serde_json::json!({
-                    "success": false,
-                    "error": e.to_string()
-                }))
-            }
-        }
-    } else {
-        Json(serde_json::json!({
+    match crate::oci_allocator::run_check_once(&state.config, &state.db, true).await {
+        Ok(st) => Json(serde_json::json!({
+            "success": true,
+            "message": st.last_message.clone(),
+            "state": st
+        })),
+        Err(e) => Json(serde_json::json!({
             "success": false,
-            "error": "OCI allocator script not found on host"
-        }))
+            "error": e
+        })),
+    }
+}
+
+#[derive(serde::Deserialize)]
+pub struct OciControlRequest {
+    pub paused: bool,
+    pub min_spacing_sec: Option<i64>,
+}
+
+pub async fn control_oci_allocator(
+    Json(req): Json<OciControlRequest>,
+) -> impl IntoResponse {
+    match crate::oci_allocator::set_paused(req.paused, req.min_spacing_sec).await {
+        Ok(st) => Json(serde_json::json!({
+            "success": true,
+            "message": if req.paused { "OCI Allocator paused." } else { "OCI Allocator resumed." },
+            "state": st
+        })),
+        Err(e) => Json(serde_json::json!({
+            "success": false,
+            "error": e
+        })),
     }
 }
 

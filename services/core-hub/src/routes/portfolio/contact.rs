@@ -54,7 +54,7 @@ pub async fn save_message(
         return Json(ApiResponse::<()>::err("Database error"));
     }
 
-    // Trigger background email dispatch via Brevo relay
+    // Trigger background email dispatch via configured mail relay (Stalwart)
     let state_clone = state.clone();
     let ip_clone = ip.clone();
     tokio::spawn(async move {

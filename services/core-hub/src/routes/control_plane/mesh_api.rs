@@ -1968,8 +1968,8 @@ pub async fn get_mail_relay_status(State(state): State<SharedState>) -> Response
         (false, "not configured")
     };
 
-    let brevo_host = &state.config.smtp_host;
-    let brevo_user = &state.config.smtp_user;
+    let smtp_host = &state.config.smtp_host;
+    let smtp_user = &state.config.smtp_user;
 
     let last_spool_error = {
         let conn = state.db.lock().await;
@@ -1989,11 +1989,11 @@ pub async fn get_mail_relay_status(State(state): State<SharedState>) -> Response
                 "details": resend_details,
                 "protocol": "HTTPS REST (Port 443)"
             },
-            "brevo": {
+            "stalwart": {
                 "status": "standby_failover",
-                "host": brevo_host,
-                "user": brevo_user,
-                "protocol": "STARTTLS (Port 587)"
+                "host": smtp_host,
+                "user": smtp_user,
+                "protocol": "STARTTLS / JMAP"
             }
         },
         "mail_gateway": {

@@ -3,9 +3,11 @@ import {
   Bot,
   Boxes,
   Cpu,
+  Mail,
   Monitor,
   Network,
   Package,
+  Pause,
   Pencil,
   Play,
   Plus,
@@ -186,6 +188,8 @@ export function ClusterPage({
   onForgetNode,
   onStoreAction,
   onOciTrigger,
+  onOciTogglePause,
+  onOciSendDigest,
   onPurgeDummy,
 }) {
   const [sub, setSub] = useState('nodes');
@@ -672,22 +676,111 @@ export function ClusterPage({
           </section>
 
           {ociStatus && (
-            <section className="squircle-surface p-5 flex flex-wrap items-center justify-between gap-3">
-              <div className="space-y-0.5">
-                <div className="text-sm font-semibold text-white">OCI Capacity Allocator</div>
-                <div className="text-xs font-mono-code text-slate-400">
-                  {ociStatus.status || ociStatus.message || 'Active'}
+            <section className="squircle-surface p-5 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-semibold text-white">OCI Capacity Allocator</span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-mono-code uppercase tracking-wider border ${
+                        ociStatus.status === 'ALLOCATED'
+                          ? 'border-[#89ff00]/40 text-[#89ff00] bg-[#89ff00]/10'
+                          : ociStatus.status === 'PAUSED'
+                            ? 'border-amber-400/40 text-amber-300 bg-amber-400/10'
+                            : ociStatus.status === 'RATE_LIMIT' || ociStatus.status === 'API_ERROR' || ociStatus.status === 'AUTH_ERROR'
+                              ? 'border-red-400/40 text-red-300 bg-red-400/10'
+                              : 'border-white/15 text-slate-300 bg-white/[0.04]'
+                      }`}
+                    >
+                      {ociStatus.status || 'UNKNOWN'}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-mono-code border border-white/10 text-slate-400">
+                      {ociStatus.enabled ? 'ADDON ON' : 'ADDON OFF'}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-mono-code border border-white/10 text-slate-400">
+                      {ociStatus.mail_transport === 'stalwart_jmap' ? 'MAIL: STALWART JMAP' : 'MAIL: CORE'}
+                    </span>
+                  </div>
+                  <div className="text-xs font-mono-code text-slate-400">
+                    {ociStatus.last_message || ociStatus.message || 'Ready'}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={Boolean(busyAction)}
+                    onClick={onOciTrigger}
+                    className="liquid-glass-pill inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium text-slate-200 cursor-pointer disabled:opacity-50"
+                  >
+                    <Play className="w-3.5 h-3.5 text-[#89ff00]" />
+                    Run check
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(busyAction)}
+                    onClick={() => onOciTogglePause?.(!ociStatus.paused)}
+                    className="liquid-glass-pill inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium text-slate-200 cursor-pointer disabled:opacity-50"
+                  >
+                    {ociStatus.paused ? (
+                      <>
+                        <Play className="w-3.5 h-3.5 text-amber-300" />
+                        Resume
+                      </>
+                    ) : (
+                      <>
+                        <Pause className="w-3.5 h-3.5 text-amber-300" />
+                        Pause
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(busyAction)}
+                    onClick={onOciSendDigest}
+                    className="liquid-glass-pill inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium text-slate-200 cursor-pointer disabled:opacity-50"
+                  >
+                    <Mail className="w-3.5 h-3.5 text-sky-300" />
+                    Send digest
+                  </button>
                 </div>
               </div>
-              <button
-                type="button"
-                disabled={Boolean(busyAction)}
-                onClick={onOciTrigger}
-                className="liquid-glass-pill inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium text-slate-200 cursor-pointer disabled:opacity-50"
-              >
-                <Play className="w-3.5 h-3.5 text-[#89ff00]" />
-                Run check
-              </button>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono-code">
+                <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] px-3 py-2">
+                  <div className="text-[10px] text-slate-500 uppercase">Region</div>
+                  <div className="text-slate-200 truncate">{ociStatus.region || 'unset'}</div>
+                </div>
+                <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] px-3 py-2">
+                  <div className="text-[10px] text-slate-500 uppercase">Attempts (Today / Total)</div>
+                  <div className="text-slate-200">{ociStatus.attempts_today ?? 0} / {ociStatus.total_attempts ?? 0}</div>
+                </div>
+                <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] px-3 py-2">
+                  <div className="text-[10px] text-slate-500 uppercase">Pacing</div>
+                  <div className="text-slate-200">{Math.round((ociStatus.min_spacing_sec || 1200) / 60)}m min</div>
+                </div>
+                <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] px-3 py-2">
+                  <div className="text-[10px] text-slate-500 uppercase">Last Attempt</div>
+                  <div className="text-slate-200 truncate">{ociStatus.last_attempt_at || 'never'}</div>
+                </div>
+              </div>
+
+              {Array.isArray(ociStatus.recent_attempts) && ociStatus.recent_attempts.length > 0 && (
+                <div className="border-t border-white/[0.06] pt-3 space-y-1.5">
+                  <div className="text-[10px] font-mono-code uppercase tracking-wider text-slate-500">
+                    Recent Attempts
+                  </div>
+                  <div className="divide-y divide-white/[0.05] text-xs font-mono-code max-h-40 overflow-y-auto">
+                    {ociStatus.recent_attempts.slice(0, 6).map((a, idx) => (
+                      <div key={`${a.time}-${idx}`} className="py-1.5 flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-slate-400">{a.time}</span>
+                        <span className="text-slate-200">{a.status}</span>
+                        <span className="text-slate-500 truncate max-w-[260px]">{a.message}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </section>
           )}
         </div>
