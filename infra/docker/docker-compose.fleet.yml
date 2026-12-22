@@ -1,0 +1,143 @@
+# Standardized Nexus Fleet Docker Compose Template
+#
+# Usage (per node, driven by node-specific .env):
+#   docker compose -f infra/docker/docker-compose.fleet.yml --profile <profile> up -d
+#
+# Profiles:
+#   hub-blue / hub-green       -> nexus-hub (ex personal-site-rust) blue/green slots
+#   macos-blue / macos-green   -> macos-server warm/standby slots
+#   mail                       -> stalwart-mail (SINGLE active writer per domain)
+#   tunnel                     -> cloudflared ingress connector
+#   mc                         -> minecraft-server-manager (GCP pro)
+#
+# Design rule:
+#   mem_limit == memswap_limit on every service to forbid container swap thrashing.
+#   All secrets, IPs, ports, and node identities are injected via .env (no hardcoding).
+
+name: nexus-fleet
+
+services:
+  # ── Nexus Hub (API, Auth, Admin, optional OCI Allocator / R2 backup) ────────
+  nexus-hub-blue:
+    image: ${NEXUS_HUB_IMAGE:-nexus-hub:latest}
+    container_name: nexus-hub-blue
+    profiles: ["hub-blue"]
+    restart: unless-stopped
+    network_mode: host
+    env_file: ${ENV_FILE:-.env}
+    environment:
+      PORT: ${HUB_BLUE_PORT:-3002}
+      LITEFS_DIR: ${LITEFS_DIR:-/var/lib/litefs}
+    mem_limit: ${HUB_MEM_LIMIT:-112m}
+    memswap_limit: ${HUB_MEM_LIMIT:-112m}
+    cpus: ${HUB_CPUS:-0.4}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:${HUB_BLUE_PORT:-3002}/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  nexus-hub-green:
+    image: ${NEXUS_HUB_IMAGE:-nexus-hub:latest}
+    container_name: nexus-hub-green
+    profiles: ["hub-green"]
+    restart: unless-stopped
+    network_mode: host
+    env_file: ${ENV_FILE:-.env}
+    environment:
+      PORT: ${HUB_GREEN_PORT:-3003}
+      LITEFS_DIR: ${LITEFS_DIR:-/var/lib/litefs}
+    mem_limit: ${HUB_MEM_LIMIT:-112m}
+    memswap_limit: ${HUB_MEM_LIMIT:-112m}
+    cpus: ${HUB_CPUS:-0.4}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:${HUB_GREEN_PORT:-3003}/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  # ── macOS Business WebOS (Warm / Sleep Blue-Green Slots) ────────────────────
+  macos-server-blue:
+    image: ${MACOS_SERVER_IMAGE:-macos-server:latest}
+    container_name: macos-server-blue
+    profiles: ["macos-blue"]
+    restart: unless-stopped
+    env_file: ${ENV_FILE:-.env}
+    ports:
+      - "127.0.0.1:${MACOS_BLUE_PORT:-3001}:3001"
+      - "127.0.0.1:${MACOS_BLUE_PORTAL_PORT:-3005}:3005"
+    mem_limit: ${MACOS_MEM_LIMIT:-128m}
+    memswap_limit: ${MACOS_MEM_LIMIT:-128m}
+    cpus: ${MACOS_CPUS:-0.5}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3001/health >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  macos-server-green:
+    image: ${MACOS_SERVER_IMAGE:-macos-server:latest}
+    container_name: macos-server-green
+    profiles: ["macos-green"]
+    restart: unless-stopped
+    env_file: ${ENV_FILE:-.env}
+    ports:
+      - "127.0.0.1:${MACOS_GREEN_PORT:-3004}:3001"
+      - "127.0.0.1:${MACOS_GREEN_PORTAL_PORT:-3006}:3005"
+    mem_limit: ${MACOS_MEM_LIMIT:-128m}
+    memswap_limit: ${MACOS_MEM_LIMIT:-128m}
+    cpus: ${MACOS_CPUS:-0.5}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3001/health >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  # ── Stalwart Mail (Single Active Writer — never run two sharing one DB) ─────
+  stalwart-mail:
+    image: ${STALWART_IMAGE:-stalwartlabs/stalwart:latest}
+    container_name: stalwart-mail
+    profiles: ["mail"]
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ${STALWART_ETC_DIR:-/home/ubuntu/stack/apps/personal-site/mail/etc}:/etc/stalwart
+      - ${STALWART_DATA_DIR:-/home/ubuntu/stack/apps/personal-site/mail/data}:/var/lib/stalwart
+    # Tuned for SQLite or 16 MiB RocksDB cache (prevents 544 MiB memory spikes).
+    mem_limit: ${STALWART_MEM_LIMIT:-192m}
+    memswap_limit: ${STALWART_MEM_LIMIT:-192m}
+    cpus: ${STALWART_CPUS:-0.8}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/healthz/ready || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 25s
+
+  # ── Cloudflare Tunnel Connector ─────────────────────────────────────────────
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: cloudflared
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    network_mode: host
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARED_TOKEN}
+    mem_limit: ${CLOUDFLARED_MEM_LIMIT:-48m}
+    memswap_limit: ${CLOUDFLARED_MEM_LIMIT:-48m}
+    cpus: ${CLOUDFLARED_CPUS:-0.25}
+
+  # ── Minecraft Server Manager (GCP pro) ──────────────────────────────────────
+  minecraft-server-manager:
+    image: ${MC_MANAGER_IMAGE:-minecraft-server-manager:latest}
+    container_name: minecraft-server-manager
+    profiles: ["mc"]
+    restart: unless-stopped
+    network_mode: host
+    env_file: ${ENV_FILE:-.env}
+    mem_limit: ${MC_MEM_LIMIT:-96m}
+    memswap_limit: ${MC_MEM_LIMIT:-96m}
+    cpus: ${MC_CPUS:-0.3}
