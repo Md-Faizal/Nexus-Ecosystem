@@ -26,7 +26,8 @@ pub fn open_database(path: &Path) -> Result<DbPool> {
         let _ = conn.execute_batch(
             "PRAGMA busy_timeout=5000;
              PRAGMA temp_store=MEMORY;
-             PRAGMA cache_size=-16000;",
+             PRAGMA cache_size=-16000;
+             PRAGMA mmap_size=0;",
         );
         info!(
             "Connected to read-only LiteFS SQLite replica at {:?} (skipping init_schema)",
@@ -41,7 +42,9 @@ pub fn open_database(path: &Path) -> Result<DbPool> {
          PRAGMA synchronous=NORMAL;
          PRAGMA busy_timeout=5000;
          PRAGMA temp_store=MEMORY;
-         PRAGMA cache_size=-16000;",
+         PRAGMA cache_size=-16000;
+         PRAGMA mmap_size=0;
+         PRAGMA wal_autocheckpoint=1000;",
     );
     if let Err(err) = init_schema(&conn) {
         let msg = err.to_string().to_lowercase();
@@ -651,7 +654,41 @@ pub async fn track_visitor(db: &DbPool, ip: &str, user_agent: &str, path: &str) 
         "INSERT INTO visitors (ip, user_agent, path) VALUES (?1, ?2, ?3)",
         params![ip, user_agent, path],
     ) {
-        error!("Visitor tracking error: {}", e);
+        if is_readonly_db_error(&e) {
+            tracing::debug!("Skipping visitor tracking write on read-only replica: {}", e);
+        } else {
+            error!("Visitor tracking error: {}", e);
+        }
+    }
+}
+
+/// Returns true when SQLite reports a read-only database (expected on LiteFS replicas).
+pub fn is_readonly_db_error(err: &rusqlite::Error) -> bool {
+    let msg = err.to_string().to_lowercase();
+    msg.contains("readonly") || msg.contains("read-only")
+}
+
+/// Retries a transient SQLITE_BUSY / SQLITE_LOCKED operation up to 3 times with short backoff.
+pub async fn retry_on_busy<T, F>(mut op: F) -> rusqlite::Result<T>
+where
+    F: FnMut() -> rusqlite::Result<T>,
+{
+    let delays_ms = [25u64, 75, 175];
+    let mut attempt = 0usize;
+    loop {
+        match op() {
+            Ok(val) => return Ok(val),
+            Err(err) if attempt < delays_ms.len() => {
+                let msg = err.to_string().to_lowercase();
+                if msg.contains("busy") || msg.contains("locked") {
+                    tokio::time::sleep(std::time::Duration::from_millis(delays_ms[attempt])).await;
+                    attempt += 1;
+                    continue;
+                }
+                return Err(err);
+            }
+            Err(err) => return Err(err),
+        }
     }
 }
 
