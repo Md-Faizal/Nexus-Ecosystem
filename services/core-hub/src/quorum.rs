@@ -615,6 +615,8 @@ async fn persist_lease(state: &SharedState, lease: &LeaderLeaseNoticePayload) {
 /// Periodic background watcher: re-elects `cluster_leader` whenever the active lease expires or disconnects.
 pub fn start_quorum_monitor(state: SharedState) {
     tokio::spawn(async move {
+        // Give peer WebSocket agents a moment to connect before the first election tick.
+        tokio::time::sleep(Duration::from_secs(10)).await;
         let mut interval = tokio::time::interval(Duration::from_secs(poll_interval_secs()));
         loop {
             interval.tick().await;

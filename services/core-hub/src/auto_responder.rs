@@ -60,16 +60,33 @@ pub fn start_auto_responder(state: SharedState) {
     let _ = rustls::crypto::ring::default_provider().install_default();
 
     tokio::spawn(async move {
-        info!("🦀 Native Rust Auto-Responder: Initialized background engine for me@faizal.uk");
-        // Initial pause to allow database and mailserver to settle
-        tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+        info!("Native Rust Auto-Responder: Initialized (leader-gated, backoff on errors)");
+        // Initial pause to allow database, quorum, and mailserver to settle
+        tokio::time::sleep(std::time::Duration::from_secs(12)).await;
 
+        let mut consecutive_errors: u32 = 0;
         loop {
-            if let Err(e) = check_inbox_and_reply(&state).await {
-                // Network or connection errors logged at debug/warn
-                warn!("Rust Auto-Responder cycle notice: {}", e);
+            if !crate::quorum::is_local_leader(&state, "cluster_leader").await {
+                tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                continue;
             }
-            tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+            match check_inbox_and_reply(&state).await {
+                Ok(_) => {
+                    consecutive_errors = 0;
+                    tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+                }
+                Err(e) => {
+                    consecutive_errors = consecutive_errors.saturating_add(1);
+                    let backoff_secs = (15u64 * (1u64 << consecutive_errors.min(5))).min(300);
+                    if consecutive_errors == 1 || consecutive_errors % 5 == 0 {
+                        warn!(
+                            "Rust Auto-Responder notice (attempt {}, next retry in {}s): {}",
+                            consecutive_errors, backoff_secs, e
+                        );
+                    }
+                    tokio::time::sleep(std::time::Duration::from_secs(backoff_secs)).await;
+                }
+            }
         }
     });
 }
