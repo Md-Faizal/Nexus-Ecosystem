@@ -139,8 +139,8 @@ pub async fn run_server(config: AppConfig) -> Result<(), Box<dyn std::error::Err
         jwt_secret,
     });
 
-    // Spawn 24h health report background cron
-    tokio::spawn(health::run_scheduled_reporter(config.clone(), db.clone()));
+    // Spawn 24h health report background cron (leader-gated + atomic singleton claim)
+    tokio::spawn(health::run_scheduled_reporter(state.clone()));
 
     // Spawn Score-Weighted Quorum Lease Watcher
     quorum::start_quorum_monitor(state.clone());

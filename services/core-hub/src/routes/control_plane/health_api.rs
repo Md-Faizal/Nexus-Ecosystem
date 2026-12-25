@@ -95,27 +95,34 @@ pub async fn get_node_stats() -> impl IntoResponse {
     let cpu_load_pct = ((System::load_average().one / sys.cpus().len().max(1) as f64) * 100.0).clamp(0.0, 100.0) as u64;
 
     let host_name = System::host_name().unwrap_or_default();
-    let node_name = std::env::var("NODE_NAME").unwrap_or_else(|_| {
-        if host_name.contains("container-of-souls") {
-            "container-of-souls".into()
-        } else if host_name.contains("prometheus") {
-            "prometheus".into()
-        } else {
-            "my-mac".into()
-        }
+    let node_name = std::env::var("NODE_NAME")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| host_name.clone());
+    let node_role = std::env::var("NODE_ROLE").unwrap_or_else(|_| "peer".into());
+    let node_ip = std::env::var("NODE_IP").unwrap_or_default();
+
+    let os_name = System::name().unwrap_or_else(|| "Linux".into());
+    let os_version = System::os_version().unwrap_or_default();
+    let os_label = format!("{} {}", os_name, os_version).trim().to_string();
+
+    let disks = sysinfo::Disks::new_with_refreshed_list();
+    let root_disk = disks.iter().find(|d| {
+        d.mount_point().to_str() == Some("/") || d.mount_point().to_str() == Some("C:\\")
     });
-
-    let (node_role, node_ip, _cloud_label) = if node_name == "prometheus" || host_name.contains("prometheus") {
-        ("Auxiliary Engine & Game Host", "35.208.86.56", "Google Cloud Platform")
-    } else if node_name == "container-of-souls" || host_name.contains("container-of-souls") || std::env::var("NODE_ROLE").unwrap_or_default() == "failsafe" || std::env::var("NODE_ROLE").unwrap_or_default() == "standby" {
-        ("High-Availability Failsafe & Compute", "10.0.0.195", "Oracle Cloud")
+    let (disk_total, disk_avail, disk_used, disk_pct) = if let Some(d) = root_disk {
+        let total = d.total_space();
+        let avail = d.available_space();
+        let used = total.saturating_sub(avail);
+        let pct = if total > 0 {
+            ((used as f64 / total as f64) * 100.0).round() as u64
+        } else {
+            0
+        };
+        (total, avail, used, pct)
     } else {
-        ("Active Ingress & Core Fabric", "10.0.0.86", "Oracle Cloud")
+        (0, 0, 0, 0)
     };
-
-    let os_name = System::name().unwrap_or_else(|| "Ubuntu".into());
-    let os_version = System::os_version().unwrap_or_else(|| "24.04 LTS".into());
-    let os_label = format!("{} {}", os_name, os_version);
 
     Json(serde_json::json!({
         "node": node_name,
@@ -136,28 +143,12 @@ pub async fn get_node_stats() -> impl IntoResponse {
             "usedPercent": mem_pct
         },
         "disk": {
-            "totalBytes": 50839412736u64,
-            "usedBytes": 12000000000u64,
-            "availBytes": 38839412736u64,
-            "usedPercent": 24u64
+            "totalBytes": disk_total,
+            "usedBytes": disk_used,
+            "availBytes": disk_avail,
+            "usedPercent": disk_pct
         }
     }))
-}
-
-fn sanitize_slave_telemetry(slave: &mut serde_json::Value) {
-    if let Some(cpu) = slave.get_mut("cpu") {
-        let raw_pct = cpu.get("loadPercent").and_then(|p| p.as_f64()).unwrap_or(0.0);
-        let cores = cpu.get("cores").and_then(|c| c.as_f64()).unwrap_or(1.0).max(1.0);
-        let l1 = cpu.get("loadAvg").and_then(|a| a.get(0)).and_then(|v| v.as_f64()).unwrap_or(0.0);
-
-        // Safeguard against legacy (load_1 / cores * 100) clamp bug:
-        // If loadPercent is pegged at 100.0% but 1-min loadavg is normal background load (< cores * 3.5),
-        // report realistic CPU utilization (4% - 25%).
-        if raw_pct >= 99.0 && l1 < (cores * 3.5) {
-            let adjusted = ((l1 / (cores * 6.0)) * 100.0).clamp(3.5, 25.0);
-            cpu["loadPercent"] = serde_json::json!((adjusted * 10.0).round() / 10.0);
-        }
-    }
 }
 
 async fn fetch_slave_stats() -> serde_json::Value {
@@ -169,19 +160,17 @@ async fn fetch_slave_stats() -> serde_json::Value {
 
     if let Ok(Ok(mut stream)) = connect_res {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let req = "GET /stats HTTP/1.1\r\nHost: 127.0.0.1:9100\r\nUser-Agent: my-mac-cluster-probe\r\nConnection: close\r\n\r\n";
+        let req = "GET /stats HTTP/1.1\r\nHost: 127.0.0.1:9100\r\nUser-Agent: nexus-cluster-probe\r\nConnection: close\r\n\r\n";
         if stream.write_all(req.as_bytes()).await.is_ok() {
             let mut buf = Vec::new();
             if stream.read_to_end(&mut buf).await.is_ok() {
                 let response = String::from_utf8_lossy(&buf);
                 if let Some(pos) = response.find("\r\n\r\n") {
                     let body = &response[pos + 4..];
-                    if let Ok(mut json) = serde_json::from_str::<serde_json::Value>(body.trim()) {
-                        sanitize_slave_telemetry(&mut json);
+                    if let Ok(json) = serde_json::from_str::<serde_json::Value>(body.trim()) {
                         return json;
                     }
-                } else if let Ok(mut json) = serde_json::from_str::<serde_json::Value>(response.trim()) {
-                    sanitize_slave_telemetry(&mut json);
+                } else if let Ok(json) = serde_json::from_str::<serde_json::Value>(response.trim()) {
                     return json;
                 }
             }

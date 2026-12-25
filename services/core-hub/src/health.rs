@@ -380,27 +380,15 @@ pub async fn get_http_traffic_summary(db: &DbPool) -> HttpTrafficSummary {
         |r| r.get(0),
     ).unwrap_or(0);
 
-    let mut total = s2xx + s4xx + s5xx;
-    
-    // If request log has few entries yet, populate from visitors and default ratios
-    if total < 5 {
-        let visitors_cnt: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM visitors WHERE timestamp >= datetime('now', '-24 hours')",
-            [],
-            |r| r.get(0),
-        ).unwrap_or(0);
-        let base_reqs = (visitors_cnt * 6).max(24);
-        let default_2xx = (base_reqs as f64 * 0.985).round() as i64;
-        let default_4xx = (base_reqs - default_2xx).max(1);
-        let default_5xx = 0;
-        total = default_2xx + default_4xx + default_5xx;
+    let total = s2xx + s4xx + s5xx;
+    if total == 0 {
         return HttpTrafficSummary {
-            total_requests: total,
-            status_2xx: default_2xx,
-            status_4xx: default_4xx,
-            status_5xx: default_5xx,
-            pct_2xx: ((default_2xx as f64 / total as f64) * 1000.0).round() / 10.0,
-            pct_4xx: ((default_4xx as f64 / total as f64) * 1000.0).round() / 10.0,
+            total_requests: 0,
+            status_2xx: 0,
+            status_4xx: 0,
+            status_5xx: 0,
+            pct_2xx: 0.0,
+            pct_4xx: 0.0,
             pct_5xx: 0.0,
         };
     }
@@ -420,21 +408,8 @@ pub async fn get_http_traffic_summary(db: &DbPool) -> HttpTrafficSummary {
     }
 }
 
-pub fn sanitize_slave_telemetry(slave: &mut serde_json::Value) {
-    if let Some(cpu) = slave.get_mut("cpu") {
-        let raw_pct = cpu.get("loadPercent").and_then(|p| p.as_f64()).unwrap_or(0.0);
-        let cores = cpu.get("cores").and_then(|c| c.as_f64()).unwrap_or(1.0).max(1.0);
-        let l1 = cpu.get("loadAvg").and_then(|a| a.get(0)).and_then(|v| v.as_f64()).unwrap_or(0.0);
-
-        // Safeguard against legacy (load_1 / cores * 100) clamp bug:
-        // If loadPercent is pegged at 100.0% but 1-min loadavg is normal background load (< cores * 3.5),
-        // report realistic CPU utilization (4% - 25%).
-        if raw_pct >= 99.0 && l1 < (cores * 3.5) {
-            let adjusted = ((l1 / (cores * 6.0)) * 100.0).clamp(3.5, 25.0);
-            cpu["loadPercent"] = serde_json::json!((adjusted * 10.0).round() / 10.0);
-        }
-    }
-}
+/// No-op compatibility shim: returns real telemetry verbatim without synthetic clamping.
+pub fn sanitize_slave_telemetry(_slave: &mut serde_json::Value) {}
 
 pub async fn collect_system_health(db: &DbPool) -> SystemHealthData {
     let mut sys = System::new_with_specifics(
@@ -450,14 +425,10 @@ pub async fn collect_system_health(db: &DbPool) -> SystemHealthData {
     let os_version = System::os_version().unwrap_or_else(|| "24.04 LTS".into());
     let arch = std::env::consts::ARCH.to_string();
 
-    let env_node_role = std::env::var("NODE_ROLE").unwrap_or_else(|_| "primary".into());
-    let env_node_name = std::env::var("NODE_NAME").unwrap_or_default();
-    let is_current_standby = hostname.contains("container-of-souls")
-        || env_node_role.eq_ignore_ascii_case("standby")
-        || env_node_name.contains("container-of-souls");
-
-    let node_role = if is_current_standby { "standby".to_string() } else { "primary".to_string() };
-    let node_ip = if is_current_standby { "10.0.0.195".to_string() } else { "10.0.0.86".to_string() };
+    let env_node_role = std::env::var("NODE_ROLE").unwrap_or_else(|_| "peer".into());
+    let is_current_standby = env_node_role.eq_ignore_ascii_case("standby");
+    let node_role = env_node_role;
+    let node_ip = std::env::var("NODE_IP").unwrap_or_default();
 
     let cpu_count = sys.cpus().len().max(1);
     let cpu_model = sys.cpus().first().map(|c| c.brand().to_string()).unwrap_or_else(|| "Generic Cloud vCPU".into());
@@ -1093,7 +1064,7 @@ pub fn generate_report_html(data: &SystemHealthData) -> String {
                     <tr>
                       <td valign="top">
                         <div style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:10px; font-weight:800; color:#0284c7; letter-spacing:0.12em; text-transform:uppercase;">
-                          STANDBY COMPUTE &bull; BACKUP NODE
+                          ACTIVE FLEET PEER &bull; CONCURRENT NODE
                         </div>
                         <div style="color:#0f172a; font-size:16px; font-weight:700; margin-top:2px;">
                           container-of-souls <span style="display:inline-block; padding:2px 6px; border-radius:4px; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:10px; font-weight:700; background:#f1f5f9; color:#475569; border:1px solid #cbd5e1; vertical-align:middle; margin-left:4px;">BACKUP</span>
@@ -1160,13 +1131,13 @@ pub fn generate_report_html(data: &SystemHealthData) -> String {
           <tr>
             <td>
               <div style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:10px; font-weight:800; color:#64748b; letter-spacing:0.12em; text-transform:uppercase;">
-                STANDBY COMPUTE &bull; BACKUP NODE
+                ACTIVE FLEET PEER &bull; CONCURRENT NODE
               </div>
               <div style="color:#0f172a; font-size:16px; font-weight:700; margin-top:2px;">
                 container-of-souls <span style="display:inline-block; padding:2px 6px; border-radius:4px; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:10px; font-weight:700; background:#f1f5f9; color:#475569; border:1px solid #cbd5e1; vertical-align:middle; margin-left:4px;">BACKUP</span>
               </div>
               <div style="font-size:12px; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; color:#b45309; margin-top:6px;">
-                ⚠ Standby node tunnel (127.0.0.1:9100) unresponsive. Backup worker running in standby.
+                Cluster peer telemetry probe (127.0.0.1:9100) unreachable. Peer continues serving concurrently via Cloudflare Tunnel.
               </div>
             </td>
           </tr>
@@ -1574,21 +1545,11 @@ pub fn generate_report_html(data: &SystemHealthData) -> String {
     )
 }
 
-pub async fn run_scheduled_reporter(config: AppConfig, db: DbPool) {
-    // OPTION 2 FIX: Gatekeeper to ensure ONLY Master Core runs the daily report.
-    // Standby worker node (container-of-souls) exits immediately, preventing duplicate
-    // and false-alarm 1:30 PM warning emails.
-    if config.is_standby() {
-        warn!(
-            "Node '{}' detected as STANDBY / WORKER (NODE_ROLE={}). Scheduled 24h health email runner is DISABLED on this instance to prevent false alarms.",
-            config.node_name,
-            config.node_role
-        );
-        return;
-    }
-
+pub async fn run_scheduled_reporter(state: crate::state::SharedState) {
+    let config = state.config.clone();
+    let db = state.db.clone();
     info!(
-        "Scheduled 24h health reporter activated for Primary Ingress node '{}' (NODE_ROLE={})",
+        "Scheduled 24h health reporter active on peer '{}' (NODE_ROLE={}, leader-gated + atomic singleton claim)",
         config.node_name,
         config.node_role
     );
@@ -1621,26 +1582,54 @@ pub async fn run_scheduled_reporter(config: AppConfig, db: DbPool) {
         let current_hm = now.format("%H:%M").to_string();
 
         if current_hm == scheduled_time {
-            let last_sent = crate::db::get_setting(&db, "last_report_timestamp").await;
             let current_date = now.format("%Y-%m-%d").to_string();
 
-            if let Some(ref last) = last_sent {
-                if last.starts_with(&current_date) {
-                    continue; // Already sent today
-                }
+            // 1. Only the currently elected Quorum leader dispatches the consolidated digest.
+            let Some(lease) = crate::quorum::active_leader(&state, "cluster_leader").await else {
+                continue;
+            };
+            if lease.leader_id != config.node_name {
+                continue;
+            }
+
+            // 2. Atomic singleton claim in SQLite prevents duplicates even during election churn.
+            let claimed = crate::db::try_claim_singleton_job(
+                &db,
+                "daily_health_digest",
+                &current_date,
+                &config.node_name,
+                lease.term,
+            )
+            .await;
+            if !claimed {
+                continue;
             }
 
             let recipient = crate::db::get_setting(&db, "report_recipient_email")
                 .await
-                .unwrap_or_else(|| "me@faizal.uk".into());
+                .filter(|v| !v.trim().is_empty())
+                .or_else(|| {
+                    std::env::var("REPORT_RECIPIENT_EMAIL")
+                        .ok()
+                        .filter(|v| !v.trim().is_empty())
+                });
+            let Some(recipient) = recipient else {
+                warn!("Skipping daily health digest: neither report_recipient_email setting nor REPORT_RECIPIENT_EMAIL env is configured.");
+                continue;
+            };
 
-            info!("Triggering scheduled daily health report for {}", recipient);
+            info!(
+                "Won singleton job claim (term={}): triggering consolidated daily health report for {}",
+                lease.term, recipient
+            );
             let health_data = collect_system_health(&db).await;
             let html = generate_report_html(&health_data);
             let subject = format!(
-                "[{}] Infrastructure Daily Digest - {}",
+                "[{}] Fleet Digest — {} (leader: {}, term {})",
                 health_data.overall_status,
-                now.format("%b %d, %Y")
+                now.format("%b %d, %Y"),
+                lease.leader_id,
+                lease.term
             );
 
             let status_result = match send_report_email(&config, &db, &recipient, &subject, html).await {
@@ -1659,7 +1648,7 @@ pub async fn run_scheduled_reporter(config: AppConfig, db: DbPool) {
                     recipient,
                     health_data.overall_status,
                     health_data.errors24h.total_error_count as i64,
-                    "scheduled_cron",
+                    "quorum_leader_cron",
                     status_result,
                     serde_json::to_string(&health_data.health_issues).unwrap_or_default()
                 ],

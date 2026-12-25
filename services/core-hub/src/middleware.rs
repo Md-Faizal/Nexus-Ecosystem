@@ -274,18 +274,39 @@ pub async fn leader_write_forward_middleware(
         return next.run(req).await;
     }
 
-    let leader_id_opt = {
-        let leases = state.quorum.leases.read().await;
-        leases.get("cluster_leader").map(|l| l.leader_id.clone())
-    };
+    if let Some(incoming_term) = req
+        .headers()
+        .get("x-nexus-term")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<u64>().ok())
+    {
+        let current = state
+            .quorum
+            .current_term
+            .load(std::sync::atomic::Ordering::SeqCst);
+        if incoming_term > current {
+            state
+                .quorum
+                .current_term
+                .store(incoming_term, std::sync::atomic::Ordering::SeqCst);
+            let mut leases = state.quorum.leases.write().await;
+            if let Some(local) = leases.get("cluster_leader") {
+                if local.leader_id == state.config.node_name && local.term < incoming_term {
+                    leases.remove("cluster_leader");
+                }
+            }
+        }
+    }
 
-    if let Some(leader_id) = leader_id_opt {
-        if leader_id != state.config.node_name {
+    let leader_opt = crate::quorum::active_leader(&state, "cluster_leader").await;
+
+    if let Some(leader) = leader_opt {
+        if leader.leader_id != state.config.node_name {
             if let Some((_, leader_url)) = state
                 .config
                 .peer_endpoints
                 .iter()
-                .find(|(id, _)| id == &leader_id)
+                .find(|(id, _)| id == &leader.leader_id)
             {
                 let pq = req
                     .uri()
@@ -302,6 +323,7 @@ pub async fn leader_write_forward_middleware(
                         let mut fwd = cli
                             .request(method, target_url)
                             .header("x-nexus-forwarded", "1")
+                            .header("x-nexus-term", leader.term.to_string())
                             .body(body_bytes);
                         for (k, v) in headers_copy.iter() {
                             if k != "host" && k != "content-length" {
@@ -325,6 +347,17 @@ pub async fn leader_write_forward_middleware(
                 )
                     .into_response();
             }
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(serde_json::json!({
+                    "success": false,
+                    "error": format!(
+                        "Quorum leader '{}' is active but missing from PEER_ENDPOINTS; refusing local write to prevent split-brain",
+                        leader.leader_id
+                    )
+                })),
+            )
+                .into_response();
         }
     }
 

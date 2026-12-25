@@ -49,7 +49,7 @@ impl QuorumState {
     pub async fn load_persisted_leases(&self, db: &crate::db::DbPool) {
         let conn = db.lock().await;
         if let Ok(mut stmt) = conn.prepare(
-            "SELECT scope, leader_node_id, leader_tier, term, db_epoch, score, all_clouds_dark FROM quorum_leases",
+            "SELECT scope, leader_node_id, leader_tier, term, db_epoch, score, all_clouds_dark, CAST(strftime('%s', expires_at) AS INTEGER) FROM quorum_leases",
         ) {
             if let Ok(rows) = stmt.query_map([], |row| {
                 let tier_str: String = row.get(2)?;
@@ -68,7 +68,8 @@ impl QuorumState {
                     term: row.get::<_, i64>(3)?.max(1) as u64,
                     db_epoch: row.get::<_, i64>(4)?.max(0) as u64,
                     score: row.get::<_, f64>(5)? as f32,
-                    lease_ttl_secs: 45,
+                    lease_ttl_secs: lease_ttl_secs(),
+                    expires_at_unix: row.get::<_, Option<i64>>(7)?.unwrap_or(0).max(0) as u64,
                     all_clouds_dark: row.get::<_, i64>(6)? != 0,
                 })
             }) {
@@ -96,6 +97,70 @@ fn now_millis() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
+}
+
+pub fn lease_ttl_secs() -> u64 {
+    std::env::var("QUORUM_LEASE_TTL_SECS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|v| *v >= 15)
+        .unwrap_or(45)
+}
+
+fn vote_timeout_ms() -> u64 {
+    std::env::var("QUORUM_VOTE_TIMEOUT_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|v| *v >= 100)
+        .unwrap_or(450)
+}
+
+fn poll_interval_secs() -> u64 {
+    std::env::var("QUORUM_POLL_SECS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|v| *v >= 5)
+        .unwrap_or(20)
+}
+
+pub fn is_lease_valid(lease: &LeaderLeaseNoticePayload) -> bool {
+    if lease.expires_at_unix == 0 {
+        return false;
+    }
+    now_secs() < lease.expires_at_unix
+}
+
+/// Returns the currently valid (non-expired) leader lease for `scope`, if any.
+pub async fn active_leader(state: &SharedState, scope: &str) -> Option<LeaderLeaseNoticePayload> {
+    let leases = state.quorum.leases.read().await;
+    leases.get(scope).filter(|l| is_lease_valid(l)).cloned()
+}
+
+/// Returns true only if this node holds a valid (non-expired) lease for `scope`.
+pub async fn is_local_leader(state: &SharedState, scope: &str) -> bool {
+    active_leader(state, scope)
+        .await
+        .map(|l| l.leader_id == state.config.node_name)
+        .unwrap_or(false)
+}
+
+fn measure_local_fitness(is_cloud: bool, all_clouds_dark: bool) -> (f32, f32, f32, u64, u64) {
+    let mut sys = sysinfo::System::new();
+    sys.refresh_cpu_all();
+    sys.refresh_memory();
+    let cpu_usage = sys.global_cpu_usage();
+    let total_mb = (sys.total_memory() / (1024 * 1024)).max(1);
+    let used_mb = sys.used_memory() / (1024 * 1024);
+    let ram_used_pct = (used_mb as f32 / total_mb as f32 * 100.0).clamp(0.0, 100.0);
+    let fitness = compute_fitness_score(
+        total_mb,
+        used_mb,
+        cpu_usage,
+        is_cloud,
+        all_clouds_dark,
+        true,
+    );
+    (fitness.fitness_pct, cpu_usage, ram_used_pct, total_mb, used_mb)
 }
 
 pub async fn collect_candidates(
@@ -157,55 +222,60 @@ pub async fn collect_candidates(
             .map(|s| s.tier)
             .unwrap_or_else(|| NodeTier::from_hostname_and_os(&hostname, &os, false));
 
-        let (cpu_usage, ram_used_pct, total_ram_mb, used_ram_mb) = if let Some(ref tel) = tel_opt {
-            let cpu = tel
-                .get("cpu")
-                .and_then(|c| c.get("usage_pct"))
-                .and_then(|v| v.as_f64())
-                .unwrap_or(15.0) as f32;
-            let mem = tel.get("memory");
-            let total_bytes = mem
-                .and_then(|m| m.get("total_bytes"))
-                .and_then(|v| v.as_u64())
-                .unwrap_or(0);
-            let used_bytes = mem
-                .and_then(|m| m.get("used_bytes"))
-                .and_then(|v| v.as_u64())
-                .unwrap_or(0);
-            let (t_mb, u_mb) = if total_bytes > 0 {
-                (total_bytes / (1024 * 1024), used_bytes / (1024 * 1024))
-            } else {
-                let t = mem
-                    .and_then(|m| m.get("total_mb"))
+        let (cpu_usage, ram_used_pct, total_ram_mb, used_ram_mb, has_real_telemetry) =
+            if let Some(ref tel) = tel_opt {
+                let cpu = tel
+                    .get("cpu")
+                    .and_then(|c| c.get("usage_pct"))
+                    .and_then(|v| v.as_f64())
+                    .map(|v| v as f32);
+                let mem = tel.get("memory");
+                let total_bytes = mem
+                    .and_then(|m| m.get("total_bytes"))
                     .and_then(|v| v.as_u64())
-                    .unwrap_or(8000);
-                let u = mem
-                    .and_then(|m| m.get("used_mb"))
+                    .unwrap_or(0);
+                let used_bytes = mem
+                    .and_then(|m| m.get("used_bytes"))
                     .and_then(|v| v.as_u64())
-                    .unwrap_or(4000);
-                (t, u)
-            };
-            let used_pct = if t_mb > 0 {
-                (u_mb as f32 / t_mb as f32 * 100.0).clamp(0.0, 100.0)
+                    .unwrap_or(0);
+                let (t_mb, u_mb) = if total_bytes > 0 {
+                    (total_bytes / (1024 * 1024), used_bytes / (1024 * 1024))
+                } else {
+                    let t = mem
+                        .and_then(|m| m.get("total_mb"))
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(0);
+                    let u = mem
+                        .and_then(|m| m.get("used_mb"))
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(0);
+                    (t, u)
+                };
+                if t_mb > 0 {
+                    let used_pct = (u_mb as f32 / t_mb as f32 * 100.0).clamp(0.0, 100.0);
+                    (cpu.unwrap_or(0.0), used_pct, t_mb, u_mb, true)
+                } else {
+                    (0.0, 100.0, 0, 0, false)
+                }
             } else {
-                50.0
+                (0.0, 100.0, 0, 0, false)
             };
-            (cpu, used_pct, t_mb, u_mb)
-        } else {
-            (10.0, 40.0, 8000, 3200)
-        };
 
-        let computed = compute_fitness_score(
-            total_ram_mb,
-            used_ram_mb,
-            cpu_usage,
-            tier.is_cloud(),
-            all_clouds_dark,
-            online,
-        );
-        let fitness_pct = score_report
-            .map(|s| s.fitness_pct)
-            .unwrap_or(computed.fitness_pct);
+        let fitness_pct = if let Some(s) = score_report {
+            s.fitness_pct
+        } else if has_real_telemetry {
+            compute_fitness_score(
+                total_ram_mb,
+                used_ram_mb,
+                cpu_usage,
+                tier.is_cloud(),
+                all_clouds_dark,
+                online,
+            )
+            .fitness_pct
+        } else {
+            0.0
+        };
 
         let (app_installed, db_epoch) = if let Some(aid) = app_id {
             let st = installed_states
@@ -258,28 +328,14 @@ pub async fn collect_candidates(
         } else {
             0
         };
-        let mut sys = sysinfo::System::new();
-        sys.refresh_cpu_all();
-        sys.refresh_memory();
-        let cpu_usage = sys.global_cpu_usage();
-        let total_mb = (sys.total_memory() / (1024 * 1024)).max(1);
-        let used_mb = sys.used_memory() / (1024 * 1024);
-        let free_mb = total_mb.saturating_sub(used_mb);
-        let ram_used_pct = (used_mb as f32 / total_mb as f32) * 100.0;
-        let fitness = compute_fitness_score(
-            total_mb,
-            used_mb,
-            cpu_usage,
-            is_cloud_hub,
-            all_clouds_dark,
-            true,
-        );
+        let (fitness_pct, cpu_usage, ram_used_pct, _total_mb, _used_mb) =
+            measure_local_fitness(is_cloud_hub, all_clouds_dark);
         candidates.push(QuorumCandidate {
             node_id: hub_id,
             tier,
             arch: std::env::consts::ARCH.to_string(),
             online: true,
-            fitness_pct: fitness.fitness_pct,
+            fitness_pct,
             cpu_usage_pct: cpu_usage,
             ram_used_pct,
             db_epoch: hub_ep,
@@ -291,12 +347,21 @@ pub async fn collect_candidates(
     (candidates, all_clouds_dark)
 }
 
-/// Runs a live score-weighted Quorum Vote across connected mesh nodes (including Mobile witnesses)
-/// and awards/persists the winning Leader Lease for `scope`.
+/// Runs a live score-weighted Quorum Vote across connected mesh nodes (requiring a strict majority).
 pub async fn elect_leader_for_scope(
     state: &SharedState,
     scope: &str,
     preferred_candidate: Option<String>,
+) -> Result<ElectionRecord, String> {
+    elect_leader_for_scope_with_options(state, scope, preferred_candidate, false).await
+}
+
+/// Runs a live score-weighted Quorum Vote with optional break-glass `force_unsafe` override.
+pub async fn elect_leader_for_scope_with_options(
+    state: &SharedState,
+    scope: &str,
+    preferred_candidate: Option<String>,
+    force_unsafe: bool,
 ) -> Result<ElectionRecord, String> {
     let app_id = scope.strip_prefix("app:");
     let thresholds: OverflowThresholds = crate::db::get_overflow_thresholds(&state.db).await;
@@ -353,7 +418,7 @@ pub async fn elect_leader_for_scope(
 
     let req_frame = serde_json::json!({
         "frame_id": 20,
-        "node_id": "hub",
+        "node_id": state.config.node_name,
         "timestamp": now_millis(),
         "msg": {
             "type": "quorum_vote_request",
@@ -372,23 +437,26 @@ pub async fn elect_leader_for_scope(
         }
     }
 
-    // Hub itself casts deterministic evaluation vote as coordinator witness
+    // Hub itself casts deterministic evaluation vote using its real sysinfo fitness score
     let hub_known_epoch = if let Some(aid) = app_id {
         crate::db::latest_db_epoch_for_app(&state.db, aid).await
     } else {
         chosen.db_epoch
     };
+    let is_cloud_hub = !state.config.node_role.eq_ignore_ascii_case("survivor")
+        && !state.config.node_role.eq_ignore_ascii_case("edge");
+    let (hub_fitness_score, _, _, _, _) = measure_local_fitness(is_cloud_hub, all_clouds_dark);
     let mut votes = vec![evaluate_quorum_vote(
         &vote_req,
         &state.config.node_name,
-        92.0,
+        hub_fitness_score,
         hub_known_epoch,
         term,
     )];
 
-    // Collect remote votes within a tight 450ms window so API calls never hang
+    // Collect remote votes within configured window so API calls never hang
     if remote_voters > 0 {
-        let deadline = tokio::time::Instant::now() + Duration::from_millis(450);
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(vote_timeout_ms());
         while votes.len() <= remote_voters {
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
             if remaining.is_zero() {
@@ -409,7 +477,17 @@ pub async fn elect_leader_for_scope(
     let votes_for = votes.iter().filter(|v| v.granted).count();
     let votes_against = votes.len().saturating_sub(votes_for);
     let quorum_needed = (votes.len() / 2) + 1;
-    let won = votes_for >= quorum_needed || preferred_candidate.is_some();
+    let won = if votes_for >= quorum_needed {
+        true
+    } else if force_unsafe {
+        warn!(
+            "BREAK-GLASS force_unsafe enabled for election {} ('{}'): overriding failed quorum ({}/{})",
+            election_id, scope, votes_for, votes.len()
+        );
+        true
+    } else {
+        false
+    };
 
     let winner_id = if won {
         Some(chosen.node_id.clone())
@@ -422,6 +500,8 @@ pub async fn elect_leader_for_scope(
     };
 
     if let Some(ref leader_id) = winner_id {
+        let ttl = lease_ttl_secs();
+        let expires_at_unix = now_secs() + ttl;
         let lease = LeaderLeaseNoticePayload {
             term,
             scope: scope.to_string(),
@@ -429,7 +509,8 @@ pub async fn elect_leader_for_scope(
             leader_tier: chosen.tier,
             score: chosen.fitness_pct,
             db_epoch: chosen.db_epoch,
-            lease_ttl_secs: 45,
+            lease_ttl_secs: ttl,
+            expires_at_unix,
             all_clouds_dark,
         };
         persist_lease(state, &lease).await;
@@ -444,7 +525,7 @@ pub async fn elect_leader_for_scope(
 
         let notice_frame = serde_json::json!({
             "frame_id": 21,
-            "node_id": "hub",
+            "node_id": state.config.node_name,
             "timestamp": now_millis(),
             "msg": {
                 "type": "leader_lease_notice",
@@ -503,10 +584,11 @@ async fn persist_lease(state: &SharedState, lease: &LeaderLeaseNoticePayload) {
     };
 
     let conn = state.db.lock().await;
+    let ttl_expr = format!("+{} seconds", lease.lease_ttl_secs.max(15));
     let _ = conn.execute(
         r#"
         INSERT INTO quorum_leases (scope, leader_node_id, leader_tier, term, db_epoch, score, all_clouds_dark, expires_at, updated_at)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, datetime('now', '+45 seconds'), CURRENT_TIMESTAMP)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, datetime('now', ?8), CURRENT_TIMESTAMP)
         ON CONFLICT(scope) DO UPDATE SET
             leader_node_id = excluded.leader_node_id,
             leader_tier = excluded.leader_tier,
@@ -524,15 +606,16 @@ async fn persist_lease(state: &SharedState, lease: &LeaderLeaseNoticePayload) {
             lease.term as i64,
             lease.db_epoch as i64,
             lease.score as f64,
-            if lease.all_clouds_dark { 1i64 } else { 0i64 }
+            if lease.all_clouds_dark { 1i64 } else { 0i64 },
+            ttl_expr
         ],
     );
 }
 
-/// Periodic background watcher: re-elects `cluster_leader` whenever the active lease holder disconnects.
+/// Periodic background watcher: re-elects `cluster_leader` whenever the active lease expires or disconnects.
 pub fn start_quorum_monitor(state: SharedState) {
     tokio::spawn(async move {
-        let mut interval = tokio::time::interval(Duration::from_secs(20));
+        let mut interval = tokio::time::interval(Duration::from_secs(poll_interval_secs()));
         loop {
             interval.tick().await;
             let need_election = {
@@ -540,12 +623,15 @@ pub fn start_quorum_monitor(state: SharedState) {
                 match leases.get("cluster_leader") {
                     None => true,
                     Some(lease) => {
-                        if lease.leader_id == state.config.node_name {
+                        if !is_lease_valid(lease) {
+                            true
+                        } else if lease.leader_id == state.config.node_name {
+                            // Renew local leader lease if still within TTL
                             false
                         } else {
                             let sessions = state.fleet.sessions.read().await;
                             match sessions.get(&lease.leader_id) {
-                                Some(sess) => sess.last_seen.elapsed().as_secs() > 45,
+                                Some(sess) => sess.last_seen.elapsed().as_secs() > lease.lease_ttl_secs,
                                 None => true,
                             }
                         }
@@ -875,6 +961,41 @@ mod tests {
         assert!(!dispatched_offline, "offline node must queue install cleanly instead of failing");
         let pending = db::list_node_app_states(&cos_state.db).await;
         assert!(pending.iter().any(|s| s.node_id == "offline-gaming-pc" && s.container_status == "updating"));
+    }
+
+    #[tokio::test]
+    async fn expired_lease_is_rejected() {
+        let state = temp_test_state("node-a", "peer");
+        let expired = LeaderLeaseNoticePayload {
+            term: 5,
+            scope: "cluster_leader".into(),
+            leader_id: "node-a".into(),
+            leader_tier: NodeTier::CloudPeer,
+            score: 80.0,
+            db_epoch: 1,
+            lease_ttl_secs: 45,
+            expires_at_unix: now_secs().saturating_sub(10),
+            all_clouds_dark: false,
+        };
+        assert!(!is_lease_valid(&expired));
+        {
+            let mut leases = state.quorum.leases.write().await;
+            leases.insert("cluster_leader".into(), expired);
+        }
+        assert!(active_leader(&state, "cluster_leader").await.is_none());
+        assert!(!is_local_leader(&state, "cluster_leader").await);
+    }
+
+    #[tokio::test]
+    async fn singleton_job_claim_allows_only_one_winner() {
+        let state = temp_test_state("node-a", "peer");
+        let w1 = db::try_claim_singleton_job(&state.db, "daily_health_digest", "2026-12-25", "node-a", 3).await;
+        let w2 = db::try_claim_singleton_job(&state.db, "daily_health_digest", "2026-12-25", "node-b", 3).await;
+        let w3 = db::try_claim_singleton_job(&state.db, "daily_health_digest", "2026-12-25", "node-c", 4).await;
+        let winners = [w1, w2, w3].into_iter().filter(|b| *b).count();
+        assert_eq!(winners, 1, "exactly one node may claim the daily digest per date");
+        // Next day is independently claimable
+        assert!(db::try_claim_singleton_job(&state.db, "daily_health_digest", "2026-12-26", "node-b", 5).await);
     }
 }
 

@@ -455,6 +455,15 @@ fn init_schema(conn: &Connection) -> Result<()> {
             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
         );
 
+        CREATE TABLE IF NOT EXISTS singleton_jobs (
+            job_key TEXT NOT NULL,
+            run_date TEXT NOT NULL,
+            owner_node TEXT NOT NULL,
+            term INTEGER NOT NULL DEFAULT 0,
+            claimed_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (job_key, run_date)
+        );
+
         CREATE TABLE IF NOT EXISTS store_app_secrets (
             app_id TEXT NOT NULL,
             env_key TEXT NOT NULL,
@@ -1469,4 +1478,23 @@ pub async fn record_db_snapshot(
         ],
     )?;
     Ok(())
+}
+
+/// Atomically claims a once-per-day singleton job (e.g. consolidated health digest email).
+/// Returns `true` for the single winning node/term, and `false` for all duplicate attempts.
+pub async fn try_claim_singleton_job(
+    db: &DbPool,
+    job_key: &str,
+    run_date: &str,
+    owner_node: &str,
+    term: u64,
+) -> bool {
+    let conn = db.lock().await;
+    match conn.execute(
+        "INSERT OR IGNORE INTO singleton_jobs (job_key, run_date, owner_node, term) VALUES (?1, ?2, ?3, ?4)",
+        params![job_key, run_date, owner_node, term as i64],
+    ) {
+        Ok(rows) => rows == 1,
+        Err(_) => false,
+    }
 }

@@ -639,6 +639,8 @@ pub async fn get_quorum_status(State(state): State<SharedState>) -> impl IntoRes
 pub struct ElectPayload {
     pub scope: Option<String>,
     pub preferred_node_id: Option<String>,
+    #[serde(default)]
+    pub force_unsafe: bool,
 }
 
 pub async fn trigger_quorum_election(
@@ -646,7 +648,14 @@ pub async fn trigger_quorum_election(
     Json(payload): Json<ElectPayload>,
 ) -> impl IntoResponse {
     let scope = payload.scope.unwrap_or_else(|| "cluster_leader".into());
-    match elect_leader_for_scope(&state, &scope, payload.preferred_node_id).await {
+    match crate::quorum::elect_leader_for_scope_with_options(
+        &state,
+        &scope,
+        payload.preferred_node_id,
+        payload.force_unsafe,
+    )
+    .await
+    {
         Ok(rec) => (
             StatusCode::OK,
             Json(serde_json::json!({ "success": rec.winner_id.is_some(), "election": rec })),

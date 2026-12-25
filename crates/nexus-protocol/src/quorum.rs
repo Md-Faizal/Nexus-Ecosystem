@@ -128,13 +128,13 @@ pub fn compute_fitness_score(
     let fitness_pct = (resource_score * tier_factor).clamp(0.0, 100.0);
 
     let role_label = if is_cloud && fitness_pct >= 85.0 {
-        "👑 Active Cloud Coordinator".to_string()
+        "Active Cloud Leader".to_string()
     } else if is_cloud {
-        "⚡ Warm Quorum Standby".to_string()
+        "Active Cloud Peer".to_string()
     } else if all_clouds_dark && fitness_pct >= 70.0 {
-        "🛡️ Local Emergency Coordinator".to_string()
+        "Local Emergency Coordinator".to_string()
     } else {
-        "🛡️ Edge Worker Standby".to_string()
+        "Edge Worker Peer".to_string()
     };
 
     ComputedFitness {
@@ -209,6 +209,8 @@ pub struct LeaderLeaseNoticePayload {
     pub score: f32,
     pub db_epoch: u64,
     pub lease_ttl_secs: u64,
+    #[serde(default)]
+    pub expires_at_unix: u64,
     pub all_clouds_dark: bool,
 }
 
