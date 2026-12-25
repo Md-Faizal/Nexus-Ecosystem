@@ -1,4 +1,3 @@
-use crate::config::AppConfig;
 use crate::db::DbPool;
 use crate::mailer::send_report_email;
 use chrono::{DateTime, Timelike, Utc};

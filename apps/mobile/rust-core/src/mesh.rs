@@ -219,6 +219,7 @@ mod tests {
                 score: 94.5,
                 db_epoch: 20,
                 lease_ttl_secs: 45,
+                expires_at_unix: 1045,
                 all_clouds_dark: false,
             }),
         };
