@@ -59,5 +59,14 @@ curl -sS -X POST \
 ---
 
 ## Prerequisites Before Enabling Unattended Auto-Promotion
-1. **Independent 3rd quorum voter outside Oracle Cloud** (so losing Oracle never leaves `pro` at `1/3` votes).
+1. **Deploy the 3rd-cloud Cloudflare Witness** (`infra/cloudflare-witness/` — free Worker + SQLite Durable Object):
+   ```bash
+   cd infra/cloudflare-witness
+   npx wrangler deploy
+   npx wrangler secret put WITNESS_SECRET
+   ```
+   Then set on all 3 VMs' `.env`:
+   - `QUORUM_WITNESS_URL=https://nexus-quorum-witness.<your-subdomain>.workers.dev`
+   - `QUORUM_WITNESS_TOKEN=<same-value-as-WITNESS_SECRET>`
+   - `CLOUD_PROVIDER=oracle` (on `my-mac`/`cos`) and `CLOUD_PROVIDER=gcp` (on `pro`)
 2. **Quarterly game day:** Rehearse one Tier 2 promotion + failback and one Cloudflare R2 SQLite snapshot restore into a temp file.

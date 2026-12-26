@@ -477,7 +477,8 @@ pub async fn elect_leader_for_scope_with_options(
     let votes_for = votes.iter().filter(|v| v.granted).count();
     let votes_against = votes.len().saturating_sub(votes_for);
     let quorum_needed = (votes.len() / 2) + 1;
-    let won = if votes_for >= quorum_needed {
+    let ttl = lease_ttl_secs();
+    let local_won = if votes_for >= quorum_needed {
         true
     } else if force_unsafe {
         warn!(
@@ -487,6 +488,25 @@ pub async fn elect_leader_for_scope_with_options(
         true
     } else {
         false
+    };
+
+    // Optional external 3rd-cloud witness (Cloudflare Worker + Durable Object).
+    // When QUORUM_WITNESS_URL + QUORUM_WITNESS_TOKEN are set, the witness must grant
+    // the lease before this node can promote (1 vote per cloud: Oracle + GCP + Cloudflare).
+    let won = if local_won && !force_unsafe {
+        match acquire_external_witness_lease(scope, &chosen.node_id, term, chosen.db_epoch, ttl).await {
+            WitnessOutcome::NotConfigured => true,
+            WitnessOutcome::Granted => true,
+            WitnessOutcome::Denied(reason) => {
+                warn!(
+                    "External witness denied lease for election {} ('{}', candidate='{}'): {}",
+                    election_id, scope, chosen.node_id, reason
+                );
+                false
+            }
+        }
+    } else {
+        local_won
     };
 
     let winner_id = if won {
@@ -500,7 +520,6 @@ pub async fn elect_leader_for_scope_with_options(
     };
 
     if let Some(ref leader_id) = winner_id {
-        let ttl = lease_ttl_secs();
         let expires_at_unix = now_secs() + ttl;
         let lease = LeaderLeaseNoticePayload {
             term,
@@ -566,6 +585,63 @@ pub async fn elect_leader_for_scope_with_options(
     }
 
     Ok(record)
+}
+
+enum WitnessOutcome {
+    NotConfigured,
+    Granted,
+    Denied(String),
+}
+
+/// Calls the optional Cloudflare Worker + Durable Object witness (`QUORUM_WITNESS_URL` +
+/// `QUORUM_WITNESS_TOKEN`) to acquire an atomic lease across independent cloud failure domains.
+async fn acquire_external_witness_lease(
+    scope: &str,
+    node_id: &str,
+    term: u64,
+    db_epoch: u64,
+    ttl_secs: u64,
+) -> WitnessOutcome {
+    let url = match std::env::var("QUORUM_WITNESS_URL") {
+        Ok(u) if !u.trim().is_empty() => u.trim().trim_end_matches('/').to_string(),
+        _ => return WitnessOutcome::NotConfigured,
+    };
+    let token = match std::env::var("QUORUM_WITNESS_TOKEN") {
+        Ok(t) if !t.trim().is_empty() => t.trim().to_string(),
+        _ => return WitnessOutcome::Denied("QUORUM_WITNESS_TOKEN missing".into()),
+    };
+    let provider = std::env::var("CLOUD_PROVIDER")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "unknown".into());
+
+    let client = match reqwest::Client::builder()
+        .timeout(Duration::from_secs(4))
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => return WitnessOutcome::Denied(format!("http_client_error: {e}")),
+    };
+
+    let endpoint = format!("{url}/lease/acquire?scope={scope}");
+    let body = serde_json::json!({
+        "scope": scope,
+        "node_id": node_id,
+        "provider": provider,
+        "term": term,
+        "db_epoch": db_epoch,
+        "ttl_secs": ttl_secs,
+    });
+
+    match client.post(&endpoint).bearer_auth(&token).json(&body).send().await {
+        Ok(resp) if resp.status().is_success() => WitnessOutcome::Granted,
+        Ok(resp) => {
+            let st = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            WitnessOutcome::Denied(format!("HTTP {st}: {}", &text[..text.len().min(120)]))
+        }
+        Err(e) => WitnessOutcome::Denied(format!("unreachable: {e}")),
+    }
 }
 
 async fn persist_lease(state: &SharedState, lease: &LeaderLeaseNoticePayload) {
