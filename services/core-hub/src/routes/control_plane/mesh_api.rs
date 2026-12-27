@@ -98,6 +98,14 @@ async fn verify_ws_credential(state: &SharedState, raw_token: &str) -> bool {
     }
     if tok.starts_with("nex_live_") {
         let hash = crate::auth::crypto::sha256_hash(tok);
+        if crate::turso::is_configured() {
+            let sql = "SELECT 1 FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ?1 AND u.status = 'active' AND (t.expires_at IS NULL OR t.expires_at > CURRENT_TIMESTAMP)";
+            if let Ok(res) = crate::turso::execute(sql, vec![crate::turso::arg_text(&hash)]).await {
+                if !crate::turso::rows_of(&res).is_empty() {
+                    return true;
+                }
+            }
+        }
         let conn = state.db.lock().await;
         return conn
             .query_row(
