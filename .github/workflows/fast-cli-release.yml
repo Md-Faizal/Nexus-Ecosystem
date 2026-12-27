@@ -173,6 +173,7 @@ jobs:
     name: "🍎 Compile macOS Agent Binary (Universal / ARM64 & Intel)"
     needs: [resolve-version]
     runs-on: macos-latest
+    continue-on-error: true
     steps:
       - name: "📥 Checkout Source Code"
         uses: actions/checkout@v4
@@ -222,6 +223,11 @@ jobs:
   deploy-cli-release:
     name: "🚀 Publish Agent Release to faizal.uk"
     needs: [resolve-version, build-linux-agent, build-windows-agent, build-macos-agent]
+    if: |
+      always() &&
+      needs.resolve-version.result == 'success' &&
+      needs.build-linux-agent.result == 'success' &&
+      needs.build-windows-agent.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: "📥 Checkout Repository"
@@ -242,6 +248,8 @@ jobs:
           path: .
 
       - name: "📥 Download macOS Agent Artifact"
+        if: needs.build-macos-agent.result == 'success'
+        continue-on-error: true
         uses: actions/download-artifact@v4
         with:
           name: macos-agent-binaries
