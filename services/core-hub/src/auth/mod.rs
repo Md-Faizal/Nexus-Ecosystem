@@ -9,6 +9,7 @@ pub mod oidc;
 pub mod pages;
 pub mod routes;
 pub mod security_questions;
+pub mod webauthn;
 
 pub use middleware::AuthenticatedUser;
 pub use routes::auth_router;

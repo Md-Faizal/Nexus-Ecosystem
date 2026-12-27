@@ -37,8 +37,19 @@
    - `GET /api/auth/openid-configuration`, `GET /api/auth/keys` (JWKS)
    - `GET/POST /api/auth/authorize`, `POST /api/auth/token`, `GET/POST /api/auth/userinfo` (also mounted at `/oauth/*`)
    - Lets registered ecosystem apps (`auth_registered_apps`) delegate sign-in and scopes (`user_app_grants`).
-9. **Personal Access Tokens (PATs)** (`POST /api/auth/tokens`, `GET /api/auth/tokens`, `DELETE /api/auth/tokens/:id`)
-   - Long-lived `nex_live_...` API tokens (SHA-256 hashed in `api_tokens`) accepted by `AuthenticatedUser` middleware alongside JWTs.
+9. **Personal Access Tokens (PATs)** (`POST /api/auth/tokens`, `GET /api/auth/tokens`, `DELETE /api/auth/tokens/:id`, `GET /api/auth/tokens/:id/reveal`)
+   - Long-lived `nex_live_...` API tokens (SHA-256 hashed in `api_tokens`) accepted by `AuthenticatedUser`, `admin_auth`, and mesh WS middleware alongside JWTs.
+   - Admin accounts store an AES-256-GCM encrypted copy so they can reveal/copy their own tokens via the Account Center eye toggle; non-admin accounts are show-once hash-only.
+10. **WebAuthn / Passkeys** (`services/core-hub/src/auth/webauthn.rs`)
+   - Matches the exact 6-route contract required by `macOS` clients:
+     - `GET /api/auth/webauthn/registration-options` *(authenticated)*
+     - `POST /api/auth/webauthn/registration-verify` *(authenticated)*
+     - `GET /api/auth/webauthn/authentication-options` *(public — supports discoverable/usernameless or `?identifier=`)*
+     - `POST /api/auth/webauthn/authentication-verify` *(public — verifies `clientDataJSON`, RP ID hash, UP flag, ES256/RS256 signature via `ring`, and monotonic `signCount`)*
+     - `GET /api/auth/webauthn/credentials` *(authenticated)*
+     - `DELETE /api/auth/webauthn/credentials/:credential_id` *(authenticated)*
+   - Single-use 5-minute challenges stored in `webauthn_challenges`; credentials persisted in `webauthn_credentials` (backed by self-hosted `sqld` / libSQL when `LIBSQL_URL` is set).
+   - RP ID & Origin are resolved dynamically from `WEBAUTHN_RP_ID` / `WEBAUTHN_ORIGIN` / `WEBAUTHN_RP_NAME` env vars or incoming `Origin` / `Host` headers.
 
 ---
 
@@ -78,11 +89,12 @@ The shared web authentication visual system and entry-point rules are documented
 - **Central PIN:** `/pin/setup`, `/pin/verify`, `/pin/update`
 - **Social OAuth:** `/google`, `/meta`, `/x`
 - **Device Flow:** `/device/code`, `/device/token`, `/device/approve`
-- **Tokens, Apps, Sessions & Grants:** `/tokens`, `/tokens/:id`, `/apps`, `/apps/:id`, `/sessions`, `/sessions/:id`, `/grants`, `/grants/:app_id`
+- **Tokens, Apps, Sessions & Grants:** `/tokens`, `/tokens/:id`, `/tokens/:id/reveal`, `/apps`, `/apps/:id`, `/sessions`, `/sessions/:id`, `/grants`, `/grants/:app_id`
+- **WebAuthn / Passkeys:** `/webauthn/registration-options`, `/webauthn/registration-verify`, `/webauthn/authentication-options`, `/webauthn/authentication-verify`, `/webauthn/credentials`, `/webauthn/credentials/:credential_id`
 - **Internal Mesh / JIT Migration:** `/internal/migrate-user`, `/internal/sync-device`, `/internal/sessions`, `/internal/sessions/:id`, `/internal/update-security`, `/internal/security-question`, `/internal/verify-security-answer`, `/internal/device/approve`
 
 ### SQLite Tables (`services/core-hub/src/db.rs`)
-`users`, `user_oauth_accounts`, `auth_codes`, `device_codes`, `user_devices`, `api_tokens`, `auth_registered_apps`, `user_app_grants`, `auth_audit_log`
+`users`, `user_oauth_accounts`, `auth_codes`, `device_codes`, `user_devices`, `api_tokens`, `webauthn_challenges`, `webauthn_credentials`, `auth_registered_apps`, `user_app_grants`, `auth_audit_log`
 
 ### Web Account Center (`/account`)
 - The web account URL is served by the portfolio app and resolves account information from the authenticated Nexus Identity APIs.

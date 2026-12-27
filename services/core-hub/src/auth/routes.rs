@@ -298,6 +298,13 @@ pub fn auth_router() -> Router<SharedState> {
         .route("/tokens", post(create_pat).get(list_pats))
         .route("/tokens/:id", delete(revoke_pat))
         .route("/tokens/:id/reveal", get(reveal_pat))
+        // WebAuthn / Passkeys (matches macOS contract)
+        .route("/webauthn/registration-options", get(crate::auth::webauthn::registration_options))
+        .route("/webauthn/registration-verify", post(crate::auth::webauthn::registration_verify))
+        .route("/webauthn/authentication-options", get(crate::auth::webauthn::authentication_options))
+        .route("/webauthn/authentication-verify", post(crate::auth::webauthn::authentication_verify))
+        .route("/webauthn/credentials", get(crate::auth::webauthn::list_credentials))
+        .route("/webauthn/credentials/:credential_id", delete(crate::auth::webauthn::delete_credential))
         // Ecosystem Applications Registry ("Where Nexus Account can be used")
         .route("/apps", get(list_registered_apps).post(register_app))
         .route("/apps/:id", put(update_registered_app).delete(delete_registered_app))
@@ -320,7 +327,7 @@ pub fn auth_router() -> Router<SharedState> {
 
 // ─── Token Issuance Helper ────────────────────────────────────────────────────
 
-fn issue_user_session(
+pub(crate) fn issue_user_session(
     user: &User,
     device_id: Option<String>,
     secret: &[u8],
@@ -728,7 +735,7 @@ fn auth_json_response(token: Option<String>, user: PublicUserProfile) -> axum::r
     }
 }
 
-fn build_auth_cookie(token: &str) -> String {
+pub(crate) fn build_auth_cookie(token: &str) -> String {
     format!(
         "auth_token={}; Domain=.faizal.uk; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000",
         token

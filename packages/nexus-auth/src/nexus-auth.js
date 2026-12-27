@@ -277,6 +277,135 @@ export class NexusAuthClient {
     return data;
   }
 
+  // ── WebAuthn / Passkeys ────────────────────────────────────────────────────
+
+  static bufferToBase64Url(buffer) {
+    const bytes = new Uint8Array(buffer);
+    let binary = '';
+    for (let i = 0; i < bytes.byteLength; i += 1) {
+      binary += String.fromCharCode(bytes[i]);
+    }
+    return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  static base64UrlToBuffer(base64Url) {
+    const padded = String(base64Url).replace(/-/g, '+').replace(/_/g, '/');
+    const padLen = (4 - (padded.length % 4)) % 4;
+    const binary = atob(padded + '='.repeat(padLen));
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes.buffer;
+  }
+
+  supportsPasskeys() {
+    return typeof window !== 'undefined' && typeof window.PublicKeyCredential === 'function';
+  }
+
+  async listPasskeys() {
+    return this.request('/api/auth/webauthn/credentials');
+  }
+
+  async deletePasskey(credentialId) {
+    return this.request(`/api/auth/webauthn/credentials/${encodeURIComponent(credentialId)}`, {
+      method: 'DELETE'
+    });
+  }
+
+  async registerPasskey(deviceName = 'Passkey') {
+    if (!this.supportsPasskeys()) {
+      throw new Error('Passkeys are not supported in this browser.');
+    }
+    const optsRes = await this.request('/api/auth/webauthn/registration-options');
+    const opts = optsRes.options;
+    const publicKey = {
+      ...opts,
+      challenge: NexusAuthClient.base64UrlToBuffer(opts.challenge),
+      user: {
+        ...opts.user,
+        id: NexusAuthClient.base64UrlToBuffer(opts.user.id)
+      },
+      excludeCredentials: (opts.excludeCredentials || []).map((c) => ({
+        ...c,
+        id: NexusAuthClient.base64UrlToBuffer(c.id)
+      }))
+    };
+
+    const cred = await navigator.credentials.create({ publicKey });
+    if (!cred) {
+      throw new Error('Passkey registration was cancelled.');
+    }
+    const spki = typeof cred.response.getPublicKey === 'function' ? cred.response.getPublicKey() : null;
+    if (!spki) {
+      throw new Error('Browser did not return a SPKI public key for this passkey.');
+    }
+    const alg = typeof cred.response.getPublicKeyAlgorithm === 'function'
+      ? cred.response.getPublicKeyAlgorithm()
+      : -7;
+    const transports = typeof cred.response.getTransports === 'function'
+      ? cred.response.getTransports()
+      : [];
+
+    return this.request('/api/auth/webauthn/registration-verify', {
+      method: 'POST',
+      body: JSON.stringify({
+        challenge_key: optsRes.challenge_key,
+        id: cred.id,
+        raw_id: NexusAuthClient.bufferToBase64Url(cred.rawId),
+        device_name: deviceName,
+        transports,
+        algorithm: alg,
+        response: {
+          clientDataJSON: NexusAuthClient.bufferToBase64Url(cred.response.clientDataJSON),
+          publicKey: NexusAuthClient.bufferToBase64Url(spki),
+          publicKeyAlgorithm: alg,
+          transports
+        }
+      })
+    });
+  }
+
+  async loginWithPasskey(identifier = '') {
+    if (!this.supportsPasskeys()) {
+      throw new Error('Passkeys are not supported in this browser.');
+    }
+    const qs = identifier ? `?identifier=${encodeURIComponent(identifier.trim())}` : '';
+    const optsRes = await this.request(`/api/auth/webauthn/authentication-options${qs}`);
+    const opts = optsRes.options;
+    const publicKey = {
+      ...opts,
+      challenge: NexusAuthClient.base64UrlToBuffer(opts.challenge),
+      allowCredentials: (opts.allowCredentials || []).map((c) => ({
+        ...c,
+        id: NexusAuthClient.base64UrlToBuffer(c.id)
+      }))
+    };
+
+    const assertion = await navigator.credentials.get({ publicKey });
+    if (!assertion) {
+      throw new Error('Passkey sign-in was cancelled.');
+    }
+
+    const data = await this.request('/api/auth/webauthn/authentication-verify', {
+      method: 'POST',
+      body: JSON.stringify({
+        challenge_key: optsRes.challenge_key,
+        id: assertion.id,
+        response: {
+          clientDataJSON: NexusAuthClient.bufferToBase64Url(assertion.response.clientDataJSON),
+          authenticatorData: NexusAuthClient.bufferToBase64Url(assertion.response.authenticatorData),
+          signature: NexusAuthClient.bufferToBase64Url(assertion.response.signature)
+        }
+      })
+    });
+
+    if (data.success && data.token) {
+      this.setSession(data.token, data.user);
+    }
+    return data;
+  }
+
   // ── Profile & Session ──────────────────────────────────────────────────────
 
   async getProfile() {

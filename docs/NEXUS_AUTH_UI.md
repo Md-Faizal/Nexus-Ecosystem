@@ -26,7 +26,7 @@ Use short labels and action-based buttons. Keep explanatory text only when neede
 
 ## Entry points
 
-- `/account`: full-page sign-in and account controls.
+- `/account`: full-page sign-in and account controls (including **Passkeys / WebAuthn** registration, listing, and revocation inside **Security**, plus **Personal Access Tokens** with admin-only reveal toggle).
 - Admin and portfolio protected actions: compact dialog via `PasscodeModal`.
 - OIDC authorize, magic-link, password-reset, and device approval: server-rendered Nexus Auth pages.
 
