@@ -139,28 +139,52 @@ jobs:
             deploy_peer production
           fi
 
-          # Internal VCN sync to standby peer
+          # Internal VCN / Tailscale sync to ALL standby peers (cos + pro)
           ssh production bash -s << 'HOPSYNC'
           set -e
           PUBLIC_DIR="/home/ubuntu/stack/apps/personal-site/public"
-          PEER_CMD="ssh -o StrictHostKeyChecking=no -o ConnectTimeout=8 -i /home/ubuntu/.ssh/cockpit-container-of-souls ubuntu@10.0.0.195"
-          if $PEER_CMD "echo PING" >/dev/null 2>&1; then
-            $PEER_CMD "mkdir -p $PUBLIC_DIR/auth-assets $PUBLIC_DIR/account-assets"
-            rsync -az --delete-after --delay-updates --no-owner --no-group --omit-dir-times -e "$PEER_CMD" \
-              "$PUBLIC_DIR/auth-assets/" :"$PUBLIC_DIR/auth-assets/"
-            rsync -az --delete-after --delay-updates --no-owner --no-group --omit-dir-times -e "$PEER_CMD" \
-              "$PUBLIC_DIR/account-assets/" :"$PUBLIC_DIR/account-assets/"
-            scp -o StrictHostKeyChecking=no -i /home/ubuntu/.ssh/cockpit-container-of-souls \
-              "$PUBLIC_DIR/auth.html" ubuntu@10.0.0.195:"$PUBLIC_DIR/auth.html"
-            scp -o StrictHostKeyChecking=no -i /home/ubuntu/.ssh/cockpit-container-of-souls \
-              "$PUBLIC_DIR/account.html" ubuntu@10.0.0.195:"$PUBLIC_DIR/account.html"
-            scp -o StrictHostKeyChecking=no -i /home/ubuntu/.ssh/cockpit-container-of-souls \
-              "$PUBLIC_DIR/favicon.svg" ubuntu@10.0.0.195:"$PUBLIC_DIR/favicon.svg"
-            scp -o StrictHostKeyChecking=no -i /home/ubuntu/.ssh/cockpit-container-of-souls \
-              /etc/nginx/sites-available/auth.faizal.uk ubuntu@10.0.0.195:/tmp/auth.faizal.uk
-            $PEER_CMD "chmod a+r $PUBLIC_DIR/auth.html $PUBLIC_DIR/account.html $PUBLIC_DIR/favicon.svg && chmod -R a+rX $PUBLIC_DIR/auth-assets $PUBLIC_DIR/account-assets && sudo cp /tmp/auth.faizal.uk /etc/nginx/sites-available/auth.faizal.uk && sudo ln -sf /etc/nginx/sites-available/auth.faizal.uk /etc/nginx/sites-enabled/auth.faizal.uk && sudo rm -f /tmp/auth.faizal.uk && sudo nginx -t && sudo systemctl reload nginx"
-            echo "Synced auth & account assets to cos."
-          else
-            echo "Warning: cos not reachable via internal VCN."
-          fi
+          for PEER_SPEC in \
+            "cos|ssh -o StrictHostKeyChecking=no -o ConnectTimeout=8 -i /home/ubuntu/.ssh/cockpit-container-of-souls ubuntu@10.0.0.195" \
+            "pro|ssh -o StrictHostKeyChecking=no -o ConnectTimeout=8 prometheus"; do
+            PEER_NAME="${PEER_SPEC%%|*}"
+            PEER_CMD="${PEER_SPEC#*|}"
+            if $PEER_CMD "echo PING" >/dev/null 2>&1; then
+              $PEER_CMD "mkdir -p $PUBLIC_DIR/auth-assets $PUBLIC_DIR/account-assets"
+              rsync -az --delete-after --delay-updates --no-owner --no-group --omit-dir-times -e "$PEER_CMD" \
+                "$PUBLIC_DIR/auth-assets/" :"$PUBLIC_DIR/auth-assets/"
+              rsync -az --delete-after --delay-updates --no-owner --no-group --omit-dir-times -e "$PEER_CMD" \
+                "$PUBLIC_DIR/account-assets/" :"$PUBLIC_DIR/account-assets/"
+              rsync -az --no-owner --no-group --omit-dir-times -e "$PEER_CMD" \
+                "$PUBLIC_DIR/auth.html" "$PUBLIC_DIR/account.html" "$PUBLIC_DIR/favicon.svg" :"$PUBLIC_DIR/"
+              $PEER_CMD "chmod a+r $PUBLIC_DIR/auth.html $PUBLIC_DIR/account.html $PUBLIC_DIR/favicon.svg && chmod -R a+rX $PUBLIC_DIR/auth-assets $PUBLIC_DIR/account-assets"
+              if [ "$PEER_NAME" = "cos" ]; then
+                scp -o StrictHostKeyChecking=no -i /home/ubuntu/.ssh/cockpit-container-of-souls \
+                  /etc/nginx/sites-available/auth.faizal.uk ubuntu@10.0.0.195:/tmp/auth.faizal.uk
+                $PEER_CMD "sudo cp /tmp/auth.faizal.uk /etc/nginx/sites-available/auth.faizal.uk && sudo ln -sf /etc/nginx/sites-available/auth.faizal.uk /etc/nginx/sites-enabled/auth.faizal.uk && sudo rm -f /tmp/auth.faizal.uk && sudo nginx -t && sudo systemctl reload nginx"
+              fi
+              echo "Synced auth & account assets to $PEER_NAME."
+            else
+              echo "Warning: $PEER_NAME not reachable via internal sync."
+            fi
+          done
           HOPSYNC
+
+      - name: Verify auth.faizal.uk assets across all peers
+        run: |
+          for page in "/" "/account?from_auth=1"; do
+            HTML=$(curl -fsS -m 10 "https://auth.faizal.uk${page}")
+            ASSETS=$(printf '%s' "$HTML" \
+              | grep -oE '/(auth|account)-assets/[^"?]+\.(js|css)' \
+              | sort -u)
+            [ -n "$ASSETS" ] || { echo "❌ No assets found on ${page}"; exit 1; }
+            for asset in $ASSETS; do
+              for attempt in 1 2 3 4 5 6; do
+                HTTP=$(curl -s -o /dev/null -w "%{http_code}" -m 10 "https://auth.faizal.uk${asset}?deploy-check=${GITHUB_SHA}-${attempt}" || echo "000")
+                if [ "$HTTP" != "200" ]; then
+                  echo "❌ Asset check failed: ${asset} returned HTTP ${HTTP} (attempt ${attempt})"
+                  exit 1
+                fi
+              done
+              echo "✅ ${asset} returned 200 across all 6 requests"
+            done
+          done

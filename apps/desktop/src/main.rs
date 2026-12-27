@@ -79,7 +79,7 @@ enum Commands {
     /// Upgrade to Administrator / Root background service (triggers UAC / sudo)
     Elevate,
 
-    /// Inspect 3-VM cluster (my-mac, cos, pro) and edge workstations
+    /// Inspect dynamically discovered cluster nodes and edge workstations
     Cluster,
 
     /// Inspect cluster services, docker containers, and game servers
@@ -1296,7 +1296,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("│  \x1b[1;32mnexus stop [service]\x1b[0m        Stop local background daemon or cluster service");
             println!("│  \x1b[1;32mnexus restart [service]\x1b[0m     Restart local background daemon or cluster service");
             println!("│  \x1b[1;32mnexus hub\x1b[0m                   Run full Axum backend server directly on this node");
-            println!("│  \x1b[1;32mnexus cluster\x1b[0m               Inspect 3-VM cluster (my-mac, cos, pro)");
+            println!("│  \x1b[1;32mnexus cluster\x1b[0m               Inspect dynamically discovered cluster nodes");
             println!("│  \x1b[1;32mnexus services\x1b[0m              Inspect running containers, web engines & games");
             println!("│  \x1b[1;32mnexus purge\x1b[0m                 Clean-slate uninstaller, stops & removes agent");
             println!("│  \x1b[1;32mnexus chat\x1b[0m                  Start interactive AI session with slash console");
@@ -1510,7 +1510,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 println!("  \x1b[1;36mnexus run\x1b[0m                      \x1b[1m[CRITICAL]\x1b[0m Start background telemetry daemon & tray");
                 println!("  \x1b[1;36mnexus status\x1b[0m                   Display live telemetry dashboard & metrics");
                 println!("  \x1b[1;36mnexus elevate\x1b[0m                  Upgrade to Administrator / Root background service");
-                println!("  \x1b[1;36mnexus cluster\x1b[0m                  Inspect 3-VM cluster (my-mac, cos, pro)");
+                println!("  \x1b[1;36mnexus cluster\x1b[0m                  Inspect dynamically discovered cluster nodes");
                 println!("  \x1b[1;36mnexus services\x1b[0m                 View active containers, web engines & games");
                 println!("  \x1b[1;36mnexus restart <service>\x1b[0m        Trigger 1-click remote restart across cluster");
                 println!("  \x1b[1;36mnexus mc setup\x1b[0m                 Auto-provision Minecraft server (Forge, Fabric, Paper, Vanilla)");

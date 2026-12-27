@@ -129,24 +129,48 @@ jobs:
             deploy_peer production
           fi
 
-          # Internal VCN sync to standby peer
+          # Internal VCN / Tailscale sync to ALL standby peers (cos + pro)
           ssh production bash -s << 'HOPSYNC'
           set -e
           PUBLIC_DIR="/home/ubuntu/stack/apps/personal-site/public"
-          PEER_CMD="ssh -o StrictHostKeyChecking=no -o ConnectTimeout=8 -i /home/ubuntu/.ssh/cockpit-container-of-souls ubuntu@10.0.0.195"
-          if $PEER_CMD "echo PING" >/dev/null 2>&1; then
-            $PEER_CMD "mkdir -p $PUBLIC_DIR/admin-assets"
-            rsync -az --delete-after --delay-updates --no-owner --no-group --omit-dir-times -e "$PEER_CMD" \
-              "$PUBLIC_DIR/admin-assets/" :"$PUBLIC_DIR/admin-assets/"
-            scp -o StrictHostKeyChecking=no -i /home/ubuntu/.ssh/cockpit-container-of-souls \
-              "$PUBLIC_DIR/admin.html" ubuntu@10.0.0.195:"$PUBLIC_DIR/admin.html"
-            scp -o StrictHostKeyChecking=no -i /home/ubuntu/.ssh/cockpit-container-of-souls \
-              "$PUBLIC_DIR/favicon.svg" ubuntu@10.0.0.195:"$PUBLIC_DIR/favicon.svg"
-            scp -o StrictHostKeyChecking=no -i /home/ubuntu/.ssh/cockpit-container-of-souls \
-              /etc/nginx/sites-available/admin.faizal.uk ubuntu@10.0.0.195:/tmp/admin.faizal.uk
-            $PEER_CMD "chmod a+r $PUBLIC_DIR/admin.html $PUBLIC_DIR/favicon.svg && chmod -R a+rX $PUBLIC_DIR/admin-assets && sudo cp /tmp/admin.faizal.uk /etc/nginx/sites-available/admin.faizal.uk && sudo ln -sf /etc/nginx/sites-available/admin.faizal.uk /etc/nginx/sites-enabled/admin.faizal.uk && sudo rm -f /tmp/admin.faizal.uk && sudo nginx -t && sudo systemctl reload nginx"
-            echo "Synced admin assets to cos."
-          else
-            echo "Warning: cos not reachable via internal VCN."
-          fi
+          for PEER_SPEC in \
+            "cos|ssh -o StrictHostKeyChecking=no -o ConnectTimeout=8 -i /home/ubuntu/.ssh/cockpit-container-of-souls ubuntu@10.0.0.195" \
+            "pro|ssh -o StrictHostKeyChecking=no -o ConnectTimeout=8 prometheus"; do
+            PEER_NAME="${PEER_SPEC%%|*}"
+            PEER_CMD="${PEER_SPEC#*|}"
+            if $PEER_CMD "echo PING" >/dev/null 2>&1; then
+              $PEER_CMD "mkdir -p $PUBLIC_DIR/admin-assets"
+              rsync -az --delete-after --delay-updates --no-owner --no-group --omit-dir-times -e "$PEER_CMD" \
+                "$PUBLIC_DIR/admin-assets/" :"$PUBLIC_DIR/admin-assets/"
+              rsync -az --no-owner --no-group --omit-dir-times -e "$PEER_CMD" \
+                "$PUBLIC_DIR/admin.html" "$PUBLIC_DIR/favicon.svg" :"$PUBLIC_DIR/"
+              $PEER_CMD "chmod a+r $PUBLIC_DIR/admin.html $PUBLIC_DIR/favicon.svg && chmod -R a+rX $PUBLIC_DIR/admin-assets"
+              if [ "$PEER_NAME" = "cos" ]; then
+                scp -o StrictHostKeyChecking=no -i /home/ubuntu/.ssh/cockpit-container-of-souls \
+                  /etc/nginx/sites-available/admin.faizal.uk ubuntu@10.0.0.195:/tmp/admin.faizal.uk
+                $PEER_CMD "sudo cp /tmp/admin.faizal.uk /etc/nginx/sites-available/admin.faizal.uk && sudo ln -sf /etc/nginx/sites-available/admin.faizal.uk /etc/nginx/sites-enabled/admin.faizal.uk && sudo rm -f /tmp/admin.faizal.uk && sudo nginx -t && sudo systemctl reload nginx"
+              fi
+              echo "Synced admin assets to $PEER_NAME."
+            else
+              echo "Warning: $PEER_NAME not reachable via internal sync."
+            fi
+          done
           HOPSYNC
+
+      - name: Verify admin.faizal.uk assets across all peers
+        run: |
+          HTML=$(curl -fsS -m 10 "https://admin.faizal.uk/")
+          ASSETS=$(printf '%s' "$HTML" \
+            | grep -oE '/admin-assets/[^"?]+\.(js|css)' \
+            | sort -u)
+          [ -n "$ASSETS" ] || { echo "❌ No assets found on admin.faizal.uk"; exit 1; }
+          for asset in $ASSETS; do
+            for attempt in 1 2 3 4 5 6; do
+              HTTP=$(curl -s -o /dev/null -w "%{http_code}" -m 10 "https://admin.faizal.uk${asset}?deploy-check=${GITHUB_SHA}-${attempt}" || echo "000")
+              if [ "$HTTP" != "200" ]; then
+                echo "❌ Asset check failed: ${asset} returned HTTP ${HTTP} (attempt ${attempt})"
+                exit 1
+              fi
+            done
+            echo "✅ ${asset} returned 200 across all 6 requests"
+          done

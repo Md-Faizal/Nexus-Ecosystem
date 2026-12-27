@@ -104,7 +104,7 @@ pub fn lease_ttl_secs() -> u64 {
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
         .filter(|v| *v >= 15)
-        .unwrap_or(45)
+        .unwrap_or(60)
 }
 
 fn vote_timeout_ms() -> u64 {
@@ -318,8 +318,15 @@ pub async fn collect_candidates(
 
     // Always include Hub's local self-node for cluster_leader quorum awareness using real sysinfo metrics,
     // but for Store app deployments (`app_id.is_some()`), only real connected WebSocket agents can run containers.
+    // Skip adding self if an online Nexus Agent already represents this same physical host (prevents double-voting).
     let hub_id = state.config.node_name.clone();
-    if app_id.is_none() && !candidates.iter().any(|c| c.node_id == hub_id) {
+    let hub_represented_by_agent = candidates.iter().any(|c| c.node_id == hub_id)
+        || sessions.values().any(|s| {
+            s.last_seen.elapsed().as_secs() < 60
+                && !hub_id.is_empty()
+                && s.hostname.eq_ignore_ascii_case(&hub_id)
+        });
+    if app_id.is_none() && !hub_represented_by_agent {
         let is_cloud_hub = !state.config.node_role.eq_ignore_ascii_case("survivor")
             && !state.config.node_role.eq_ignore_ascii_case("edge");
         let tier = NodeTier::from_hostname_and_os(&hub_id, "linux", is_cloud_hub);
@@ -696,28 +703,58 @@ pub fn start_quorum_monitor(state: SharedState) {
         let mut interval = tokio::time::interval(Duration::from_secs(poll_interval_secs()));
         loop {
             interval.tick().await;
-            let need_election = {
+            let (need_election, renew_lease) = {
                 let leases = state.quorum.leases.read().await;
                 match leases.get("cluster_leader") {
-                    None => true,
+                    None => (true, None),
                     Some(lease) => {
                         if !is_lease_valid(lease) {
-                            true
+                            (true, None)
                         } else if lease.leader_id == state.config.node_name {
-                            // Renew local leader lease if still within TTL
-                            false
+                            // Renew local leader lease + external witness before expiry (same term, no flapping)
+                            let remaining = lease.expires_at_unix.saturating_sub(now_secs());
+                            let ttl = lease_ttl_secs();
+                            if remaining <= ttl / 2 {
+                                (false, Some(lease.clone()))
+                            } else {
+                                (false, None)
+                            }
                         } else {
                             let sessions = state.fleet.sessions.read().await;
-                            match sessions.get(&lease.leader_id) {
+                            let stale = match sessions.get(&lease.leader_id) {
                                 Some(sess) => sess.last_seen.elapsed().as_secs() > lease.lease_ttl_secs,
                                 None => true,
-                            }
+                            };
+                            (stale, None)
                         }
                     }
                 }
             };
 
-            if need_election {
+            if let Some(mut lease) = renew_lease {
+                let ttl = lease_ttl_secs();
+                match acquire_external_witness_lease(
+                    "cluster_leader",
+                    &lease.leader_id,
+                    lease.term,
+                    lease.db_epoch,
+                    ttl,
+                )
+                .await
+                {
+                    WitnessOutcome::NotConfigured | WitnessOutcome::Granted => {
+                        lease.lease_ttl_secs = ttl;
+                        lease.expires_at_unix = now_secs() + ttl;
+                        persist_lease(&state, &lease).await;
+                    }
+                    WitnessOutcome::Denied(reason) => {
+                        warn!(
+                            "External witness denied lease renewal for '{}' (term={}): {}",
+                            lease.leader_id, lease.term, reason
+                        );
+                    }
+                }
+            } else if need_election {
                 let _ = elect_leader_for_scope(&state, "cluster_leader", None).await;
             }
         }
@@ -1038,7 +1075,7 @@ mod tests {
             .unwrap();
         assert!(!dispatched_offline, "offline node must queue install cleanly instead of failing");
         let pending = db::list_node_app_states(&cos_state.db).await;
-        assert!(pending.iter().any(|s| s.node_id == "offline-gaming-pc" && s.container_status == "updating"));
+        assert!(pending.iter().any(|s| s.node_id == "offline-gaming-pc" && s.container_status == "queued"));
     }
 
     #[tokio::test]

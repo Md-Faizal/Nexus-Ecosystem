@@ -197,17 +197,26 @@ pub async fn rollout_store_app(
     Path(app_id): Path<String>,
     Json(payload): Json<RolloutPayload>,
 ) -> impl IntoResponse {
+    let version = payload.version.trim().to_string();
+    if version.is_empty() || version.len() > 64 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "success": false, "error": "Invalid rollout version (must be 1..64 chars)" })),
+        );
+    }
+    let docker_image = payload.docker_image.as_deref().map(str::trim).filter(|s| !s.is_empty());
+
     {
         let conn = state.db.lock().await;
-        let updated = if let Some(ref img) = payload.docker_image {
+        let updated = if let Some(img) = docker_image {
             conn.execute(
                 "UPDATE store_apps SET version = ?1, docker_image = ?2, updated_at = CURRENT_TIMESTAMP WHERE id = ?3",
-                rusqlite::params![payload.version, img, app_id],
+                rusqlite::params![version, img, app_id],
             )
         } else {
             conn.execute(
                 "UPDATE store_apps SET version = ?1, updated_at = CURRENT_TIMESTAMP WHERE id = ?2",
-                rusqlite::params![payload.version, app_id],
+                rusqlite::params![version, app_id],
             )
         };
         if updated.unwrap_or(0) == 0 {
@@ -237,18 +246,22 @@ pub async fn rollout_store_app(
 
     let mut online_dispatched = Vec::new();
     let mut queued_offline = Vec::new();
+    let mut failed_nodes = Vec::new();
 
     for nid in target_nodes {
         match dispatch_install_to_node(&state, &app, &nid, true).await {
             Ok(true) => online_dispatched.push(nid),
             Ok(false) => queued_offline.push(nid),
-            Err(e) => warn!("Rollout skip for {} on {}: {}", app_id, nid, e),
+            Err(e) => {
+                warn!("Rollout skip for {} on {}: {}", app_id, nid, e);
+                failed_nodes.push(serde_json::json!({ "node_id": nid, "error": e }));
+            }
         }
     }
 
     info!(
-        "CI/CD Store Rollout '{}'@v{}: live={:?}, queued={:?}",
-        app_id, app.version, online_dispatched, queued_offline
+        "CI/CD Store Rollout '{}'@v{}: live={:?}, queued={:?}, failed={}",
+        app_id, app.version, online_dispatched, queued_offline, failed_nodes.len()
     );
 
     (
@@ -259,6 +272,7 @@ pub async fn rollout_store_app(
             "version": app.version,
             "dispatched_online": online_dispatched,
             "queued_offline": queued_offline,
+            "failed_nodes": failed_nodes,
         })),
     )
 }
@@ -293,8 +307,8 @@ pub async fn dispatch_install_to_node(
         }
     }
 
-    // Build scoped env secrets (only delivered to PAT/JWT-authenticated nodes)
-    let mut env_secrets = if is_authed || !is_online {
+    // Build scoped env secrets (strictly limited to PAT/JWT-authenticated online nodes)
+    let mut env_secrets = if is_authed {
         crate::db::get_app_secrets_map(&state.db, &app.id).await
     } else {
         HashMap::new()
@@ -319,17 +333,18 @@ pub async fn dispatch_install_to_node(
         .map(|db_name| format!("/api/snapshot/{}/{}", app.id, db_name))
         .collect();
 
+    let initial_status = if is_online { "updating" } else { "queued" };
     {
         let conn = state.db.lock().await;
         let _ = conn.execute(
             r#"
             INSERT INTO node_installed_apps (node_id, app_id, installed_version, container_status, last_synced_epoch, pending_upgrade_version)
-            VALUES (?1, ?2, ?3, 'updating', ?4, ?3)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?3)
             ON CONFLICT(node_id, app_id) DO UPDATE SET
                 pending_upgrade_version = excluded.pending_upgrade_version,
                 updated_at = CURRENT_TIMESTAMP
             "#,
-            rusqlite::params![node_id, app.id, app.version, db_epoch as i64],
+            rusqlite::params![node_id, app.id, app.version, initial_status, db_epoch as i64],
         );
     }
 

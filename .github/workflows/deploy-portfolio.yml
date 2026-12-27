@@ -115,18 +115,23 @@ jobs:
             deploy_peer production
           fi
 
-          # Internal VCN sync to standby peer
+          # Internal VCN / Tailscale sync to ALL standby peers (cos + pro)
           ssh production bash -s << 'HOPSYNC'
           set -e
           TARGET_DIR="/home/ubuntu/stack/apps/personal-site/frontend/dist"
-          PEER_CMD="ssh -o StrictHostKeyChecking=no -o ConnectTimeout=8 -i /home/ubuntu/.ssh/cockpit-container-of-souls ubuntu@10.0.0.195"
-          if $PEER_CMD "echo PING" >/dev/null 2>&1; then
-            $PEER_CMD "mkdir -p $TARGET_DIR"
-            rsync -az --delete-after --delay-updates --no-owner --no-group --omit-dir-times -e "$PEER_CMD" \
-              "$TARGET_DIR/" :"$TARGET_DIR/"
-            $PEER_CMD "chmod -R a+rX $TARGET_DIR"
-            echo "Synced portfolio dist to cos."
-          else
-            echo "Warning: cos not reachable via internal VCN."
-          fi
+          for PEER_SPEC in \
+            "cos|ssh -o StrictHostKeyChecking=no -o ConnectTimeout=8 -i /home/ubuntu/.ssh/cockpit-container-of-souls ubuntu@10.0.0.195" \
+            "pro|ssh -o StrictHostKeyChecking=no -o ConnectTimeout=8 prometheus"; do
+            PEER_NAME="${PEER_SPEC%%|*}"
+            PEER_CMD="${PEER_SPEC#*|}"
+            if $PEER_CMD "echo PING" >/dev/null 2>&1; then
+              $PEER_CMD "mkdir -p $TARGET_DIR"
+              rsync -az --delete-after --delay-updates --no-owner --no-group --omit-dir-times -e "$PEER_CMD" \
+                "$TARGET_DIR/" :"$TARGET_DIR/"
+              $PEER_CMD "chmod -R a+rX $TARGET_DIR"
+              echo "Synced portfolio dist to $PEER_NAME."
+            else
+              echo "Warning: $PEER_NAME not reachable via internal sync."
+            fi
+          done
           HOPSYNC
