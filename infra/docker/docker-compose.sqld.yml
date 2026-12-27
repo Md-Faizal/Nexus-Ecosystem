@@ -45,7 +45,7 @@ services:
     environment:
       - SQLD_NODE=replica
       - SQLD_HTTP_LISTEN_ADDR=${SQLD_HTTP_LISTEN_ADDR:-127.0.0.1:8080}
-      - SQLD_PRIMARY_URL=${SQLD_PRIMARY_URL:?Set SQLD_PRIMARY_URL in .env}
+      - SQLD_PRIMARY_URL=${SQLD_PRIMARY_URL:-}
       - SQLD_DB_PATH=/var/lib/sqld/data.sqld
     volumes:
       - ${SQLD_DATA_DIR:-/home/ubuntu/stack/data/sqld}:/var/lib/sqld
