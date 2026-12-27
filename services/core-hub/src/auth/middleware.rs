@@ -74,6 +74,44 @@ impl FromRequestParts<SharedState> for AuthenticatedUser {
         // 2. Machine Personal Access Token (PAT) authentication (nex_live_...)
         if raw_token.starts_with("nex_live_") {
             let token_hash = sha256_hash(raw_token);
+
+            if crate::turso::is_configured() {
+                let sql = "SELECT u.id, u.email, u.full_name, u.role, u.status FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ?1 AND (t.expires_at IS NULL OR t.expires_at > CURRENT_TIMESTAMP)";
+                if let Ok(res) = crate::turso::execute(sql, vec![crate::turso::arg_text(&token_hash)]).await {
+                    if let Some(row) = crate::turso::rows_of(&res).into_iter().next() {
+                        let id = crate::turso::cell_str(&row, 0).unwrap_or_default();
+                        let email = crate::turso::cell_str(&row, 1).unwrap_or_default();
+                        let name = crate::turso::cell_str(&row, 2).unwrap_or_default();
+                        let role = crate::turso::cell_str(&row, 3).unwrap_or_default();
+                        let status = crate::turso::cell_str(&row, 4).unwrap_or_default();
+                        if status != "active" {
+                            return Err((
+                                StatusCode::FORBIDDEN,
+                                Json(serde_json::json!({
+                                    "success": false,
+                                    "error": "Account is suspended or inactive"
+                                })),
+                            )
+                                .into_response());
+                        }
+                        let _ = crate::turso::execute(
+                            "UPDATE api_tokens SET last_used_at = CURRENT_TIMESTAMP WHERE token_hash = ?1",
+                            vec![crate::turso::arg_text(&token_hash)],
+                        )
+                        .await;
+                        let is_admin = role == "owner" || role == "admin";
+                        return Ok(AuthenticatedUser {
+                            user_id: id,
+                            email,
+                            name,
+                            roles: vec![role],
+                            is_admin,
+                            device_id: None,
+                        });
+                    }
+                }
+            }
+
             let conn = state.db.lock().await;
 
             let user_record = conn.query_row(

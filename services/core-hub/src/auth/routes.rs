@@ -1985,6 +1985,41 @@ async fn create_pat(
         (Utc::now() + chrono::Duration::days(days)).to_rfc3339()
     });
 
+    if crate::turso::is_configured() {
+        let sql = "INSERT INTO api_tokens (id, user_id, name, token_prefix, token_hash, scopes, expires_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)";
+        let args = vec![
+            crate::turso::arg_text(&pat_id),
+            crate::turso::arg_text(&auth.user_id),
+            crate::turso::arg_text(&payload.name),
+            crate::turso::arg_text(&prefix),
+            crate::turso::arg_text(&token_hash),
+            crate::turso::arg_text(&scopes_json),
+            crate::turso::arg_opt_text(expires_at.clone()),
+        ];
+        return match crate::turso::execute(sql, args).await {
+            Ok(_) => {
+                // Best-effort local audit log (ignore read-only replica error)
+                let conn = state.db.lock().await;
+                record_auth_event(&conn, &auth.user_id, "access_token_created", "success", Some(&payload.name));
+                (
+                    StatusCode::CREATED,
+                    Json(json!({
+                        "success": true,
+                        "token": raw_token,
+                        "prefix": prefix,
+                        "id": pat_id,
+                        "name": payload.name,
+                        "message": "Copy this token now! You will not be able to see it again."
+                    })),
+                )
+            }
+            Err(e) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "success": false, "error": e })),
+            ),
+        };
+    }
+
     let conn = state.db.lock().await;
     let res = conn.execute(
         r#"
@@ -2020,6 +2055,30 @@ async fn list_pats(
     State(state): State<SharedState>,
     auth: AuthenticatedUser,
 ) -> impl IntoResponse {
+    if crate::turso::is_configured() {
+        let sql = "SELECT id, name, token_prefix, scopes, last_used_at, expires_at, created_at FROM api_tokens WHERE user_id = ?1 ORDER BY created_at DESC";
+        return match crate::turso::execute(sql, vec![crate::turso::arg_text(&auth.user_id)]).await {
+            Ok(res) => {
+                let pats: Vec<_> = crate::turso::rows_of(&res)
+                    .into_iter()
+                    .map(|row| {
+                        json!({
+                            "id": crate::turso::cell_str(&row, 0).unwrap_or_default(),
+                            "name": crate::turso::cell_str(&row, 1).unwrap_or_default(),
+                            "prefix": crate::turso::cell_str(&row, 2).unwrap_or_default(),
+                            "scopes": crate::turso::cell_str(&row, 3).unwrap_or_else(|| "[\"*\"]".into()),
+                            "last_used_at": crate::turso::cell_str(&row, 4),
+                            "expires_at": crate::turso::cell_str(&row, 5),
+                            "created_at": crate::turso::cell_str(&row, 6).unwrap_or_default(),
+                        })
+                    })
+                    .collect();
+                (StatusCode::OK, Json(json!({ "success": true, "tokens": pats })))
+            }
+            Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "success": false, "error": e }))),
+        };
+    }
+
     let conn = state.db.lock().await;
     let mut stmt = match conn.prepare(
         "SELECT id, name, token_prefix, scopes, last_used_at, expires_at, created_at FROM api_tokens WHERE user_id = ?1 ORDER BY created_at DESC"
@@ -2051,6 +2110,17 @@ async fn revoke_pat(
     auth: AuthenticatedUser,
     Path(id): Path<String>,
 ) -> impl IntoResponse {
+    if crate::turso::is_configured() {
+        let _ = crate::turso::execute(
+            "DELETE FROM api_tokens WHERE id = ?1 AND user_id = ?2",
+            vec![crate::turso::arg_text(&id), crate::turso::arg_text(&auth.user_id)],
+        )
+        .await;
+        let conn = state.db.lock().await;
+        record_auth_event(&conn, &auth.user_id, "access_token_revoked", "success", Some(&id));
+        return (StatusCode::OK, Json(json!({ "success": true, "message": "Token revoked" })));
+    }
+
     let conn = state.db.lock().await;
     let _ = conn.execute(
         "DELETE FROM api_tokens WHERE id = ?1 AND user_id = ?2",

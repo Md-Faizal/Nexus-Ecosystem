@@ -13,6 +13,7 @@ pub mod r2_backup;
 pub mod routes;
 pub mod secrets;
 pub mod state;
+pub mod turso;
 
 use axum::{
     extract::State,
