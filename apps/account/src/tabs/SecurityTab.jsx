@@ -793,6 +793,18 @@ export function SecurityTab({
           </form>
         )}
 
+        {advanced && (
+          <div className="rounded-2xl bg-black/35 border border-white/[0.07] p-3.5 text-[11px] font-mono-code text-slate-400 space-y-1">
+            <div className="text-slate-300 font-semibold">Developer SDK (@nexus/auth)</div>
+            <div className="break-all text-[#89ff00]/90">
+              import &#123; nexusAuth &#125; from &apos;@nexus/auth&apos;; // registerPasskey(), loginWithPasskey(), listPasskeys()
+            </div>
+            <div>
+              Endpoints: /api/auth/webauthn/registration-options · registration-verify · authentication-options · authentication-verify · credentials
+            </div>
+          </div>
+        )}
+
         {!passkeysLoading && passkeys.length === 0 ? (
           <EmptyState
             icon={Fingerprint}

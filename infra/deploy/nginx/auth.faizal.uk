@@ -1,79 +1,22 @@
-# auth.faizal.uk — Central Nexus Identity Provider (IdP) & Account Center
-# Owned by: Md-Faizal/Nexus-Ecosystem (infra/deploy/nginx/auth.faizal.uk)
+# auth.faizal.uk — Standalone Nexus Identity Provider (IdP) & Account Center
+# Proxies all routes straight to the isolated `nexus-auth` container (127.0.0.1:3003),
+# which bundles both the auth and account SPAs inside its GHCR image (zero rsync drift).
 
 server {
     listen 80;
     listen [::]:80;
     server_name auth.faizal.uk;
 
-    root /home/ubuntu/stack/apps/personal-site/public;
-    index auth.html;
-
     add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
     add_header X-Content-Type-Options "nosniff" always;
 
-    # Same-origin proxy to Nexus Core API via shared upstream (avoids split-brain on standby VMs)
-    location ^~ /api/ {
-        proxy_pass http://nexus_core_peers;
+    location / {
+        proxy_pass http://127.0.0.1:3003;
         proxy_http_version 1.1;
         proxy_set_header Connection "";
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto https;
-        proxy_next_upstream error timeout http_502 http_503 http_504;
-    }
-
-    # Account Center (auth.faizal.uk/account)
-    location = /account {
-        try_files /account.html =404;
-        add_header Cache-Control "no-cache, no-store, must-revalidate";
-        add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
-        add_header X-Content-Type-Options "nosniff" always;
-    }
-    location = /account/ {
-        try_files /account.html =404;
-        add_header Cache-Control "no-cache, no-store, must-revalidate";
-        add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
-        add_header X-Content-Type-Options "nosniff" always;
-    }
-    location = /account.html {
-        try_files /account.html =404;
-        add_header Cache-Control "no-cache, no-store, must-revalidate";
-        add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
-        add_header X-Content-Type-Options "nosniff" always;
-    }
-    location = /accounts {
-        return 301 /account;
-    }
-    location = /accounts/ {
-        return 301 /account;
-    }
-    location ^~ /account-assets/ {
-        try_files $uri =404;
-        expires 30d;
-        add_header Cache-Control "public, immutable";
-        add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
-    }
-
-    # Auth Login App assets (auth.faizal.uk/)
-    location ^~ /auth-assets/ {
-        try_files $uri =404;
-        expires 30d;
-        add_header Cache-Control "public, immutable";
-        add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
-    }
-
-    location = /favicon.svg {
-        try_files $uri =404;
-        expires 7d;
-        add_header Cache-Control "public, max-age=604800";
-    }
-
-    location / {
-        try_files $uri $uri/ /auth.html;
-        add_header Cache-Control "no-cache, no-store, must-revalidate";
-        add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
-        add_header X-Content-Type-Options "nosniff" always;
     }
 }
