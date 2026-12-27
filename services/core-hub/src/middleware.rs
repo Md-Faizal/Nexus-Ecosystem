@@ -116,6 +116,21 @@ async fn is_admin_credential_valid(state: &SharedState, raw_token: &str, allow_p
 
     if raw_token.starts_with("nex_live_") {
         let token_hash = crate::auth::crypto::sha256_hash(raw_token);
+
+        if crate::turso::is_configured() {
+            let sql = "SELECT 1 FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ?1 AND u.status = 'active' AND (u.role = 'owner' OR u.role = 'admin') AND (t.expires_at IS NULL OR t.expires_at > CURRENT_TIMESTAMP)";
+            if let Ok(res) = crate::turso::execute(sql, vec![crate::turso::arg_text(&token_hash)]).await {
+                if !crate::turso::rows_of(&res).is_empty() {
+                    let _ = crate::turso::execute(
+                        "UPDATE api_tokens SET last_used_at = CURRENT_TIMESTAMP WHERE token_hash = ?1",
+                        vec![crate::turso::arg_text(&token_hash)],
+                    )
+                    .await;
+                    return true;
+                }
+            }
+        }
+
         let conn = state.db.lock().await;
         let is_valid: bool = conn
             .query_row(
