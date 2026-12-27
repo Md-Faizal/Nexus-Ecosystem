@@ -490,7 +490,8 @@ jobs:
             sudo nginx -t && sudo systemctl reload nginx 2>/dev/null || true
           fi
 
-          # Pull latest public GHCR image (zero binary rsync or VM build)
+          # Clear any stale ephemeral ghcr.io token left by other workflows, then pull public GHCR image
+          docker logout ghcr.io >/dev/null 2>&1 || true
           docker pull ghcr.io/md-faizal/personal-site-rust:latest
           NODE_ROLE=peer docker compose up -d --force-recreate --remove-orphans
 
