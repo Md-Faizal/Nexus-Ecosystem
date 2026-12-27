@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import {
   Check,
   Copy,
+  Eye,
+  EyeOff,
   Fingerprint,
   KeyRound,
   Lock,
@@ -64,6 +66,30 @@ export function SecurityTab({
   const [tokenScopes, setTokenScopes] = useState(['*']);
   const [createdToken, setCreatedToken] = useState(null);
   const [creatingToken, setCreatingToken] = useState(false);
+  const [revealedTokens, setRevealedTokens] = useState({});
+  const [revealingId, setRevealingId] = useState('');
+
+  const toggleRevealToken = async (tokenId) => {
+    if (revealedTokens[tokenId]) {
+      setRevealedTokens((prev) => {
+        const next = { ...prev };
+        delete next[tokenId];
+        return next;
+      });
+      return;
+    }
+    setRevealingId(tokenId);
+    try {
+      const res = await requestJson(`/api/auth/tokens/${encodeURIComponent(tokenId)}/reveal`);
+      if (res.token) {
+        setRevealedTokens((prev) => ({ ...prev, [tokenId]: res.token }));
+      }
+    } catch (err) {
+      onNotify('error', err.message || 'Could not reveal token.');
+    } finally {
+      setRevealingId('');
+    }
+  };
 
   useEffect(() => {
     if (!showQuestionForm || questions.length > 0) return;
@@ -213,8 +239,11 @@ export function SecurityTab({
       setCreatedToken(res);
       setTokenName('');
       setShowTokenForm(false);
-      onNotify('success', 'Token created. Copy it now.');
-      await onReload();
+      onNotify(
+        'success',
+        res.message || 'Token created. Copy it now.'
+      );
+      await onReload({ silent: true });
     } catch (err) {
       onNotify('error', err.message || 'Token creation failed.');
     } finally {
@@ -611,9 +640,25 @@ export function SecurityTab({
                   </span>
                   <div className="min-w-0 space-y-0.5">
                     <div className="text-sm font-semibold text-white truncate">{token.name}</div>
-                    <div className="text-xs font-mono-code text-slate-400 truncate">
-                      {token.prefix}•••••• · {parseScopes(token.scopes).join(', ')}
-                    </div>
+                    {revealedTokens[token.id] ? (
+                      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                        <code className="px-2 py-1 rounded-lg bg-black/50 border border-[#89ff00]/35 text-[11px] font-mono-code text-[#89ff00] break-all">
+                          {revealedTokens[token.id]}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={() => onCopy(revealedTokens[token.id], 'Access token copied')}
+                          className="liquid-glass-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium text-slate-200 cursor-pointer"
+                        >
+                          <Copy className="w-3 h-3 text-[#89ff00]" />
+                          Copy
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="text-xs font-mono-code text-slate-400 truncate">
+                        {token.prefix}•••••• · {parseScopes(token.scopes).join(', ')}
+                      </div>
+                    )}
                     <div className="flex flex-wrap items-center gap-x-3 text-[11px] font-mono-code text-slate-500">
                       <span>Created {formatDate(token.created_at)}</span>
                       <span>
@@ -626,13 +671,31 @@ export function SecurityTab({
                     </div>
                   </div>
                 </div>
-                <ConfirmButton
-                  label="Revoke"
-                  confirmLabel="Revoke"
-                  icon={Trash2}
-                  disabled={Boolean(busyAction)}
-                  onConfirm={() => onRevokeToken(token)}
-                />
+                <div className="flex items-center gap-2 shrink-0">
+                  {token.can_reveal && (
+                    <button
+                      type="button"
+                      disabled={revealingId === token.id}
+                      onClick={() => toggleRevealToken(token.id)}
+                      title={revealedTokens[token.id] ? 'Hide token' : 'View token'}
+                      aria-label={revealedTokens[token.id] ? 'Hide token' : 'View token'}
+                      className="liquid-glass-circle h-8 w-8 text-slate-300 hover:text-[#89ff00] cursor-pointer disabled:opacity-50"
+                    >
+                      {revealedTokens[token.id] ? (
+                        <EyeOff className="w-3.5 h-3.5" />
+                      ) : (
+                        <Eye className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                  )}
+                  <ConfirmButton
+                    label="Revoke"
+                    confirmLabel="Revoke"
+                    icon={Trash2}
+                    disabled={Boolean(busyAction)}
+                    onConfirm={() => onRevokeToken(token)}
+                  />
+                </div>
               </article>
             ))}
           </div>

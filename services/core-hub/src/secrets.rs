@@ -19,6 +19,30 @@ pub fn decrypt_resend_api_key(ciphertext: &str) -> Result<String, &'static str> 
     decrypt_with_key(&key, ciphertext)
 }
 
+/// Encrypts an admin PAT so it can be revealed later by its owning admin account.
+/// Uses `NEXUS_RESEND_KEY_ENCRYPTION_KEY` when available, otherwise derives a 32-byte key
+/// via SHA-256 of the shared cluster `jwt_secret`.
+pub fn encrypt_pat_token(token: &str, jwt_secret: &[u8]) -> Result<String, &'static str> {
+    let key = pat_key(jwt_secret);
+    encrypt_with_key(&key, token)
+}
+
+pub fn decrypt_pat_token(ciphertext: &str, jwt_secret: &[u8]) -> Result<String, &'static str> {
+    let key = pat_key(jwt_secret);
+    decrypt_with_key(&key, ciphertext)
+}
+
+fn pat_key(jwt_secret: &[u8]) -> [u8; 32] {
+    if let Ok(k) = encryption_key_from_env() {
+        return k;
+    }
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(b"nexus-admin-pat-v1:");
+    h.update(jwt_secret);
+    h.finalize().into()
+}
+
 fn encryption_key_from_env() -> Result<[u8; 32], &'static str> {
     let encoded = std::env::var(KEY_ENV).map_err(|_| "Resend encryption key is not configured")?;
     let decoded = STANDARD

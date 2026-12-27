@@ -169,8 +169,10 @@ export default function AccountCenter() {
     }
   }, []);
 
-  const loadAccount = useCallback(async () => {
-    setLoading(true);
+  const loadAccount = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) {
+      setLoading(true);
+    }
     setSignedOut(false);
     try {
       const meRes = await fetch('/api/auth/me', {

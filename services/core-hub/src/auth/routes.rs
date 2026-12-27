@@ -297,6 +297,7 @@ pub fn auth_router() -> Router<SharedState> {
         // Personal Access Tokens (PATs)
         .route("/tokens", post(create_pat).get(list_pats))
         .route("/tokens/:id", delete(revoke_pat))
+        .route("/tokens/:id/reveal", get(reveal_pat))
         // Ecosystem Applications Registry ("Where Nexus Account can be used")
         .route("/apps", get(list_registered_apps).post(register_app))
         .route("/apps/:id", put(update_registered_app).delete(delete_registered_app))
@@ -1985,8 +1986,14 @@ async fn create_pat(
         (Utc::now() + chrono::Duration::days(days)).to_rfc3339()
     });
 
+    let encrypted_token: Option<String> = if auth.is_admin {
+        crate::secrets::encrypt_pat_token(&raw_token, &state.jwt_secret).ok()
+    } else {
+        None
+    };
+
     if crate::turso::is_configured() {
-        let sql = "INSERT INTO api_tokens (id, user_id, name, token_prefix, token_hash, scopes, expires_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)";
+        let sql = "INSERT INTO api_tokens (id, user_id, name, token_prefix, token_hash, scopes, expires_at, encrypted_token) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)";
         let args = vec![
             crate::turso::arg_text(&pat_id),
             crate::turso::arg_text(&auth.user_id),
@@ -1995,6 +2002,7 @@ async fn create_pat(
             crate::turso::arg_text(&token_hash),
             crate::turso::arg_text(&scopes_json),
             crate::turso::arg_opt_text(expires_at.clone()),
+            crate::turso::arg_opt_text(encrypted_token.clone()),
         ];
         return match crate::turso::execute(sql, args).await {
             Ok(_) => {
@@ -2009,7 +2017,12 @@ async fn create_pat(
                         "prefix": prefix,
                         "id": pat_id,
                         "name": payload.name,
-                        "message": "Copy this token now! You will not be able to see it again."
+                        "can_reveal": encrypted_token.is_some(),
+                        "message": if auth.is_admin {
+                            "Token created. You can copy it now or view it anytime from this account."
+                        } else {
+                            "Copy this token now! You will not be able to see it again."
+                        }
                     })),
                 )
             }
@@ -2021,12 +2034,13 @@ async fn create_pat(
     }
 
     let conn = state.db.lock().await;
+    let _ = conn.execute("ALTER TABLE api_tokens ADD COLUMN encrypted_token TEXT", []);
     let res = conn.execute(
         r#"
-        INSERT INTO api_tokens (id, user_id, name, token_prefix, token_hash, scopes, expires_at)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+        INSERT INTO api_tokens (id, user_id, name, token_prefix, token_hash, scopes, expires_at, encrypted_token)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
         "#,
-        params![pat_id, auth.user_id, payload.name, prefix, token_hash, scopes_json, expires_at],
+        params![pat_id, auth.user_id, payload.name, prefix, token_hash, scopes_json, expires_at, encrypted_token],
     );
 
     match res {
@@ -2040,7 +2054,12 @@ async fn create_pat(
                     "prefix": prefix,
                     "id": pat_id,
                     "name": payload.name,
-                    "message": "Copy this token now! You will not be able to see it again."
+                    "can_reveal": encrypted_token.is_some(),
+                    "message": if auth.is_admin {
+                        "Token created. You can copy it now or view it anytime from this account."
+                    } else {
+                        "Copy this token now! You will not be able to see it again."
+                    }
                 })),
             )
         }
@@ -2056,12 +2075,13 @@ async fn list_pats(
     auth: AuthenticatedUser,
 ) -> impl IntoResponse {
     if crate::turso::is_configured() {
-        let sql = "SELECT id, name, token_prefix, scopes, last_used_at, expires_at, created_at FROM api_tokens WHERE user_id = ?1 ORDER BY created_at DESC";
+        let sql = "SELECT id, name, token_prefix, scopes, last_used_at, expires_at, created_at, encrypted_token FROM api_tokens WHERE user_id = ?1 ORDER BY created_at DESC";
         return match crate::turso::execute(sql, vec![crate::turso::arg_text(&auth.user_id)]).await {
             Ok(res) => {
                 let pats: Vec<_> = crate::turso::rows_of(&res)
                     .into_iter()
                     .map(|row| {
+                        let has_enc = crate::turso::cell_str(&row, 7).is_some();
                         json!({
                             "id": crate::turso::cell_str(&row, 0).unwrap_or_default(),
                             "name": crate::turso::cell_str(&row, 1).unwrap_or_default(),
@@ -2070,6 +2090,7 @@ async fn list_pats(
                             "last_used_at": crate::turso::cell_str(&row, 4),
                             "expires_at": crate::turso::cell_str(&row, 5),
                             "created_at": crate::turso::cell_str(&row, 6).unwrap_or_default(),
+                            "can_reveal": auth.is_admin && has_enc,
                         })
                     })
                     .collect();
@@ -2080,8 +2101,9 @@ async fn list_pats(
     }
 
     let conn = state.db.lock().await;
+    let _ = conn.execute("ALTER TABLE api_tokens ADD COLUMN encrypted_token TEXT", []);
     let mut stmt = match conn.prepare(
-        "SELECT id, name, token_prefix, scopes, last_used_at, expires_at, created_at FROM api_tokens WHERE user_id = ?1 ORDER BY created_at DESC"
+        "SELECT id, name, token_prefix, scopes, last_used_at, expires_at, created_at, encrypted_token FROM api_tokens WHERE user_id = ?1 ORDER BY created_at DESC"
     ) {
         Ok(s) => s,
         Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "success": false, "error": e.to_string() }))),
@@ -2089,6 +2111,7 @@ async fn list_pats(
 
     let pats = stmt
         .query_map(params![auth.user_id], |row| {
+            let has_enc = row.get::<_, Option<String>>(7)?.is_some();
             Ok(json!({
                 "id": row.get::<_, String>(0)?,
                 "name": row.get::<_, String>(1)?,
@@ -2097,12 +2120,72 @@ async fn list_pats(
                 "last_used_at": row.get::<_, Option<String>>(4)?,
                 "expires_at": row.get::<_, Option<String>>(5)?,
                 "created_at": row.get::<_, String>(6)?,
+                "can_reveal": auth.is_admin && has_enc,
             }))
         })
         .map(|rows| rows.filter_map(Result::ok).collect::<Vec<_>>())
         .unwrap_or_default();
 
     (StatusCode::OK, Json(json!({ "success": true, "tokens": pats })))
+}
+
+async fn reveal_pat(
+    State(state): State<SharedState>,
+    auth: AuthenticatedUser,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    if !auth.is_admin {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "success": false, "error": "Only admin accounts can re-view saved tokens" })),
+        );
+    }
+
+    let encrypted_opt: Option<String> = if crate::turso::is_configured() {
+        let sql = "SELECT encrypted_token FROM api_tokens WHERE id = ?1 AND user_id = ?2";
+        match crate::turso::execute(
+            sql,
+            vec![crate::turso::arg_text(&id), crate::turso::arg_text(&auth.user_id)],
+        )
+        .await
+        {
+            Ok(res) => crate::turso::rows_of(&res)
+                .into_iter()
+                .next()
+                .and_then(|row| crate::turso::cell_str(&row, 0)),
+            Err(e) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "success": false, "error": e })),
+                )
+            }
+        }
+    } else {
+        let conn = state.db.lock().await;
+        let _ = conn.execute("ALTER TABLE api_tokens ADD COLUMN encrypted_token TEXT", []);
+        conn.query_row(
+            "SELECT encrypted_token FROM api_tokens WHERE id = ?1 AND user_id = ?2",
+            params![id, auth.user_id],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .ok()
+        .flatten()
+    };
+
+    let Some(ciphertext) = encrypted_opt else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "success": false, "error": "Token cannot be revealed (created before admin reveal was enabled)" })),
+        );
+    };
+
+    match crate::secrets::decrypt_pat_token(&ciphertext, &state.jwt_secret) {
+        Ok(token) => (StatusCode::OK, Json(json!({ "success": true, "token": token }))),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "success": false, "error": e })),
+        ),
+    }
 }
 
 async fn revoke_pat(
