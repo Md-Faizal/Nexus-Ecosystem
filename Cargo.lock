@@ -2242,10 +2242,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "nexus-auth-server"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "nexus-libsql",
+ "personal-site-rust",
+ "serde_json",
+ "tokio",
+ "tower-http 0.5.2",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "nexus-config"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "nexus-libsql"
+version = "0.1.0"
+dependencies = [
+ "reqwest",
  "serde_json",
 ]
 
@@ -2839,6 +2861,7 @@ dependencies = [
  "jsonwebtoken",
  "lettre",
  "nexus-auth",
+ "nexus-libsql",
  "nexus-protocol",
  "rand 0.8.8",
  "reqwest",

@@ -1,0 +1,19 @@
+[package]
+name = "nexus-auth-server"
+version = "0.1.0"
+edition = "2021"
+description = "Standalone Nexus Identity Provider (IdP), OIDC, PAT & Account Center server"
+
+[[bin]]
+name = "nexus-auth-server"
+path = "src/main.rs"
+
+[dependencies]
+nexus-core = { path = "../core-hub", package = "personal-site-rust" }
+nexus-libsql = { path = "../../crates/nexus-libsql" }
+axum = "0.7"
+tokio = { version = "1", features = ["full"] }
+tower-http = { version = "0.5", features = ["fs", "cors", "trace"] }
+serde_json = "1.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

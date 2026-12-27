@@ -5,9 +5,11 @@ members = [
     "apps/mobile/rust-core",
     "crates/nexus-auth",
     "crates/nexus-config",
+    "crates/nexus-libsql",
     "crates/nexus-protocol",
     "crates/nexus-theme",
     "services/core-hub",
+    "services/nexus-auth",
     "services/watchdog",
 ]
 

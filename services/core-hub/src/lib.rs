@@ -13,7 +13,7 @@ pub mod r2_backup;
 pub mod routes;
 pub mod secrets;
 pub mod state;
-pub mod turso;
+pub use nexus_libsql as turso;
 
 use axum::{
     extract::State,
@@ -268,9 +268,8 @@ pub async fn run_server(config: AppConfig) -> Result<(), Box<dyn std::error::Err
             middleware::require_admin_middleware,
         ));
 
-    // Public API sub-router
+    // Public API sub-router (Auth/OIDC routes are served exclusively by standalone `nexus-auth`)
     let api_routes = Router::new()
-        .nest("/auth", auth::auth_router())
         .route("/projects", get(routes::projects::list_projects))
         .route("/project-image/:id", get(routes::projects::get_project_image))
         .route("/profile-pic", get(routes::profile::get_current_profile_pic))
@@ -298,12 +297,6 @@ pub async fn run_server(config: AppConfig) -> Result<(), Box<dyn std::error::Err
     };
 
     let app = Router::new()
-        // Standard OpenID Connect (OIDC) & OAuth 2.0 Discovery and Endpoints (e.g. Stalwart Mail SSO)
-        .route("/.well-known/openid-configuration", get(auth::oidc::get_openid_configuration))
-        .route("/.well-known/jwks.json", get(auth::oidc::get_jwks))
-        .route("/oauth/authorize", get(auth::oidc::oauth_authorize).post(auth::oidc::oauth_authorize))
-        .route("/oauth/token", post(auth::oidc::oauth_token))
-        .route("/oauth/userinfo", get(auth::oidc::oauth_userinfo).post(auth::oidc::oauth_userinfo))
         .route("/api/mesh/ws", get(routes::mesh_api::handle_mesh_ws))
         .route("/api/mesh/crashes", get(routes::mesh_api::get_mesh_crashes))
         .route("/install.sh", get(routes::mesh_api::serve_install_sh))

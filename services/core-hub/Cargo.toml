@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 nexus-auth = { path = "../../crates/nexus-auth" }
+nexus-libsql = { path = "../../crates/nexus-libsql" }
 nexus-protocol = { path = "../../crates/nexus-protocol" }
 axum = { version = "0.7", features = ["multipart", "ws"] }
 tokio = { version = "1", features = ["full"] }

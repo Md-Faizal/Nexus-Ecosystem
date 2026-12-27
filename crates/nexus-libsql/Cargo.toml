@@ -1,0 +1,9 @@
+[package]
+name = "nexus-libsql"
+version = "0.1.0"
+edition = "2021"
+description = "Shared lightweight HTTP v2 pipeline client for self-hosted sqld / libSQL / Turso"
+
+[dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-webpki-roots"] }
+serde_json = "1.0"
