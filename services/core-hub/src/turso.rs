@@ -1,9 +1,9 @@
-//! Lightweight, dependency-free Turso / libSQL HTTP v2 pipeline client.
+//! Lightweight, dependency-free libSQL / `sqld` / Turso HTTP v2 pipeline client.
 //!
-//! Uses `TURSO_DATABASE_URL` (`libsql://...`, `turso://...`, or `https://...`)
-//! and `TURSO_AUTH_TOKEN` from the environment — zero hardcoded URLs or tokens.
-//! Routes writes & authoritative reads straight to the Turso Cloud primary so
-//! read-only LiteFS replicas never fail with `attempt to write a readonly database`.
+//! Reads `LIBSQL_URL` (or `TURSO_DATABASE_URL`) and optional `LIBSQL_AUTH_TOKEN`
+//! (or `TURSO_AUTH_TOKEN`) from the environment — zero hardcoded URLs or tokens.
+//! Works identically against self-hosted `sqld` (`http://127.0.0.1:8080`,
+//! `http://<tailscale-ip>:8080`) and managed Turso endpoints (`libsql://...`, `https://...`).
 
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -11,21 +11,21 @@ use std::time::Duration;
 #[derive(Clone)]
 pub struct TursoConfig {
     pub http_url: String,
-    pub auth_token: String,
+    pub auth_token: Option<String>,
 }
 
 impl TursoConfig {
     pub fn from_env() -> Option<Self> {
-        let raw_url = std::env::var("TURSO_DATABASE_URL").ok()?;
+        let raw_url = std::env::var("LIBSQL_URL")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| std::env::var("TURSO_DATABASE_URL").ok().filter(|s| !s.trim().is_empty()))?;
         let trimmed = raw_url.trim();
-        if trimmed.is_empty() {
-            return None;
-        }
-        let token = std::env::var("TURSO_AUTH_TOKEN").ok()?;
-        let token = token.trim().to_string();
-        if token.is_empty() {
-            return None;
-        }
+        let token = std::env::var("LIBSQL_AUTH_TOKEN")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| std::env::var("TURSO_AUTH_TOKEN").ok().filter(|s| !s.trim().is_empty()))
+            .map(|s| s.trim().to_string());
         let http_url = trimmed
             .replace("libsql://", "https://")
             .replace("turso://", "https://")
@@ -76,10 +76,11 @@ pub async fn execute(sql: &str, args: Vec<Value>) -> Result<Value, String> {
     });
 
     let endpoint = format!("{}/v2/pipeline", cfg.http_url);
-    let resp = client
-        .post(&endpoint)
-        .bearer_auth(&cfg.auth_token)
-        .json(&payload)
+    let mut req = client.post(&endpoint).json(&payload);
+    if let Some(ref tok) = cfg.auth_token {
+        req = req.bearer_auth(tok);
+    }
+    let resp = req
         .send()
         .await
         .map_err(|e| format!("turso_unreachable: {e}"))?;

@@ -206,7 +206,43 @@ pub async fn rollout_store_app(
     }
     let docker_image = payload.docker_image.as_deref().map(str::trim).filter(|s| !s.is_empty());
 
-    {
+    if crate::turso::is_configured() {
+        let (sql, args) = if let Some(img) = docker_image {
+            (
+                "UPDATE store_apps SET version = ?1, docker_image = ?2, updated_at = CURRENT_TIMESTAMP WHERE id = ?3",
+                vec![
+                    crate::turso::arg_text(&version),
+                    crate::turso::arg_text(img),
+                    crate::turso::arg_text(&app_id),
+                ],
+            )
+        } else {
+            (
+                "UPDATE store_apps SET version = ?1, updated_at = CURRENT_TIMESTAMP WHERE id = ?2",
+                vec![crate::turso::arg_text(&version), crate::turso::arg_text(&app_id)],
+            )
+        };
+        match crate::turso::execute(sql, args).await {
+            Ok(res) => {
+                let affected = res
+                    .get("affected_row_count")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
+                if affected == 0 {
+                    return (
+                        StatusCode::NOT_FOUND,
+                        Json(serde_json::json!({ "success": false, "error": "App not found in Store" })),
+                    );
+                }
+            }
+            Err(e) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(serde_json::json!({ "success": false, "error": format!("libSQL rollout update failed: {e}") })),
+                );
+            }
+        }
+    } else {
         let conn = state.db.lock().await;
         let updated = if let Some(img) = docker_image {
             conn.execute(
@@ -219,11 +255,20 @@ pub async fn rollout_store_app(
                 rusqlite::params![version, app_id],
             )
         };
-        if updated.unwrap_or(0) == 0 {
-            return (
-                StatusCode::NOT_FOUND,
-                Json(serde_json::json!({ "success": false, "error": "App not found in Store" })),
-            );
+        match updated {
+            Ok(0) => {
+                return (
+                    StatusCode::NOT_FOUND,
+                    Json(serde_json::json!({ "success": false, "error": "App not found in Store" })),
+                );
+            }
+            Ok(_) => {}
+            Err(e) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(serde_json::json!({ "success": false, "error": format!("SQLite rollout update failed: {e}") })),
+                );
+            }
         }
     }
 

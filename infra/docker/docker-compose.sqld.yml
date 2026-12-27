@@ -1,0 +1,59 @@
+# Standardized self-hosted libSQL (`sqld`) fleet compose template.
+# Provides unlimited reads & writes across all 3 VMs with ZERO external DB quotas.
+# All addresses, ports, and tokens are injected via environment / `.env` (no hardcoded values).
+#
+# Primary VM (e.g. my-mac):
+#   docker compose -f docker-compose.sqld.yml --profile primary up -d
+# Replica VMs (e.g. cos, pro):
+#   SQLD_PRIMARY_URL=http://<primary-tailscale-ip>:5001 \
+#   docker compose -f docker-compose.sqld.yml --profile replica up -d
+
+services:
+  sqld-primary:
+    container_name: sqld-primary
+    image: ${SQLD_IMAGE:-ghcr.io/tursodatabase/libsql-server:latest}
+    profiles: ["primary"]
+    restart: unless-stopped
+    network_mode: host
+    env_file:
+      - .env
+    environment:
+      - SQLD_NODE=primary
+      - SQLD_HTTP_LISTEN_ADDR=${SQLD_HTTP_LISTEN_ADDR:-127.0.0.1:8080}
+      - SQLD_GRPC_LISTEN_ADDR=${SQLD_GRPC_LISTEN_ADDR:-0.0.0.0:5001}
+      - SQLD_DB_PATH=/var/lib/sqld/data.sqld
+      - SQLD_MAX_RESPONSE_SIZE=${SQLD_MAX_RESPONSE_SIZE:-10mb}
+    volumes:
+      - ${SQLD_DATA_DIR:-/home/ubuntu/stack/data/sqld}:/var/lib/sqld
+    mem_limit: ${SQLD_MEM_LIMIT:-96m}
+    memswap_limit: ${SQLD_MEM_LIMIT:-96m}
+    cpus: ${SQLD_CPUS:-0.3}
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+  sqld-replica:
+    container_name: sqld-replica
+    image: ${SQLD_IMAGE:-ghcr.io/tursodatabase/libsql-server:latest}
+    profiles: ["replica"]
+    restart: unless-stopped
+    network_mode: host
+    env_file:
+      - .env
+    environment:
+      - SQLD_NODE=replica
+      - SQLD_HTTP_LISTEN_ADDR=${SQLD_HTTP_LISTEN_ADDR:-127.0.0.1:8080}
+      - SQLD_PRIMARY_URL=${SQLD_PRIMARY_URL:?Set SQLD_PRIMARY_URL in .env}
+      - SQLD_DB_PATH=/var/lib/sqld/data.sqld
+    volumes:
+      - ${SQLD_DATA_DIR:-/home/ubuntu/stack/data/sqld}:/var/lib/sqld
+    mem_limit: ${SQLD_MEM_LIMIT:-80m}
+    memswap_limit: ${SQLD_MEM_LIMIT:-80m}
+    cpus: ${SQLD_CPUS:-0.25}
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "2"
