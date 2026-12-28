@@ -88,6 +88,16 @@ function AuthHostApp() {
   useEffect(() => {
     let active = true;
 
+    // After logout (?logged_out=1), wipe any stale localStorage token on auth origin
+    // and never auto-redirect back into the app (prevents admin <-> auth login loop).
+    if (justLoggedOut) {
+      nexusAuth.setSession(null, null);
+      setChecked(true);
+      return () => {
+        active = false;
+      };
+    }
+
     nexusAuth
       .getProfile()
       .then(() => {
@@ -101,7 +111,7 @@ function AuthHostApp() {
     return () => {
       active = false;
     };
-  }, [nextUrl]);
+  }, [nextUrl, justLoggedOut]);
 
   const handleSuccess = async (token) => {
     if (token) {
