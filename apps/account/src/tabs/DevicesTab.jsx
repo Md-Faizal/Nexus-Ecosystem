@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Check, Laptop, LogOut, Smartphone, Terminal } from 'lucide-react';
+import { nexusAuth } from '@nexus/auth';
 import {
   ConfirmButton,
   EmptyState,
@@ -34,10 +35,7 @@ export function DevicesTab({
     }
     setApproving(true);
     try {
-      await requestJson('/api/auth/device/approve', {
-        method: 'POST',
-        body: JSON.stringify({ user_code: code }),
-      });
+      await nexusAuth.approveDeviceCode(code);
       setUserCode('');
       onNotify('success', 'CLI device authorized.');
     } catch (err) {

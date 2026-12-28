@@ -130,7 +130,7 @@ export function SecurityTab({
     }
     setRevealingId(tokenId);
     try {
-      const res = await requestJson(`/api/auth/tokens/${encodeURIComponent(tokenId)}/reveal`);
+      const res = await nexusAuth.revealToken(tokenId);
       if (res.token) {
         setRevealedTokens((prev) => ({ ...prev, [tokenId]: res.token }));
       }
@@ -143,7 +143,7 @@ export function SecurityTab({
 
   useEffect(() => {
     if (!showQuestionForm || questions.length > 0) return;
-    requestJson('/api/auth/security-questions')
+    nexusAuth.getSecurityQuestions()
       .then((res) => {
         const list = (res.questions || []).map((q) =>
           typeof q === 'string'
@@ -160,10 +160,7 @@ export function SecurityTab({
     if (!user?.email) return;
     setSendingReset(true);
     try {
-      await requestJson('/api/auth/password-reset/request', {
-        method: 'POST',
-        body: JSON.stringify({ email: user.email }),
-      });
+      await nexusAuth.requestPasswordReset(user.email);
       onNotify('success', `Password reset link sent to ${user.email}.`);
     } catch (err) {
       onNotify('error', err.message || 'Could not send reset link.');
@@ -176,10 +173,7 @@ export function SecurityTab({
     if (!user?.email) return;
     setSendingOtp(true);
     try {
-      await requestJson('/api/auth/otp/send', {
-        method: 'POST',
-        body: JSON.stringify({ email: user.email }),
-      });
+      await nexusAuth.sendOtp(user.email);
       onNotify('success', `Verification code sent to ${user.email}.`);
     } catch (err) {
       onNotify('error', err.message || 'Could not send verification code.');
@@ -197,10 +191,7 @@ export function SecurityTab({
     setSavingPin(true);
     try {
       if (!user.has_pin) {
-        await requestJson('/api/auth/pin/setup', {
-          method: 'POST',
-          body: JSON.stringify({ pin: pinValue.trim() }),
-        });
+        await nexusAuth.setupPin(pinValue.trim());
       } else {
         const body =
           pinMode === 'remove'
@@ -209,10 +200,7 @@ export function SecurityTab({
         if (pinVerifySecret.trim()) {
           body[pinVerifyMethod] = pinVerifySecret.trim();
         }
-        await requestJson('/api/auth/pin/update', {
-          method: 'POST',
-          body: JSON.stringify(body),
-        });
+        await nexusAuth.updatePin(body);
       }
       setPinValue('');
       setPinVerifySecret('');
@@ -241,10 +229,7 @@ export function SecurityTab({
     }
     setSavingQuestion(true);
     try {
-      await requestJson('/api/auth/security-questions/setup', {
-        method: 'POST',
-        body: JSON.stringify({ question_key: questionKey, answer: questionAnswer.trim() }),
-      });
+      await nexusAuth.setupSecurityQuestion(questionKey, questionAnswer.trim());
       setQuestionAnswer('');
       setShowQuestionForm(false);
       onNotify('success', 'Recovery question saved.');
@@ -278,13 +263,10 @@ export function SecurityTab({
     }
     setCreatingToken(true);
     try {
-      const res = await requestJson('/api/auth/tokens', {
-        method: 'POST',
-        body: JSON.stringify({
-          name,
-          scopes: tokenScopes.length > 0 ? tokenScopes : ['*'],
-          ...(tokenExpiry ? { expires_in_days: Number(tokenExpiry) } : {}),
-        }),
+      const res = await nexusAuth.createToken({
+        name,
+        scopes: tokenScopes.length > 0 ? tokenScopes : ['*'],
+        ...(tokenExpiry ? { expires_in_days: Number(tokenExpiry) } : {}),
       });
       setCreatedToken(res);
       setTokenName('');

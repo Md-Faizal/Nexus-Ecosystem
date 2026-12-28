@@ -1,8 +1,13 @@
 import React, { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { DynamicHalftoneBackground, fzMonogram } from '@nexus/ui';
+import { nexusAuth } from '@nexus/auth';
 import AdminApp from './AdminApp';
 import './admin.css';
+
+// Configure SDK issuer dynamically from env when hosted on a different origin than the IdP.
+const AUTH_ISSUER = import.meta.env.VITE_NEXUS_AUTH_ISSUER || 'https://auth.faizal.uk';
+nexusAuth.issuer = AUTH_ISSUER.replace(/\/+$/, '');
 
 // Apply saved theme before first paint to prevent flash
 try {
@@ -23,8 +28,8 @@ function AdminRoot() {
 
   useEffect(() => {
     let active = true;
-    fetch('/api/auth/me', { credentials: 'include' })
-      .then((res) => (res.ok ? res.json() : null))
+    nexusAuth
+      .getProfile()
       .then((data) => {
         if (!active) return;
         const u = data?.user || data?.data;
@@ -33,12 +38,12 @@ function AdminRoot() {
           setChecked(true);
           return;
         }
-        window.location.replace(`https://auth.faizal.uk/?next=${encodeURIComponent(window.location.href)}`);
+        nexusAuth.loginRedirect(window.location.href);
       })
-      .catch(() => {
-        if (active) {
-          window.location.replace(`https://auth.faizal.uk/?next=${encodeURIComponent(window.location.href)}`);
-        }
+      .catch((err) => {
+        if (!active) return;
+        console.error('[admin] Nexus Auth session verification failed:', err);
+        nexusAuth.loginRedirect(window.location.href);
       });
     return () => {
       active = false;
@@ -47,14 +52,13 @@ function AdminRoot() {
 
   const handleLogout = () => {
     try {
-      localStorage.removeItem('nexus_auth_token');
-      localStorage.removeItem('nexus_auth_user');
+      nexusAuth.setSession(null, null);
       localStorage.removeItem('faizal_admin_pin');
       sessionStorage.removeItem('nexus_ripple_done');
-    } catch {
-      // ignore
+    } catch (err) {
+      console.error('[admin] Failed to clear local session state:', err);
     }
-    window.location.replace(`/api/auth/sso-logout?next=${encodeURIComponent('https://admin.faizal.uk/')}`);
+    nexusAuth.ssoLogoutRedirect(`${window.location.origin}/`);
   };
 
   useEffect(() => {

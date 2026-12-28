@@ -219,8 +219,9 @@ export default function App() {
   }, []);
 
   const redirectToCentralAuth = () => {
+    const issuer = ((import.meta as unknown as { env?: Record<string, string> }).env?.VITE_NEXUS_AUTH_ISSUER || 'https://auth.faizal.uk').replace(/\/+$/, '');
     const target = encodeURIComponent(window.location.href);
-    window.location.replace(`https://auth.faizal.uk/?next=${target}`);
+    window.location.replace(`${issuer}/?next=${target}`);
   };
 
   const loadProfile = () => {

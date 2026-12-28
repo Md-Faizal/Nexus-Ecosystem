@@ -103,7 +103,9 @@ function App() {
 
     if (logoClickCountRef.current >= 5) {
       logoClickCountRef.current = 0;
-      window.location.href = `https://auth.faizal.uk/?next=${encodeURIComponent('https://admin.faizal.uk/')}`;
+      const authIssuer = (import.meta.env.VITE_NEXUS_AUTH_ISSUER || 'https://auth.faizal.uk').replace(/\/+$/, '');
+      const adminUrl = (import.meta.env.VITE_NEXUS_ADMIN_URL || 'https://admin.faizal.uk/').replace(/\/+$/, '') + '/';
+      window.location.href = `${authIssuer}/?next=${encodeURIComponent(adminUrl)}`;
       return;
     }
 

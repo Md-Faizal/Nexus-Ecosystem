@@ -472,11 +472,43 @@ export class NexusAuthClient {
   }
 
   async revokeAllSessions() {
-    return this.request('/api/auth/sessions/revoke-all', { method: 'POST' });
+    return this.request('/api/auth/sessions', { method: 'DELETE' });
+  }
+
+  async revealToken(id) {
+    return this.request(`/api/auth/tokens/${encodeURIComponent(id)}/reveal`);
+  }
+
+  async approveDeviceCode(userCode) {
+    return this.request('/api/auth/device/approve', {
+      method: 'POST',
+      body: JSON.stringify({ user_code: userCode }),
+    });
+  }
+
+  async setupPin(pin) {
+    return this.request('/api/auth/pin/setup', {
+      method: 'POST',
+      body: JSON.stringify({ pin }),
+    });
+  }
+
+  async updatePin(payload) {
+    return this.request('/api/auth/pin/update', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   }
 
   async listGrants() {
     return this.request('/api/auth/grants');
+  }
+
+  async createGrant(appId, scopes) {
+    return this.request(`/api/auth/grants/${encodeURIComponent(appId)}`, {
+      method: 'POST',
+      body: JSON.stringify({ scopes }),
+    });
   }
 
   async revokeGrant(id) {

@@ -4,11 +4,14 @@ import { LazyMotion, domAnimation } from 'framer-motion';
 import { DynamicHalftoneBackground } from '@nexus/ui';
 import '@nexus/ui/tokens.css';
 import '@nexus/ui/nexus-auth.css';
-import { NexusAuthModal } from '@nexus/auth';
+import { NexusAuthModal, nexusAuth } from '@nexus/auth';
 
-// Strictly validate ?next= and unwrap any nested auth.faizal.uk/?next= links
+const AUTH_ORIGIN = (import.meta.env.VITE_NEXUS_AUTH_ISSUER || window.location.origin).replace(/\/+$/, '');
+nexusAuth.issuer = AUTH_ORIGIN;
+
+// Strictly validate ?next= and unwrap any nested auth/?next= links
 function resolveSafeNext() {
-  const defaultDest = 'https://auth.faizal.uk/account';
+  const defaultDest = `${AUTH_ORIGIN}/account`;
   let current = new URLSearchParams(window.location.search).get('next') || '';
 
   for (let depth = 0; depth < 3; depth += 1) {
@@ -85,14 +88,11 @@ function AuthHostApp() {
   useEffect(() => {
     let active = true;
 
-    fetch('/api/auth/me', { credentials: 'include' })
-      .then((res) => {
+    nexusAuth
+      .getProfile()
+      .then(() => {
         if (!active) return;
-        if (res.ok) {
-          window.location.replace(withFromAuth(nextUrl));
-          return;
-        }
-        setChecked(true);
+        window.location.replace(withFromAuth(nextUrl));
       })
       .catch(() => {
         if (active) setChecked(true);
@@ -107,18 +107,14 @@ function AuthHostApp() {
     if (token) {
       try {
         localStorage.setItem('nexus_auth_token', token);
-      } catch {
-        // ignore
+      } catch (err) {
+        console.error('[auth] Failed to persist token:', err);
       }
-      // Best-effort ensure .faizal.uk HttpOnly SSO cookie is synced for subdomains
       try {
-        await fetch('/api/auth/sso-session', {
-          method: 'POST',
-          credentials: 'include',
-          headers: { Authorization: `Bearer ${token}` },
-        });
-      } catch {
-        // ignore
+        await nexusAuth.exchangeSsoSession(token);
+      } catch (err) {
+        console.error('[auth] Failed to synchronize SSO session cookie:', err);
+        throw err;
       }
     }
     try {

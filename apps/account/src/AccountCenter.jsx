@@ -175,16 +175,8 @@ export default function AccountCenter() {
     }
     setSignedOut(false);
     try {
-      const meRes = await fetch('/api/auth/me', {
-        credentials: 'include',
-      });
-      if (meRes.status === 401 || meRes.status === 403) {
-        setLoading(false);
-        setSignedOut(true);
-        return;
-      }
-      const profile = await meRes.json();
-      if (!profile.success || !profile.user) {
+      const profile = await nexusAuth.getProfile();
+      if (!profile?.success || !profile?.user) {
         setLoading(false);
         setSignedOut(true);
         return;
@@ -192,14 +184,14 @@ export default function AccountCenter() {
       setUser(profile.user);
 
       const endpoints = [
-        ['grants', '/api/auth/grants', 'grants'],
-        ['apps', '/api/auth/apps', 'apps'],
-        ['sessions', '/api/auth/sessions', 'sessions'],
-        ['tokens', '/api/auth/tokens', 'tokens'],
-        ['activity', '/api/auth/activity', 'activity'],
+        ['grants', () => nexusAuth.listGrants(), 'grants'],
+        ['apps', () => nexusAuth.listApps(), 'apps'],
+        ['sessions', () => nexusAuth.listSessions(), 'sessions'],
+        ['tokens', () => nexusAuth.listTokens(), 'tokens'],
+        ['activity', () => nexusAuth.listActivity(), 'activity'],
       ];
       const results = await Promise.allSettled(
-        endpoints.map(([, path]) => requestJson(path))
+        endpoints.map(([, call]) => call())
       );
       const nextData = { ...EMPTY_DATA, errors: {} };
 
@@ -761,25 +753,19 @@ export default function AccountCenter() {
               runAction(
                 `grant-add:${app.id}`,
                 () =>
-                  requestJson(`/api/auth/grants/${encodeURIComponent(app.id)}`, {
-                    method: 'POST',
-                    body: JSON.stringify({
-                      scopes:
-                        Array.isArray(app.allowed_scopes) && app.allowed_scopes.length > 0
-                          ? app.allowed_scopes
-                          : ['profile:read'],
-                    }),
-                  }),
+                  nexusAuth.createGrant(
+                    app.id,
+                    Array.isArray(app.allowed_scopes) && app.allowed_scopes.length > 0
+                      ? app.allowed_scopes
+                      : ['profile:read']
+                  ),
                 `Authorized ${app.name}.`
               )
             }
             onRevoke={(grant) =>
               runAction(
                 `grant:${grant.app_id}`,
-                () =>
-                  requestJson(`/api/auth/grants/${encodeURIComponent(grant.app_id)}`, {
-                    method: 'DELETE',
-                  }),
+                () => nexusAuth.revokeGrant(grant.app_id),
                 `Removed access for ${grant.app_name}.`
               )
             }
@@ -797,17 +783,14 @@ export default function AccountCenter() {
             onRevokeSession={(session) =>
               runAction(
                 `session:${session.id}`,
-                () =>
-                  requestJson(`/api/auth/sessions/${encodeURIComponent(session.id)}`, {
-                    method: 'DELETE',
-                  }),
+                () => nexusAuth.revokeSession(session.id),
                 'Device session signed out.'
               )
             }
             onRevokeAll={() =>
               runAction(
                 'sessions:all',
-                () => requestJson('/api/auth/sessions', { method: 'DELETE' }),
+                () => nexusAuth.revokeAllSessions(),
                 'Signed out all other devices.'
               )
             }
@@ -827,10 +810,7 @@ export default function AccountCenter() {
             onRevokeToken={(token) =>
               runAction(
                 `token:${token.id}`,
-                () =>
-                  requestJson(`/api/auth/tokens/${encodeURIComponent(token.id)}`, {
-                    method: 'DELETE',
-                  }),
+                () => nexusAuth.revokeToken(token.id),
                 'Access token revoked.'
               )
             }
