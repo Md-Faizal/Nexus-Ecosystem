@@ -130,6 +130,24 @@ services:
     memswap_limit: ${CLOUDFLARED_MEM_LIMIT:-48m}
     cpus: ${CLOUDFLARED_CPUS:-0.25}
 
+  # ── Nexus Docs Hub + Handbook (Pure GHCR static image, ~6 MiB RAM) ───────────
+  nexus-docs:
+    image: ${NEXUS_DOCS_IMAGE:-ghcr.io/md-faizal/nexus-docs:latest}
+    container_name: nexus-docs
+    profiles: ["docs"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${DOCS_PORT:-4301}:80"
+    mem_limit: ${DOCS_MEM_LIMIT:-32m}
+    memswap_limit: ${DOCS_MEM_LIMIT:-32m}
+    cpus: ${DOCS_CPUS:-0.1}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/health >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
   # ── Minecraft Server Manager (GCP pro) ──────────────────────────────────────
   minecraft-server-manager:
     image: ${MC_MANAGER_IMAGE:-minecraft-server-manager:latest}

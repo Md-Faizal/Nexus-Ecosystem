@@ -47,7 +47,7 @@
         <div class="stat-card"><div class="label">RAM / Node</div><div class="value">952 MiB</div></div>
         <div class="stat-card"><div class="label">Primary DB</div><div class="value">sqld × 3</div></div>
         <div class="stat-card"><div class="label">Mail DB</div><div class="value">SQLite</div></div>
-        <div class="stat-card"><div class="label">Workflows</div><div class="value">10 YAML</div></div>
+        <div class="stat-card"><div class="label">Workflows</div><div class="value">9 YAML</div></div>
         <div class="stat-card"><div class="label">Auth Gate</div><div class="value">OIDC + SSO</div></div>
       </div>
     </header>
@@ -299,8 +299,7 @@ location ^~ /nexus/ {
             <tr><td><code>deploy-admin.yml</code></td><td>Push to <code>apps/admin/**</code></td><td>Rsyncs <code>admin.html</code> &amp; <code>admin-assets/</code> + reloads Nginx</td></tr>
             <tr><td><code>deploy-auth.yml</code></td><td>Push to <code>apps/auth/**</code> / <code>account</code></td><td>Rsyncs auth &amp; account assets + reloads Nginx</td></tr>
             <tr><td><code>deploy-portfolio.yml</code></td><td>Push to <code>apps/portfolio/**</code></td><td>Rsyncs portfolio <code>dist/</code> to cluster peers</td></tr>
-            <tr><td><code>deploy-docs-portal.yml</code></td><td>Push to <code>apps/docs-portal/**</code></td><td>Lints, builds, rsyncs Docs Hub + Nginx vhost</td></tr>
-            <tr><td><code>deploy-nexus-docs.yml</code></td><td>Push to <code>docs/site/**</code> + manual</td><td>Rsyncs this handbook to <code>/home/ubuntu/MacOS-Production/docs-sites/nexus/</code></td></tr>
+            <tr><td><code>deploy-docs-portal.yml</code></td><td>Push to <code>apps/docs-portal/**</code> or <code>docs/site/**</code></td><td>Pure GHCR build &amp; push: <code>ghcr.io/md-faizal/nexus-docs:latest</code> (Watchtower pull, zero rsync)</td></tr>
             <tr><td><code>fast-cli-release.yml</code></td><td><code>agent-v*</code> tags + manual</td><td>Cross-compiles Linux, Windows &amp; Universal macOS agent binaries</td></tr>
             <tr><td><code>mobile-ci.yml</code></td><td>Mobile paths</td><td>Builds Android APK + Rust <code>nexus-mobile-core</code> <code>.so</code></td></tr>
             <tr><td><code>store-rollout.yml</code></td><td>Manual dispatch</td><td>Calls <code>POST /api/store/apps/&lt;id&gt;/rollout</code></td></tr>

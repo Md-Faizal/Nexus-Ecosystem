@@ -1,11 +1,15 @@
-name: Deploy Docs Portal (docs.faizal.uk)
+name: Deploy Docs Portal & Nexus Handbook (GHCR)
+
+# Pure GHCR build-and-push pipeline — ZERO SSH, ZERO rsync, ZERO HOPSYNC.
+# Bundles both apps/docs-portal (/) and docs/site/ (/nexus/) into one tiny nginx:1.27-alpine image.
+# Watchtower automatically rolls the exact same digest to my-mac, cos, and pro.
 
 on:
   push:
     branches: [master, main]
     paths:
       - 'apps/docs-portal/**'
-      - 'infra/deploy/nginx/docs.faizal.uk'
+      - 'docs/site/**'
       - 'packages/nexus-ui/**'
       - '.github/workflows/deploy-docs-portal.yml'
   workflow_dispatch:
@@ -16,161 +20,40 @@ concurrency:
 
 permissions:
   contents: read
+  packages: write
 
 jobs:
-  build:
-    name: Build Nexus Docs Hub
+  build-and-push:
+    name: Build & Push ghcr.io/md-faizal/nexus-docs
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Install, Typecheck & Build
+      - name: Validate docs/site static assets
         run: |
-          npm --prefix apps/docs-portal install
-          npm --prefix apps/docs-portal run lint
-          npm --prefix apps/docs-portal run build
-          test -s apps/docs-portal/dist/index.html
+          test -s docs/site/index.html
+          test -s docs/site/theme.css
+          test -s docs/site/site.js
 
-      - name: Upload dist + nginx vhost
-        uses: actions/upload-artifact@v4
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
         with:
-          name: docs-portal-dist
-          path: |
-            apps/docs-portal/dist/
-            infra/deploy/nginx/docs.faizal.uk
-          retention-days: 7
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-  deploy:
-    name: Deploy to my-mac & cos
-    needs: [build]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Download artifact
-        uses: actions/download-artifact@v4
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build & Push nexus-docs image
+        uses: docker/build-push-action@v6
         with:
-          name: docs-portal-dist
-          path: .
-
-      - name: Configure SSH
-        env:
-          SSH_HOST: ${{ secrets.SSH_HOST }}
-          SSH_USER: ${{ secrets.SSH_USER }}
-          SSH_KEY: ${{ secrets.SSH_KEY }}
-          SSH_HOST_VM2: ${{ secrets.SSH_HOST_VM2 }}
-          SSH_USER_VM2: ${{ secrets.SSH_USER_VM2 }}
-          SSH_KEY_VM2: ${{ secrets.SSH_KEY_VM2 }}
-        run: |
-          mkdir -p ~/.ssh && chmod 700 ~/.ssh
-          if echo "$SSH_KEY" | grep -q "^LS0t"; then
-            echo "$SSH_KEY" | base64 -d > ~/.ssh/deploy_key
-          elif echo "$SSH_KEY" | grep -q "BEGIN"; then
-            echo "$SSH_KEY" | tr -d '\r' > ~/.ssh/deploy_key
-          else
-            echo "$SSH_KEY" | base64 -d > ~/.ssh/deploy_key 2>/dev/null || echo "$SSH_KEY" > ~/.ssh/deploy_key
-          fi
-          chmod 600 ~/.ssh/deploy_key
-
-          if [ -n "$SSH_KEY_VM2" ]; then
-            if echo "$SSH_KEY_VM2" | grep -q "^LS0t"; then
-              echo "$SSH_KEY_VM2" | base64 -d > ~/.ssh/deploy_key_vm2
-            elif echo "$SSH_KEY_VM2" | grep -q "BEGIN"; then
-              echo "$SSH_KEY_VM2" | tr -d '\r' > ~/.ssh/deploy_key_vm2
-            else
-              echo "$SSH_KEY_VM2" | base64 -d > ~/.ssh/deploy_key_vm2 2>/dev/null || echo "$SSH_KEY_VM2" > ~/.ssh/deploy_key_vm2
-            fi
-          else
-            cp ~/.ssh/deploy_key ~/.ssh/deploy_key_vm2
-          fi
-          chmod 600 ~/.ssh/deploy_key_vm2
-
-          SSH_HOST_VM2="${SSH_HOST_VM2:-129.154.32.125}"
-          VM2_USER="${SSH_USER_VM2:-ubuntu}"
-
-          cat <<SSHEOF > ~/.ssh/config
-          Host production
-            HostName $SSH_HOST
-            User $SSH_USER
-            IdentityFile ~/.ssh/deploy_key
-            Port 22
-            StrictHostKeyChecking no
-            UserKnownHostsFile /dev/null
-            PubkeyAcceptedKeyTypes +ssh-rsa,rsa-sha2-256,rsa-sha2-512
-            HostkeyAlgorithms +ssh-rsa,rsa-sha2-256,rsa-sha2-512
-            ServerAliveInterval 30
-            ServerAliveCountMax 3
-
-          Host vm2
-            HostName $SSH_HOST_VM2
-            User $VM2_USER
-            IdentityFile ~/.ssh/deploy_key_vm2
-            Port 22
-            StrictHostKeyChecking no
-            UserKnownHostsFile /dev/null
-            PubkeyAcceptedKeyTypes +ssh-rsa,rsa-sha2-256,rsa-sha2-512
-            HostkeyAlgorithms +ssh-rsa,rsa-sha2-256,rsa-sha2-512
-            ServerAliveInterval 30
-            ServerAliveCountMax 3
-          SSHEOF
-          chmod 600 ~/.ssh/config
-
-      - name: Rsync docs portal & reload Nginx
-        env:
-          SSH_HOST_VM2: ${{ secrets.SSH_HOST_VM2 }}
-        run: |
-          TARGET_DIR="/home/ubuntu/MacOS-Production"
-
-          deploy_to() {
-            local host="$1"
-            echo "Deploying apps/docs-portal to $host..."
-            ssh "$host" "
-              sudo mkdir -p $TARGET_DIR/apps/docs-portal/dist $TARGET_DIR/docs/handbook/site $TARGET_DIR/artifacts/documentation
-              sudo chown -R \$(id -u):\$(id -g) $TARGET_DIR/apps/docs-portal/dist
-            "
-            rsync -avz --delete-after --delay-updates --no-owner --no-group --omit-dir-times \
-              apps/docs-portal/dist/ "$host:$TARGET_DIR/apps/docs-portal/dist/"
-            scp infra/deploy/nginx/docs.faizal.uk "$host:/tmp/docs.faizal.uk"
-            ssh "$host" "
-              sudo cp /tmp/docs.faizal.uk /etc/nginx/sites-available/docs.faizal.uk
-              sudo ln -sf /etc/nginx/sites-available/docs.faizal.uk /etc/nginx/sites-enabled/docs.faizal.uk
-              sudo rm -f /tmp/docs.faizal.uk
-              sudo nginx -t && sudo systemctl reload nginx
-            "
-            echo "Deployed docs portal to $host."
-          }
-
-          deploy_to production
-          if [ -n "$SSH_HOST_VM2" ]; then
-            deploy_to vm2
-          fi
-
-          # Always sync ALL standby peers (cos + pro) over internal VCN / Tailscale from primary VM
-          ssh production bash -s << 'HOPSYNC'
-          set -e
-          TARGET_DIR="/home/ubuntu/MacOS-Production"
-          for PEER_SPEC in \
-            "cos|ssh -o StrictHostKeyChecking=no -o ConnectTimeout=8 -i /home/ubuntu/.ssh/cockpit-container-of-souls ubuntu@10.0.0.195" \
-            "pro|ssh -o StrictHostKeyChecking=no -o ConnectTimeout=8 prometheus"; do
-            PEER_NAME="${PEER_SPEC%%|*}"
-            PEER_CMD="${PEER_SPEC#*|}"
-            if $PEER_CMD "echo PING" >/dev/null 2>&1; then
-              echo "Syncing docs-portal to $PEER_NAME..."
-              $PEER_CMD "sudo mkdir -p $TARGET_DIR/apps/docs-portal/dist && sudo chown -R ubuntu:ubuntu $TARGET_DIR/apps/docs-portal/dist"
-              rsync -az --delete-after --delay-updates --no-owner --no-group --omit-dir-times -e "$PEER_CMD" \
-                "$TARGET_DIR/apps/docs-portal/dist/" :"$TARGET_DIR/apps/docs-portal/dist/"
-              if [ "$PEER_NAME" = "cos" ]; then
-                scp -o StrictHostKeyChecking=no -i /home/ubuntu/.ssh/cockpit-container-of-souls \
-                  /etc/nginx/sites-available/docs.faizal.uk ubuntu@10.0.0.195:/tmp/docs.faizal.uk
-                $PEER_CMD "sudo cp /tmp/docs.faizal.uk /etc/nginx/sites-available/docs.faizal.uk && sudo ln -sf /etc/nginx/sites-available/docs.faizal.uk /etc/nginx/sites-enabled/docs.faizal.uk && sudo rm -f /tmp/docs.faizal.uk && sudo nginx -t && sudo systemctl reload nginx"
-              fi
-              echo "Synced docs-portal to $PEER_NAME."
-            else
-              echo "Warning: $PEER_NAME not reachable via internal sync."
-            fi
-          done
-          HOPSYNC
+          context: .
+          file: ./apps/docs-portal/Dockerfile
+          push: true
+          tags: |
+            ghcr.io/md-faizal/nexus-docs:latest
+            ghcr.io/md-faizal/nexus-docs:1.0.${{ github.run_number }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
