@@ -1,0 +1,363 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Verified architecture, database, multi-VM, Nginx, Tailscale, Cloudflare, and CI/CD handbook for Nexus Fleet.">
+  <title>Nexus Fleet Engineering Handbook</title>
+  <link rel="stylesheet" href="./theme.css">
+</head>
+<body>
+  <aside class="rail" aria-label="Handbook navigation">
+    <a class="back-pill" href="https://docs.faizal.uk/">← Back to Docs</a>
+    <a class="brand" href="#top">
+      <span class="brand-mark">N</span>
+      <span>NEXUS FLEET<br>HANDBOOK</span>
+    </a>
+    <input id="nav-search" class="search-box" type="search" placeholder="Filter sections..." aria-label="Filter handbook sections">
+    <nav>
+      <a href="#topology">01 · System Topology</a>
+      <a href="#vms">02 · 3-VM Inventory</a>
+      <a href="#databases">03 · sqld vs SQLite Map</a>
+      <a href="#ingress">04 · Nginx, Cloudflare &amp; Tailscale</a>
+      <a href="#auth">05 · Nexus Auth &amp; SSO Gate</a>
+      <a href="#cicd">06 · CI/CD Pipelines</a>
+      <a href="#changes">07 · 2026-12-28 Simplification</a>
+      <a href="#runbook">08 · Solo-Dev Runbook</a>
+    </nav>
+    <p class="rail-meta">
+      Verified live audit<br>
+      2026-12-28 · 3 × 952 MiB VMs<br>
+      Route: /nexus/
+    </p>
+  </aside>
+
+  <main id="top">
+    <header class="cover">
+      <span class="eyebrow">Verified Engineering Handbook</span>
+      <h1>Nexus Fleet &amp; Central Auth</h1>
+      <p>
+        Live, code-verified map of the three-VM Nexus Fleet infrastructure (<code>my-mac</code>,
+        <code>container-of-souls</code>, and <code>prometheus</code>): self-hosted <code>sqld</code>
+        replication, Stalwart Mail SQLite storage, Tailscale private mesh, Cloudflare Tunnels,
+        Nginx reverse proxies, and GitHub Actions CI/CD pipelines.
+      </p>
+      <div class="stat-strip">
+        <div class="stat-card"><div class="label">Cluster Nodes</div><div class="value">3 VMs</div></div>
+        <div class="stat-card"><div class="label">RAM / Node</div><div class="value">952 MiB</div></div>
+        <div class="stat-card"><div class="label">Primary DB</div><div class="value">sqld × 3</div></div>
+        <div class="stat-card"><div class="label">Mail DB</div><div class="value">SQLite</div></div>
+        <div class="stat-card"><div class="label">Workflows</div><div class="value">10 YAML</div></div>
+        <div class="stat-card"><div class="label">Auth Gate</div><div class="value">OIDC + SSO</div></div>
+      </div>
+    </header>
+
+    <section id="topology">
+      <h2><span class="num">01</span> System Topology</h2>
+      <p class="lead">
+        Traffic enters through Cloudflare Tunnels into Nginx on the fleet nodes, routes locally to
+        Docker services or over Tailscale (`100.x.y.z`), and reads/writes state through the
+        self-hosted <code>sqld</code> cluster (with Stalwart Mail keeping its own local SQLite store).
+      </p>
+      <div class="diagram-wrap">
+        <svg viewBox="0 0 920 340" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Nexus Fleet Architecture Diagram">
+          <defs>
+            <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="#89ff00"/>
+            </marker>
+            <marker id="arrow-cyan" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="#38bdf8"/>
+            </marker>
+          </defs>
+
+          <!-- Edge -->
+          <rect x="20" y="130" width="140" height="80" rx="12" fill="#0d131a" stroke="#89ff00" stroke-width="1.5"/>
+          <text x="90" y="160" text-anchor="middle" fill="#89ff00" font-size="11" font-weight="700">EDGE INGRESS</text>
+          <text x="90" y="180" text-anchor="middle" fill="#e6edf3" font-size="13" font-weight="700">Cloudflare</text>
+          <text x="90" y="196" text-anchor="middle" fill="#8b9bb0" font-size="11">Tunnels + DNS + TLS</text>
+
+          <!-- my-mac -->
+          <rect x="230" y="20" width="215" height="125" rx="12" fill="#121a24" stroke="#1e2a38" stroke-width="1.5"/>
+          <text x="246" y="42" fill="#89ff00" font-size="11" font-weight="700">my-mac · OCI (Primary)</text>
+          <text x="246" y="59" fill="#8b9bb0" font-size="10.5">68.233.115.138 · 100.122.89.122</text>
+          <text x="246" y="79" fill="#e6edf3" font-size="11.5">• personal-site-rust (:3002)</text>
+          <text x="246" y="96" fill="#e6edf3" font-size="11.5">• nexus-auth (:3003)</text>
+          <text x="246" y="113" fill="#38bdf8" font-size="11.5">• sqld-primary (:8088 / :5001)</text>
+          <text x="246" y="130" fill="#f59e0b" font-size="11.5">• stalwart-mail (SQLite)</text>
+
+          <!-- cos -->
+          <rect x="230" y="185" width="215" height="125" rx="12" fill="#121a24" stroke="#1e2a38" stroke-width="1.5"/>
+          <text x="246" y="207" fill="#89ff00" font-size="11" font-weight="700">cos · OCI (Business Suite)</text>
+          <text x="246" y="224" fill="#8b9bb0" font-size="10.5">129.154.32.125 · 100.81.157.77</text>
+          <text x="246" y="244" fill="#e6edf3" font-size="11.5">• erp-crm-blue (:4101)</text>
+          <text x="246" y="261" fill="#e6edf3" font-size="11.5">• macos-shell-blue (:4201)</text>
+          <text x="246" y="278" fill="#e6edf3" font-size="11.5">• personal-site / auth (:3002/:3003)</text>
+          <text x="246" y="295" fill="#38bdf8" font-size="11.5">• sqld-replica (:8088)</text>
+
+          <!-- pro -->
+          <rect x="530" y="102" width="195" height="125" rx="12" fill="#121a24" stroke="#1e2a38" stroke-width="1.5"/>
+          <text x="546" y="124" fill="#89ff00" font-size="11" font-weight="700">pro · GCP (Edge Witness)</text>
+          <text x="546" y="141" fill="#8b9bb0" font-size="10.5">35.208.86.56 · 100.98.199.42</text>
+          <text x="546" y="161" fill="#e6edf3" font-size="11.5">• nginx nexus-fleet (:80)</text>
+          <text x="546" y="178" fill="#e6edf3" font-size="11.5">• personal-site / auth</text>
+          <text x="546" y="195" fill="#38bdf8" font-size="11.5">• sqld-replica (:8088)</text>
+          <text x="546" y="212" fill="#8b9bb0" font-size="11.5">• pumpkin MC (:25565)</text>
+
+          <!-- GitHub / GHCR -->
+          <rect x="765" y="110" width="135" height="105" rx="12" fill="#0d131a" stroke="#38bdf8" stroke-width="1.5"/>
+          <text x="832" y="138" text-anchor="middle" fill="#38bdf8" font-size="11" font-weight="700">CI / REGISTRY</text>
+          <text x="832" y="158" text-anchor="middle" fill="#e6edf3" font-size="12" font-weight="700">GitHub + GHCR</text>
+          <text x="832" y="176" text-anchor="middle" fill="#8b9bb0" font-size="10.5">Compile in CI only</text>
+          <text x="832" y="192" text-anchor="middle" fill="#8b9bb0" font-size="10.5">Watchtower pull</text>
+
+          <!-- Arrows -->
+          <line x1="160" y1="150" x2="228" y2="85" stroke="#89ff00" stroke-width="1.8" marker-end="url(#arrow)"/>
+          <line x1="160" y1="185" x2="228" y2="245" stroke="#89ff00" stroke-width="1.8" marker-end="url(#arrow)"/>
+          <line x1="445" y1="100" x2="528" y2="145" stroke="#38bdf8" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#arrow-cyan)"/>
+          <line x1="337" y1="145" x2="337" y2="183" stroke="#38bdf8" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#arrow-cyan)"/>
+          <text x="350" y="168" fill="#38bdf8" font-size="10">sqld gRPC :5001 (Tailscale)</text>
+          <line x1="765" y1="162" x2="727" y2="162" stroke="#38bdf8" stroke-width="1.5" marker-end="url(#arrow-cyan)"/>
+        </svg>
+      </div>
+      <div class="callout">
+        <strong>Workspace rule:</strong> Never run <code>cargo build</code>, <code>npm run build</code>, or any compiler on the cluster VMs. All release binaries and Docker images are built in GitHub Actions CI and pulled via GHCR / Watchtower.
+      </div>
+    </section>
+
+    <section id="vms">
+      <h2><span class="num">02</span> 3-VM Inventory (Live Audit 2026-12-28)</h2>
+      <p class="lead">Verified directly over SSH. All three nodes run Ubuntu 24.04 x86_64 with 952 MiB RAM and 2.0–2.6 GiB swap.</p>
+      <div class="grid-3">
+        <div class="card">
+          <h3>my-mac <span class="badge ok">Primary</span></h3>
+          <ul class="kv">
+            <li><span>Public IP</span><code>68.233.115.138</code></li>
+            <li><span>Private VCN</span><code>10.0.0.86</code></li>
+            <li><span>Tailscale</span><code>100.122.89.122</code></li>
+            <li><span>RAM / Swap</span><code>952Mi / 2.6Gi</code></li>
+            <li><span>Disk /</span><code>48G (67% used)</code></li>
+            <li><span>Network</span><code>systemd-networkd</code></li>
+            <li><span>LiteFS</span><code>disabled</code></li>
+            <li><span>Watchtower</span><code>healthy</code></li>
+            <li><span>Mail</span><code>stalwart-mail (healthy)</code></li>
+            <li><span>DB Role</span><code>sqld-primary (:5001)</code></li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>container-of-souls (cos) <span class="badge info">Suite</span></h3>
+          <ul class="kv">
+            <li><span>Public IP</span><code>129.154.32.125</code></li>
+            <li><span>Private VCN</span><code>10.0.0.195</code></li>
+            <li><span>Tailscale</span><code>100.81.157.77</code></li>
+            <li><span>RAM / Swap</span><code>951Mi / 2.0Gi</code></li>
+            <li><span>Disk /</span><code>48G (36% used)</code></li>
+            <li><span>MacOS UI</span><code>127.0.0.1:4201</code></li>
+            <li><span>ERP API</span><code>127.0.0.1:4101</code></li>
+            <li><span>LiteFS</span><code>disabled</code></li>
+            <li><span>DB Role</span><code>sqld-replica (:8088)</code></li>
+            <li><span>Portal</span><code>:3005 (upstream fixed)</code></li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>prometheus (pro) <span class="badge warn">Witness</span></h3>
+          <ul class="kv">
+            <li><span>Public IP</span><code>35.208.86.56</code></li>
+            <li><span>Private</span><code>10.128.0.3 (GCP)</code></li>
+            <li><span>Tailscale</span><code>100.98.199.42</code></li>
+            <li><span>RAM / Swap</span><code>952Mi / 2.0Gi</code></li>
+            <li><span>Disk /</span><code>28G (52% used)</code></li>
+            <li><span>LiteFS</span><code>disabled</code></li>
+            <li><span>Watchtower</span><code>healthy</code></li>
+            <li><span>DB Role</span><code>sqld-replica (:8088)</code></li>
+            <li><span>Ingress</span><code>nexus-fleet + auth</code></li>
+            <li><span>Extra</span><code>pumpkin MC (:25565)</code></li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="databases">
+      <h2><span class="num">03</span> Database Architecture: Self-Hosted <code>sqld</code> vs SQLite</h2>
+      <p class="lead">
+        Zero apps use hosted Turso Cloud. In <code>services/core-hub/src/lib.rs</code>,
+        <code>nexus_libsql</code> is re-exported as <code>pub use nexus_libsql as turso;</code> and
+        connects to self-hosted <code>sqld</code> (<code>ghcr.io/tursodatabase/libsql-server:latest</code>)
+        at <code>LIBSQL_URL=http://127.0.0.1:8088</code>. Only Stalwart Mail requires SQLite because it does not support libSQL/Turso.
+      </p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Layer / File Group</th><th>Engine</th><th>Status</th><th>Verified Location</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Stalwart Mail</strong></td>
+              <td>SQLite (single active writer)</td>
+              <td><span class="badge ok">Intended</span></td>
+              <td><code>my-mac</code> only (<code>stalwart-mail</code> container)</td>
+            </tr>
+            <tr>
+              <td><strong>Shared libSQL Client</strong></td>
+              <td><code>sqld</code> HTTP <code>/v2/pipeline</code></td>
+              <td><span class="badge ok">Pooled</span></td>
+              <td><code>crates/nexus-libsql/src/lib.rs</code> (<code>OnceLock&lt;reqwest::Client&gt;</code>)</td>
+            </tr>
+            <tr>
+              <td><strong>6 Hybrid Modules</strong></td>
+              <td><code>crate::turso</code> + <code>rusqlite</code></td>
+              <td><span class="badge info">Hybrid</span></td>
+              <td><code>middleware.rs</code>, <code>auth/middleware.rs</code>, <code>auth/routes.rs</code>, <code>auth/webauthn.rs</code>, <code>mesh_api.rs</code>, <code>store_api.rs</code></td>
+            </tr>
+            <tr>
+              <td><strong>14 Local SQLite Modules</strong></td>
+              <td><code>rusqlite</code> only</td>
+              <td><span class="badge warn">Pending migration</span></td>
+              <td><code>db.rs</code>, <code>health.rs</code>, <code>quorum.rs</code>, <code>r2_backup.rs</code>, <code>auth/migration.rs</code>, <code>auth/oidc.rs</code>, <code>routes/admin/*</code>, <code>health_api.rs</code>, <code>routes/portfolio/*</code></td>
+            </tr>
+            <tr>
+              <td><strong>LiteFS FUSE Service</strong></td>
+              <td>LiteFS</td>
+              <td><span class="badge off">Disabled</span></td>
+              <td>Stopped &amp; disabled on all 3 VMs on 2026-12-28</td>
+            </tr>
+            <tr>
+              <td><strong><code>cluster-db-sync.sh</code> cron</strong></td>
+              <td><code>sqlite3 .backup</code> + <code>rsync</code></td>
+              <td><span class="badge off">Disabled</span></td>
+              <td>Commented out in <code>my-mac</code> crontab (backup saved)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="callout warn">
+        <strong>Firewall note:</strong> On <code>my-mac</code>, <code>sqld-primary</code> binds gRPC on <code>0.0.0.0:5001</code>, protected by UFW allowing port <code>5001/tcp</code> only on <code>tailscale0</code> and <code>10.0.0.0/24</code>.
+      </div>
+    </section>
+
+    <section id="ingress">
+      <h2><span class="num">04</span> Nginx, Cloudflare Tunnel &amp; Tailscale Routing</h2>
+      <p class="lead">Every public HTTPS hostname terminates at Cloudflare, enters via <code>cloudflared</code>, and routes locally through Nginx to loopback ports or over Tailscale.</p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Domain</th><th>Auth Gate</th><th>Upstream / Root</th><th>Config File</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>faizal.uk</code></td><td>Public</td><td><code>nexus_core_peers</code> (<code>127.0.0.1:3002</code>)</td><td><code>infra/config/faizal.uk.conf</code></td></tr>
+            <tr><td><code>auth.faizal.uk</code></td><td>Public IdP</td><td><code>nexus-auth</code> (<code>127.0.0.1:3003</code>)</td><td><code>infra/deploy/nginx/auth.faizal.uk</code></td></tr>
+            <tr><td><code>admin.faizal.uk</code></td><td>Nexus SSO</td><td>Static <code>admin.html</code> + <code>/api/</code> proxy</td><td><code>infra/deploy/nginx/admin.faizal.uk</code></td></tr>
+            <tr><td><code>docs.faizal.uk</code></td><td>Nexus SSO (<code>/_nexus_auth</code>)</td><td>SPA shell + <code>/macos/</code> + <code>/pdf/</code> + <code>/nexus/</code></td><td><code>infra/deploy/nginx/docs.faizal.uk</code></td></tr>
+            <tr><td><code>mac.faizal.uk</code></td><td>App</td><td><code>/</code> → <code>macos_shell_backend</code> (<code>:4201</code>), <code>/api</code> → <code>macos_backend</code> (<code>:4101</code>)</td><td><code>/etc/nginx/sites-available/mac.faizal.uk</code></td></tr>
+            <tr><td><code>erp.faizal.uk</code></td><td>App</td><td><code>/</code> → <code>macos_shell_backend</code> (<code>:4201</code>), <code>/api</code> → <code>macos_backend</code> (<code>:4101</code>)</td><td><code>/etc/nginx/sites-available/erp.faizal.uk</code></td></tr>
+            <tr><td><code>uca.faizal.uk</code></td><td>Public</td><td><code>portal_backend</code> (<code>127.0.0.1:3005</code>)</td><td><code>/etc/nginx/conf.d/upstream_portal.conf</code></td></tr>
+            <tr><td><code>mail.faizal.uk</code></td><td>Nexus SSO</td><td><code>stalwart-mail</code> (<code>127.0.0.1:8080</code> on <code>my-mac</code>)</td><td><code>/etc/nginx/sites-available/mail.faizal.uk</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="auth">
+      <h2><span class="num">05</span> Nexus Auth &amp; Nginx SSO Gate</h2>
+      <p class="lead">
+        Protected documentation sites (like <code>/macos/</code>, <code>/pdf/</code>, and <code>/nexus/</code>)
+        enforce server-side admin auth via Nginx <code>auth_request /_nexus_auth</code> calling the isolated
+        <code>nexus-auth</code> container on <code>127.0.0.1:3003</code>.
+      </p>
+      <pre>location = /_nexus_auth {
+    internal;
+    proxy_pass http://127.0.0.1:3003/api/auth/verify-admin;
+    proxy_pass_request_body off;
+    proxy_set_header Content-Length "";
+    proxy_set_header Authorization "";
+    proxy_set_header Cookie $http_cookie;
+    proxy_set_header X-Original-URI $request_uri;
+}
+
+location ^~ /nexus/ {
+    auth_request /_nexus_auth;
+    error_page 401 403 = @nexus_login;
+    alias /home/ubuntu/MacOS-Production/docs-sites/nexus/;
+    index index.html;
+    try_files $uri $uri/ $uri.html /nexus/index.html;
+}</pre>
+      <div class="callout">
+        <strong>Security hardening (2026-12-28):</strong> <code>services/nexus-auth/src/main.rs</code> now binds to <code>127.0.0.1:3003</code> by default (override via <code>BIND_ADDR</code>), matching Nginx's local proxy target.
+      </div>
+    </section>
+
+    <section id="cicd">
+      <h2><span class="num">06</span> CI/CD Workflows (<code>.github/workflows/</code>)</h2>
+      <p class="lead">All compilation happens on GitHub-hosted runners. Below is every workflow in this repository.</p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Workflow</th><th>Trigger</th><th>Output / Delivery</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>deploy.yml</code></td><td>Push to <code>master</code>/<code>main</code> + manual</td><td>Builds <code>personal-site-rust</code> binary &amp; Docker image → GHCR + compose deploy</td></tr>
+            <tr><td><code>deploy-nexus-auth.yml</code></td><td>Push to auth/core paths</td><td>Builds &amp; pushes <code>ghcr.io/md-faizal/nexus-auth:latest</code> (Watchtower pull)</td></tr>
+            <tr><td><code>deploy-admin.yml</code></td><td>Push to <code>apps/admin/**</code></td><td>Rsyncs <code>admin.html</code> &amp; <code>admin-assets/</code> + reloads Nginx</td></tr>
+            <tr><td><code>deploy-auth.yml</code></td><td>Push to <code>apps/auth/**</code> / <code>account</code></td><td>Rsyncs auth &amp; account assets + reloads Nginx</td></tr>
+            <tr><td><code>deploy-portfolio.yml</code></td><td>Push to <code>apps/portfolio/**</code></td><td>Rsyncs portfolio <code>dist/</code> to cluster peers</td></tr>
+            <tr><td><code>deploy-docs-portal.yml</code></td><td>Push to <code>apps/docs-portal/**</code></td><td>Lints, builds, rsyncs Docs Hub + Nginx vhost</td></tr>
+            <tr><td><code>deploy-nexus-docs.yml</code></td><td>Push to <code>docs/site/**</code> + manual</td><td>Rsyncs this handbook to <code>/home/ubuntu/MacOS-Production/docs-sites/nexus/</code></td></tr>
+            <tr><td><code>fast-cli-release.yml</code></td><td><code>agent-v*</code> tags + manual</td><td>Cross-compiles Linux, Windows &amp; Universal macOS agent binaries</td></tr>
+            <tr><td><code>mobile-ci.yml</code></td><td>Mobile paths</td><td>Builds Android APK + Rust <code>nexus-mobile-core</code> <code>.so</code></td></tr>
+            <tr><td><code>store-rollout.yml</code></td><td>Manual dispatch</td><td>Calls <code>POST /api/store/apps/&lt;id&gt;/rollout</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="changes">
+      <h2><span class="num">07</span> 2026-12-28 Simplification &amp; Fixes</h2>
+      <p class="lead">Root causes fixed during the full 3-VM and codebase audit.</p>
+      <div class="grid-2">
+        <div class="card">
+          <h3>Infrastructure Fixes <span class="badge ok">Live</span></h3>
+          <ul class="kv">
+            <li><span>DB backup</span><code>/home/ubuntu/backups/pre-simplify-*</code></li>
+            <li><span>LiteFS</span><code>Stopped &amp; disabled (3 VMs)</code></li>
+            <li><span>Stale rsync cron</span><code>Disabled on my-mac</code></li>
+            <li><span>cos boomerang</span><code>upstream_macos → :4101/:4201</code></li>
+            <li><span>Portal upstream</span><code>:3006 → :3005 (my-mac &amp; cos)</code></li>
+            <li><span>Dead Nginx files</span><code>daemon.mine &amp; bloomberg removed</code></li>
+            <li><span>Desktop bloat</span><code>avahi/pipewire/wireplumber off</code></li>
+            <li><span>my-mac network</span><code>systemd-networkd active</code></li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Code &amp; CI Fixes <span class="badge info">Local Ready</span></h3>
+          <ul class="kv">
+            <li><span>nexus-libsql</span><code>OnceLock HTTP client pool</code></li>
+            <li><span>docker-compose.yml</span><code>SMTP_HOST → 127.0.0.1</code></li>
+            <li><span>nexus-auth</span><code>Bind 127.0.0.1 (BIND_ADDR)</code></li>
+            <li><span>fast-cli-release</span><code>Tags agent-v* only</code></li>
+            <li><span>cargo check</span><code>nexus-libsql + auth passed</code></li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="runbook">
+      <h2><span class="num">08</span> Solo-Dev Operations Runbook</h2>
+      <p class="lead">Verified read-only commands for day-to-day checks without touching production state.</p>
+      <pre># Check all 3 VMs' load, memory, and containers
+ssh my-mac "uptime; free -h; sudo docker ps --format 'table {{.Names}}\t{{.Status}}'"
+ssh cos    "uptime; free -h; sudo docker ps --format 'table {{.Names}}\t{{.Status}}'"
+ssh pro    "uptime; free -h; sudo docker ps --format 'table {{.Names}}\t{{.Status}}'"
+
+# Check Tailscale mesh status
+ssh my-mac "tailscale status"
+
+# Verify docs-portal locally before pushing
+npm --prefix apps/docs-portal run lint &amp;&amp; npm --prefix apps/docs-portal run build
+
+# Verify SSO gate on protected docs (expect HTTP 302 -> https://auth.faizal.uk/)
+curl -sI https://docs.faizal.uk/nexus/ | head -n 5</pre>
+    </section>
+  </main>
+
+  <script src="./site.js"></script>
+</body>
+</html>

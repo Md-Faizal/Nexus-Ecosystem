@@ -90,12 +90,12 @@ export const DOC_PROJECTS: DocProject[] = [
     name: 'Nexus & Central Auth',
     repo: 'Md-Faizal/Nexus-Ecosystem',
     status: 'live',
-    summary: 'Standalone nexus-auth IdP (OIDC/SSO, WebAuthn/Passkeys, OTP, Magic Links, PATs), self-hosted sqld cluster, quorum + Cloudflare Witness.',
-    htmlUrl: 'https://auth.faizal.uk/account',
+    summary: '3-VM Nexus Fleet handbook: standalone nexus-auth IdP (OIDC/SSO, WebAuthn/Passkeys), self-hosted sqld cluster, Stalwart SQLite, Nginx, Tailscale, Cloudflare Tunnels & CI/CD.',
+    htmlUrl: '/nexus/',
     stats: [
-      { label: 'Service', value: 'nexus-auth' },
-      { label: 'Auth', value: 'OIDC + Passkeys' },
-      { label: 'DB', value: 'sqld × 3' },
+      { label: 'Sections', value: '8' },
+      { label: 'Nodes', value: '3 VMs' },
+      { label: 'Route', value: '/nexus/' },
     ],
   },
   {

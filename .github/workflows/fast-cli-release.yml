@@ -20,14 +20,8 @@ on:
         default: ""
         type: string
   push:
-    paths:
-      - 'apps/desktop/**'
-      - 'crates/nexus-protocol/**'
-      - 'services/core-hub/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'public/releases/**'
-      - '.github/workflows/fast-cli-release.yml'
+    tags:
+      - 'agent-v*'
 
 concurrency:
   group: fast-cli-release-${{ github.ref }}

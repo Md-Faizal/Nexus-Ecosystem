@@ -16,8 +16,8 @@ services:
       - NODE_ROLE=${NODE_ROLE:-peer}
       - NODE_NAME=${NODE_NAME:-}
       - PEER_ENDPOINTS=${PEER_ENDPOINTS:-}
-      # ── SMTP via Stalwart Mail (configured via .env) ─────────────────────
-      - SMTP_HOST=${SMTP_HOST:-stalwart-mail}
+      # ── SMTP via Stalwart Mail (configured via .env; host networking uses loopback) ──
+      - SMTP_HOST=${SMTP_HOST:-127.0.0.1}
       - SMTP_PORT=${SMTP_PORT:-587}
       - SMTP_USER=${SMTP_USER:-}
       - SMTP_PASS=${SMTP_PASS:-}

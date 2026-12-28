@@ -67,6 +67,22 @@ server {
         return 301 /macos/;
     }
 
+    # Nexus Fleet & Central Auth Engineering Handbook (published by Nexus-Ecosystem)
+    location ^~ /nexus/ {
+        auth_request /_nexus_auth;
+        error_page 401 403 = @nexus_login;
+        alias /home/ubuntu/MacOS-Production/docs-sites/nexus/;
+        index index.html;
+        try_files $uri $uri/ $uri.html /nexus/index.html;
+        add_header Cache-Control "private, max-age=3600";
+        add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
+        add_header X-Content-Type-Options "nosniff" always;
+    }
+
+    location = /nexus {
+        return 301 /nexus/;
+    }
+
     # Generated PDF handbook & volumes (published by MacOS-Web-and-App)
     location ^~ /pdf/ {
         auth_request /_nexus_auth;

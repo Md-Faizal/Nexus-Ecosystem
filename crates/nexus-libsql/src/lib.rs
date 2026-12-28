@@ -5,7 +5,25 @@
 //! Shared by both `nexus-auth` and `nexus-core`.
 
 use serde_json::{json, Value};
+use std::sync::OnceLock;
 use std::time::Duration;
+
+static HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+
+fn http_client() -> Result<&'static reqwest::Client, String> {
+    if let Some(client) = HTTP_CLIENT.get() {
+        return Ok(client);
+    }
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .pool_max_idle_per_host(8)
+        .build()
+        .map_err(|e| format!("http_client_error: {e}"))?;
+    let _ = HTTP_CLIENT.set(client);
+    HTTP_CLIENT
+        .get()
+        .ok_or_else(|| "http_client_error: uninitialized".to_string())
+}
 
 #[derive(Clone)]
 pub struct LibsqlConfig {
@@ -63,10 +81,7 @@ pub fn arg_opt_text(s: Option<String>) -> Value {
 /// Executes a single SQL statement against the libSQL / `sqld` `/v2/pipeline` HTTP API.
 pub async fn execute(sql: &str, args: Vec<Value>) -> Result<Value, String> {
     let cfg = LibsqlConfig::from_env().ok_or_else(|| "libSQL not configured".to_string())?;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .map_err(|e| format!("http_client_error: {e}"))?;
+    let client = http_client()?;
 
     let payload = json!({
         "requests": [
