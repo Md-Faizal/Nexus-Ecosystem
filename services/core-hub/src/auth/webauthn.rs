@@ -1091,7 +1091,7 @@ mod tests {
         })
         .to_string();
         let client_b64 = URL_SAFE_NO_PAD.encode(client_json.as_bytes());
-        let client_raw = verify_client_data(&client_b64, "webauthn.get", &challenge, origin)
+        let client_raw = verify_client_data(&client_b64, "webauthn.get", &challenge, origin, rp_id)
             .expect("clientDataJSON should verify");
 
         let mut auth_data = Vec::with_capacity(37);

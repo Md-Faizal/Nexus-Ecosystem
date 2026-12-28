@@ -1,4 +1,4 @@
-name: "📚 [FRONTEND] Docs Hub & Nexus Handbook (nexus-docs)"
+name: "📚 [FRONTEND] Docs Hub & Nexus Handbook (docs.faizal.uk)"
 
 # Pure GHCR build-and-push pipeline — ZERO SSH, ZERO rsync, ZERO HOPSYNC.
 # Bundles both apps/docs-portal (/) and docs/site/ (/nexus/) into one tiny nginx:1.27-alpine image.
