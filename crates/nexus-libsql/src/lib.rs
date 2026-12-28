@@ -150,6 +150,10 @@ pub fn cell_str(row: &[Value], idx: usize) -> Option<String> {
     }
 }
 
+pub fn cell_i64(row: &[Value], idx: usize) -> Option<i64> {
+    cell_str(row, idx).and_then(|s| s.parse::<i64>().ok())
+}
+
 pub fn rows_of(result: &Value) -> Vec<Vec<Value>> {
     result
         .get("rows")

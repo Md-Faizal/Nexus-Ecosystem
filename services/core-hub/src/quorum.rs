@@ -505,6 +505,24 @@ pub async fn elect_leader_for_scope_with_options(
             WitnessOutcome::NotConfigured => true,
             WitnessOutcome::Granted => true,
             WitnessOutcome::Denied(reason) => {
+                // If our term fell behind the witness (e.g. after restoring an older SQLite backup),
+                // fast-forward immediately so the next election succeeds instead of creeping by +1.
+                if let Some(pos) = reason.find("stale_term:") {
+                    let tail = &reason[pos + "stale_term:".len()..];
+                    if let Some((_, remote_str)) = tail.split_once('<') {
+                        let digits: String = remote_str
+                            .chars()
+                            .take_while(|c| c.is_ascii_digit())
+                            .collect();
+                        if let Ok(remote_term) = digits.parse::<u64>() {
+                            state.quorum.current_term.fetch_max(remote_term, Ordering::SeqCst);
+                            warn!(
+                                "Fast-forwarded quorum term to witness term {} after stale_term denial",
+                                remote_term
+                            );
+                        }
+                    }
+                }
                 warn!(
                     "External witness denied lease for election {} ('{}', candidate='{}'): {}",
                     election_id, scope, chosen.node_id, reason
@@ -645,7 +663,8 @@ async fn acquire_external_witness_lease(
         Ok(resp) => {
             let st = resp.status();
             let text = resp.text().await.unwrap_or_default();
-            WitnessOutcome::Denied(format!("HTTP {st}: {}", &text[..text.len().min(120)]))
+            let snippet: String = text.chars().take(120).collect();
+            WitnessOutcome::Denied(format!("HTTP {st}: {snippet}"))
         }
         Err(e) => WitnessOutcome::Denied(format!("unreachable: {e}")),
     }

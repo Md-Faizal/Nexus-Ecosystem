@@ -1145,7 +1145,7 @@ pub fn generate_report_html(data: &SystemHealthData) -> String {
         <div>Analytics: <strong style="color:#f4f7fb;">{views}</strong> views · <strong style="color:#f4f7fb;">{uniq}</strong> unique · <strong style="color:#f4f7fb;">{msgs}</strong> messages</div>
         <div>Security: <strong style="color:#f4f7fb;">{ssh_fail}</strong> SSH auth failures · <strong style="color:#f4f7fb;">{banned}</strong> banned IPs · <strong style="color:#f4f7fb;">{login_ok}</strong> admin logins ({login_fail} failed)</div>
         <div style="margin-top:6px;padding-top:6px;border-top:1px solid #1d232e;color:#94a3b8;font-size:11px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">
-          Mode: Active-Serving Fleet · Replication: LiteFS · Backup: Direct Cloudflare R2 (6h) · Mail: Stalwart SQLite + Resend HTTPS
+          Mode: Active-Serving Fleet · Replication: sqld (self-hosted libSQL) · Backup: Direct Cloudflare R2 (6h) · Mail: Stalwart SQLite + Resend HTTPS
         </div>
       </div>
     </td></tr>

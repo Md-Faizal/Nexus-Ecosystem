@@ -442,25 +442,45 @@ async fn register(
     }
 }
 
-async fn login(
-    State(state): State<SharedState>,
-    headers: HeaderMap,
-    Json(payload): Json<LoginRequest>,
-) -> impl IntoResponse {
-    let identifier = payload.identifier.trim().to_lowercase();
-    let alert_device_name = describe_user_agent(
-        headers
-            .get(axum::http::header::USER_AGENT)
-            .and_then(|value| value.to_str().ok()),
-        headers
-            .get("x-nexus-platform-version")
-            .or_else(|| headers.get("sec-ch-ua-platform-version"))
-            .and_then(|value| value.to_str().ok()),
-    );
-    let alert_product_name = describe_client_product(&headers, payload.device_name.as_deref());
-    let conn = state.db.lock().await;
+/// Look up a user by lowercase email or username from self-hosted `sqld` first,
+/// falling back to local SQLite only if `sqld` is unconfigured or unreachable.
+async fn find_user_by_identifier(state: &SharedState, identifier: &str) -> Option<User> {
+    if crate::turso::is_configured() {
+        let sql = r#"
+            SELECT id, email, username, full_name, avatar_url, password_hash,
+                   security_question, security_answer_hash, role, status, token_version,
+                   created_at, updated_at, pin_hash
+            FROM users
+            WHERE LOWER(email) = ?1 OR LOWER(username) = ?1
+            LIMIT 1
+        "#;
+        match crate::turso::execute(sql, vec![crate::turso::arg_text(identifier)]).await {
+            Ok(res) => {
+                if let Some(row) = crate::turso::rows_of(&res).into_iter().next() {
+                    return Some(User {
+                        id: crate::turso::cell_str(&row, 0).unwrap_or_default(),
+                        email: crate::turso::cell_str(&row, 1).unwrap_or_default(),
+                        username: crate::turso::cell_str(&row, 2),
+                        full_name: crate::turso::cell_str(&row, 3).unwrap_or_default(),
+                        avatar_url: crate::turso::cell_str(&row, 4),
+                        password_hash: crate::turso::cell_str(&row, 5),
+                        security_question: crate::turso::cell_str(&row, 6),
+                        security_answer_hash: crate::turso::cell_str(&row, 7),
+                        role: crate::turso::cell_str(&row, 8).unwrap_or_else(|| "member".to_string()),
+                        status: crate::turso::cell_str(&row, 9).unwrap_or_else(|| "active".to_string()),
+                        token_version: crate::turso::cell_i64(&row, 10).unwrap_or(1),
+                        created_at: crate::turso::cell_str(&row, 11).unwrap_or_default(),
+                        updated_at: crate::turso::cell_str(&row, 12).unwrap_or_default(),
+                        pin_hash: crate::turso::cell_str(&row, 13),
+                    });
+                }
+            }
+            Err(e) => warn!("sqld lookup failed for login, falling back to local SQLite: {e}"),
+        }
+    }
 
-    let user_row = conn.query_row(
+    let conn = state.db.lock().await;
+    conn.query_row(
         r#"
         SELECT id, email, username, full_name, avatar_url, password_hash,
                security_question, security_answer_hash, role, status, token_version,
@@ -488,11 +508,30 @@ async fn login(
                 pin_hash: row.get(13)?,
             })
         },
-    );
+    )
+    .ok()
+}
 
-    let user = match user_row {
-        Ok(u) => u,
-        Err(_) => {
+async fn login(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Json(payload): Json<LoginRequest>,
+) -> impl IntoResponse {
+    let identifier = payload.identifier.trim().to_lowercase();
+    let alert_device_name = describe_user_agent(
+        headers
+            .get(axum::http::header::USER_AGENT)
+            .and_then(|value| value.to_str().ok()),
+        headers
+            .get("x-nexus-platform-version")
+            .or_else(|| headers.get("sec-ch-ua-platform-version"))
+            .and_then(|value| value.to_str().ok()),
+    );
+    let alert_product_name = describe_client_product(&headers, payload.device_name.as_deref());
+
+    let user = match find_user_by_identifier(&state, &identifier).await {
+        Some(u) => u,
+        None => {
             return (
                 StatusCode::UNAUTHORIZED,
                 Json(json!({ "success": false, "error": "Invalid username/email or password" })),
@@ -522,7 +561,6 @@ async fn login(
                 .into_response();
         }
     };
-    drop(conn);
 
     if !verify_password_async(payload.password.clone(), password_hash).await {
         let conn = state.db.lock().await;
@@ -1381,6 +1419,13 @@ async fn confirm_password_reset(
         "UPDATE auth_codes SET used_at = CURRENT_TIMESTAMP WHERE code_hash = ?1",
         params![token_hash],
     );
+    if crate::turso::is_configured() {
+        let _ = crate::turso::execute(
+            "UPDATE users SET password_hash = ?1, token_version = token_version + 1 WHERE LOWER(email) = ?2",
+            vec![crate::turso::arg_text(&new_hash), crate::turso::arg_text(&email)],
+        )
+        .await;
+    }
 
     (
         StatusCode::OK,
@@ -1497,6 +1542,13 @@ async fn recover_with_security_question(
                     "UPDATE users SET password_hash = ?1, token_version = token_version + 1 WHERE id = ?2",
                     params![new_hash, user.id],
                 );
+                if crate::turso::is_configured() {
+                    let _ = crate::turso::execute(
+                        "UPDATE users SET password_hash = ?1, token_version = token_version + 1 WHERE id = ?2",
+                        vec![crate::turso::arg_text(&new_hash), crate::turso::arg_text(&user.id)],
+                    )
+                    .await;
+                }
             }
         }
     }
