@@ -9,7 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
-use tracing::{info, warn};
+use tracing::info;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InstalledAppRecord {
@@ -242,47 +242,6 @@ pub async fn upload_atomic_snapshot(
     Ok(())
 }
 
-fn generate_compose_yml(app: &StoreAppSpec, data_dir: &Path, env_file: &Path) -> String {
-    let mut ports_block = String::new();
-    for p in &app.ports {
-        let proto = if p.protocol.eq_ignore_ascii_case("udp") {
-            "/udp"
-        } else {
-            ""
-        };
-        ports_block.push_str(&format!(
-            "      - \"{}:{}{}\"\n",
-            p.host_port, p.container_port, proto
-        ));
-    }
-    if ports_block.is_empty() {
-        ports_block.push_str("    # no external port bindings\n");
-    }
-
-    format!(
-        r#"services:
-  {id}:
-    image: {image}
-    container_name: nexus-{id}
-    restart: unless-stopped
-    env_file:
-      - "{env_file}"
-    ports:
-{ports}    volumes:
-      - "{data_dir}:/data"
-    environment:
-      - NEXUS_APP_ID={id}
-      - NEXUS_OIDC_ISSUER=https://faizal.uk
-      - NEXUS_JWKS_URL=https://faizal.uk/.well-known/jwks.json
-"#,
-        id = app.id,
-        image = app.docker_image,
-        env_file = env_file.to_string_lossy().replace('\\', "/"),
-        ports = ports_block,
-        data_dir = data_dir.to_string_lossy().replace('\\', "/")
-    )
-}
-
 /// Resolves an existing host `docker-compose.yml` directory for a Store `app_id`,
 /// preventing the Agent from spawning duplicate `nexus-<app_id>` zombie containers
 /// on hosts that already run a dedicated compose stack (e.g. `macos-rust`, `personal-site`).
@@ -318,409 +277,219 @@ fn find_existing_stack_compose_dir(app_id: &str) -> Option<PathBuf> {
     None
 }
 
-pub async fn execute_app_install(
-    payload: &AppInstallPayload,
-    hub_ws_or_http: &str,
-    token: Option<&str>,
-) -> AppStatusReportPayload {
-    let host_arch = normalize_arch(std::env::consts::ARCH);
-    if !payload.app.supported_arches.is_empty()
-        && !payload
-            .app
-            .supported_arches
-            .iter()
-            .any(|a| normalize_arch(a) == host_arch)
-    {
+fn list_running_compose_services(compose_file: &str) -> Vec<String> {
+    docker_command()
+        .args(["compose", "-f", compose_file, "ps", "--services", "--status", "running"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn resolve_compose_file(app_id: &str) -> Option<(PathBuf, String)> {
+    if let Some(dir) = find_existing_stack_compose_dir(app_id) {
+        let cf = dir.join("docker-compose.yml");
+        if cf.exists() {
+            let cf_str = cf.to_string_lossy().to_string();
+            return Some((dir, cf_str));
+        }
+    }
+    let dir = apps_root_dir().join(app_id);
+    let cf = dir.join("docker-compose.yml");
+    if cf.exists() {
+        let cf_str = cf.to_string_lossy().to_string();
+        return Some((dir, cf_str));
+    }
+    None
+}
+
+fn pull_and_up_compose(cf: &str, app_id: &str, installed_version: &str, db_epoch: u64, stack_dir: &Path) -> AppStatusReportPayload {
+    let running_services = list_running_compose_services(cf);
+    if running_services.is_empty() {
         return AppStatusReportPayload {
-            app_id: payload.app.id.clone(),
-            installed_version: payload.app.version.clone(),
-            state: "error".into(),
-            container_id: None,
-            db_epoch: payload.db_epoch,
+            app_id: app_id.to_string(),
+            installed_version: installed_version.to_string(),
+            state: "stopped".into(),
+            container_id: Some(format!("compose:{}", stack_dir.display())),
+            db_epoch,
             db_sha256: None,
-            healthy: false,
+            healthy: true,
             message: Some(format!(
-                "Incompatible arch '{}'; app requires {:?}",
-                host_arch, payload.app.supported_arches
+                "No running services in {}; skipped auto-start (Watchtower manages updates for running containers)",
+                stack_dir.display()
             )),
         };
     }
 
-    // If this host already runs a dedicated docker-compose stack for this app,
-    // update its currently running services in-place instead of spawning `nexus-<app_id>`.
-    if let Some(stack_dir) = find_existing_stack_compose_dir(&payload.app.id) {
-        let compose_file = stack_dir.join("docker-compose.yml");
-        let cf = compose_file.to_string_lossy().to_string();
-        let _ = docker_command().args(["logout", "ghcr.io"]).output();
-
-        let running_services: Vec<String> = docker_command()
-            .args(["compose", "-f", &cf, "ps", "--services", "--status", "running"])
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| {
-                String::from_utf8_lossy(&o.stdout)
-                    .lines()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(ToOwned::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default();
-
-        if running_services.is_empty() {
+    let mut pull_args = vec!["compose".to_string(), "-f".to_string(), cf.to_string(), "pull".to_string()];
+    pull_args.extend(running_services.iter().cloned());
+    if let Ok(out) = docker_command().args(&pull_args).output() {
+        if !out.status.success() {
             return AppStatusReportPayload {
-                app_id: payload.app.id.clone(),
-                installed_version: payload.app.version.clone(),
-                state: "stopped".into(),
+                app_id: app_id.to_string(),
+                installed_version: installed_version.to_string(),
+                state: "error".into(),
                 container_id: Some(format!("compose:{}", stack_dir.display())),
-                db_epoch: payload.db_epoch,
+                db_epoch,
                 db_sha256: None,
-                healthy: true,
+                healthy: false,
                 message: Some(format!(
-                    "Existing compose stack at {} has no running services; skipped auto-start",
-                    stack_dir.display()
+                    "docker compose pull failed: {}",
+                    String::from_utf8_lossy(&out.stderr).trim()
                 )),
             };
         }
-
-        let mut pull_args = vec!["compose".to_string(), "-f".to_string(), cf.clone(), "pull".to_string()];
-        pull_args.extend(running_services.iter().cloned());
-        let _ = docker_command().args(&pull_args).output();
-
-        let mut up_args = vec!["compose".to_string(), "-f".to_string(), cf, "up".to_string(), "-d".to_string(), "--no-deps".to_string()];
-        up_args.extend(running_services.iter().cloned());
-        let (state, healthy, message) = match docker_command().args(&up_args).output() {
-            Ok(out) if out.status.success() => (
-                "running".to_string(),
-                true,
-                Some(format!("Updated compose services: {}", running_services.join(", "))),
-            ),
-            Ok(out) => (
-                "error".to_string(),
-                false,
-                Some(String::from_utf8_lossy(&out.stderr).to_string()),
-            ),
-            Err(e) => ("error".to_string(), false, Some(e.to_string())),
-        };
-        info!(
-            "Store Rollout '{}' via compose stack {} ({:?}) -> {}",
-            payload.app.id,
-            stack_dir.display(),
-            running_services,
-            state
-        );
-        return AppStatusReportPayload {
-            app_id: payload.app.id.clone(),
-            installed_version: payload.app.version.clone(),
-            state,
-            container_id: Some(format!("compose:{}", stack_dir.display())),
-            db_epoch: payload.db_epoch,
-            db_sha256: None,
-            healthy,
-            message,
-        };
     }
 
-    let app_dir = apps_root_dir().join(&payload.app.id);
-    let data_dir = app_dir.join("data");
-    if let Err(e) = fs::create_dir_all(&data_dir) {
-        return AppStatusReportPayload {
-            app_id: payload.app.id.clone(),
-            installed_version: payload.app.version.clone(),
-            state: "error".into(),
-            container_id: None,
-            db_epoch: payload.db_epoch,
-            db_sha256: None,
-            healthy: false,
-            message: Some(e.to_string()),
-        };
-    }
+    let mut up_args = vec![
+        "compose".to_string(),
+        "-f".to_string(),
+        cf.to_string(),
+        "up".to_string(),
+        "-d".to_string(),
+        "--no-deps".to_string(),
+    ];
+    up_args.extend(running_services.iter().cloned());
+    let (state, healthy, message) = match docker_command().args(&up_args).output() {
+        Ok(out) if out.status.success() => (
+            "running".to_string(),
+            true,
+            Some(format!("Updated compose services: {}", running_services.join(", "))),
+        ),
+        Ok(out) => (
+            "error".to_string(),
+            false,
+            Some(String::from_utf8_lossy(&out.stderr).trim().to_string()),
+        ),
+        Err(e) => ("error".to_string(), false, Some(e.to_string())),
+    };
 
-    // 1. Write delivered runtime env secrets
-    let env_path = app_dir.join(".env");
-    let mut env_body = String::new();
-    for (k, v) in &payload.env_secrets {
-        env_body.push_str(&format!("{}={}\n", k, v));
-    }
-    let _ = fs::write(&env_path, env_body);
-    #[cfg(not(target_os = "windows"))]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&env_path, fs::Permissions::from_mode(0o600));
-    }
-
-    // 2. Pull latest SQLite snapshots from Hub / R2
-    let base = hub_http_base(hub_ws_or_http);
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(20))
-        .build()
-        .unwrap_or_default();
-
-    let mut latest_ep = payload.db_epoch;
-    let mut last_sha = None;
-    for (idx, snap_rel) in payload.snapshot_urls.iter().enumerate() {
-        let db_name = payload
-            .app
-            .sqlite_db_paths
-            .get(idx)
-            .cloned()
-            .unwrap_or_else(|| format!("app_{}.db", idx));
-        let full_url = if snap_rel.starts_with("http") {
-            snap_rel.clone()
-        } else {
-            format!("{}{}", base, snap_rel)
-        };
-        let dest = data_dir.join(&db_name);
-        match download_and_verify_snapshot(&client, &full_url, &dest, token, 5).await {
-            Ok((ep, sha)) => {
-                latest_ep = latest_ep.max(ep);
-                last_sha = Some(sha);
-            }
-            Err(e) => {
-                warn!("Snapshot pull skipped for {}: {}", db_name, e);
-            }
-        }
-    }
-
-    // 3. Write standardized Docker Compose manifest
-    let compose_path = app_dir.join("docker-compose.yml");
-    let compose_yml = generate_compose_yml(&payload.app, &data_dir, &env_path);
-    let _ = fs::write(&compose_path, compose_yml);
-
-    // 4. Pull & optionally start container, then prune stale images to protect micro-VM disks
-    let mut final_state = "installed".to_string();
-    let mut healthy = true;
-    let mut msg = None;
-
-    if let Some(cp) = compose_path.to_str() {
-        let prereq = check_docker_prerequisites();
-        if !prereq.ready() {
-            final_state = "installed".into();
-            msg = Some(format!(
-                "Docker prerequisites not ready ({}). Run 'nexus doctor --fix' or click 'Install Prerequisites' in Store.",
-                prereq.summary
-            ));
-        } else {
-            let _ = docker_command()
-                .args(["compose", "-f", cp, "pull"])
-                .output();
-
-            if payload.start_after_install {
-                match docker_command()
-                    .args(["compose", "-f", cp, "up", "-d", "--remove-orphans"])
-                    .output()
-                {
-                    Ok(out) if out.status.success() => {
-                        final_state = "running".into();
-                    }
-                    Ok(out) => {
-                        final_state = "error".into();
-                        healthy = false;
-                        msg = Some(String::from_utf8_lossy(&out.stderr).to_string());
-                    }
-                    Err(e) => {
-                        final_state = "installed".into();
-                        msg = Some(format!("Docker unavailable locally ({}); staged offline", e));
-                    }
-                }
-            }
-            let _ = docker_command().args(["image", "prune", "-f"]).output();
-        }
-    }
-
-    let mut reg = load_registry();
-    reg.insert(
-        payload.app.id.clone(),
-        InstalledAppRecord {
-            spec: payload.app.clone(),
-            db_epoch: latest_ep,
-            db_sha256: last_sha.clone(),
-            status: final_state.clone(),
-            data_dir: data_dir.to_string_lossy().to_string(),
-            installed_at: now_secs(),
-        },
+    info!(
+        "Compose update '{}' at {} ({:?}) -> {}",
+        app_id,
+        stack_dir.display(),
+        running_services,
+        state
     );
-    let _ = save_registry(&reg);
+    AppStatusReportPayload {
+        app_id: app_id.to_string(),
+        installed_version: installed_version.to_string(),
+        state,
+        container_id: Some(format!("compose:{}", stack_dir.display())),
+        db_epoch,
+        db_sha256: None,
+        healthy,
+        message,
+    }
+}
 
-    info!("Store Install '{}' -> status='{}' epoch={}", payload.app.id, final_state, latest_ep);
+pub async fn execute_app_install(
+    payload: &AppInstallPayload,
+    _hub_ws_or_http: &str,
+    _token: Option<&str>,
+) -> AppStatusReportPayload {
+    // Thin Docker Compose controller: only update an existing compose stack in-place.
+    // Never spawn duplicate `nexus-<app_id>` zombie containers; Watchtower handles
+    // ongoing GHCR image updates automatically.
+    if let Some((stack_dir, cf)) = resolve_compose_file(&payload.app.id) {
+        return pull_and_up_compose(&cf, &payload.app.id, &payload.app.version, payload.db_epoch, &stack_dir);
+    }
 
     AppStatusReportPayload {
         app_id: payload.app.id.clone(),
         installed_version: payload.app.version.clone(),
-        state: final_state,
-        container_id: Some(format!("nexus-{}", payload.app.id)),
-        db_epoch: latest_ep,
-        db_sha256: last_sha,
-        healthy,
-        message: msg,
+        state: "unmanaged".into(),
+        container_id: None,
+        db_epoch: payload.db_epoch,
+        db_sha256: None,
+        healthy: true,
+        message: Some(format!(
+            "No docker-compose.yml found for '{}'; Nexus Agent no longer spawns standalone containers. Deploy via Docker Compose and let Watchtower handle updates.",
+            payload.app.id
+        )),
     }
 }
 
 pub async fn execute_app_action(
     payload: &AppActionPayload,
-    node_id: &str,
-    hub_ws_or_http: &str,
-    token: Option<&str>,
+    _node_id: &str,
+    _hub_ws_or_http: &str,
+    _token: Option<&str>,
 ) -> AppStatusReportPayload {
-    let app_dir = apps_root_dir().join(&payload.app_id);
-    let compose_path = app_dir.join("docker-compose.yml");
     let mut reg = load_registry();
-    let rec_opt = reg.get_mut(&payload.app_id);
-
-    let (mut installed_ver, mut db_epoch) = rec_opt
-        .as_ref()
+    let (installed_ver, db_epoch) = reg
+        .get(&payload.app_id)
         .map(|r| (r.spec.version.clone(), r.db_epoch))
         .unwrap_or_else(|| ("latest".into(), 0));
 
-    let cp = compose_path.to_string_lossy().to_string();
-    let mut new_state = "stopped".to_string();
+    let Some((stack_dir, cp)) = resolve_compose_file(&payload.app_id) else {
+        return AppStatusReportPayload {
+            app_id: payload.app_id.clone(),
+            installed_version: installed_ver,
+            state: "unmanaged".into(),
+            container_id: None,
+            db_epoch,
+            db_sha256: None,
+            healthy: true,
+            message: Some(format!(
+                "No docker-compose.yml found for '{}'; action skipped.",
+                payload.app_id
+            )),
+        };
+    };
+
+    let mut new_state = String::new();
     let mut healthy = true;
     let mut msg = None;
 
     match payload.action {
         AppLifecycleAction::Start | AppLifecycleAction::Install => {
-            if compose_path.exists() {
-                if let Ok(out) = docker_command().args(["compose", "-f", &cp, "up", "-d"]).output() {
-                    if out.status.success() {
-                        new_state = "running".into();
-                    } else {
-                        new_state = "error".into();
-                        healthy = false;
-                        msg = Some(String::from_utf8_lossy(&out.stderr).to_string());
-                    }
+            match docker_command().args(["compose", "-f", &cp, "up", "-d"]).output() {
+                Ok(out) if out.status.success() => new_state = "running".into(),
+                Ok(out) => {
+                    new_state = "error".into();
+                    healthy = false;
+                    msg = Some(String::from_utf8_lossy(&out.stderr).trim().to_string());
+                }
+                Err(e) => {
+                    new_state = "error".into();
+                    healthy = false;
+                    msg = Some(e.to_string());
                 }
             }
         }
         AppLifecycleAction::Stop => {
-            if compose_path.exists() {
-                let _ = docker_command().args(["compose", "-f", &cp, "stop"]).output();
-            }
+            let _ = docker_command().args(["compose", "-f", &cp, "stop"]).output();
             new_state = "stopped".into();
         }
         AppLifecycleAction::Restart => {
-            if compose_path.exists() {
-                let _ = docker_command().args(["compose", "-f", &cp, "restart"]).output();
-                new_state = "running".into();
+            match docker_command().args(["compose", "-f", &cp, "restart"]).output() {
+                Ok(out) if out.status.success() => new_state = "running".into(),
+                Ok(out) => {
+                    new_state = "error".into();
+                    healthy = false;
+                    msg = Some(String::from_utf8_lossy(&out.stderr).trim().to_string());
+                }
+                Err(e) => {
+                    new_state = "error".into();
+                    healthy = false;
+                    msg = Some(e.to_string());
+                }
             }
         }
         AppLifecycleAction::Upgrade => {
-            if compose_path.exists() {
-                if let Some(ref target_ver) = payload.target_version {
-                    if let Ok(raw) = fs::read_to_string(&compose_path) {
-                        let base_img = reg
-                            .get(&payload.app_id)
-                            .map(|r| r.spec.docker_image.split(':').next().unwrap_or(&r.spec.docker_image).to_string())
-                            .unwrap_or_default();
-                        if !base_img.is_empty() {
-                            let updated: String = raw
-                                .lines()
-                                .map(|line| {
-                                    if line.trim_start().starts_with("image:") && line.contains(&base_img) {
-                                        format!("    image: {}:{}", base_img, target_ver)
-                                    } else {
-                                        line.to_string()
-                                    }
-                                })
-                                .collect::<Vec<_>>()
-                                .join("\n");
-                            let _ = fs::write(&compose_path, format!("{}\n", updated));
-                        }
-                    }
-                }
-
-                // 1. Pull new image while existing container continues serving (zero downtime during pull)
-                let pull_out = docker_command()
-                    .args(["compose", "-f", &cp, "pull"])
-                    .output();
-                if let Ok(out) = pull_out {
-                    if !out.status.success() {
-                        healthy = false;
-                        msg = Some(format!(
-                            "Image pull failed (keeping existing version): {}",
-                            String::from_utf8_lossy(&out.stderr)
-                        ));
-                    }
-                }
-
-                // 2. Blue/Green standby verification before swapping active container
-                if healthy {
-                    if let Some(r) = reg.get(&payload.app_id).cloned() {
-                        if let Some(pm) = r.spec.ports.first() {
-                            let standby_port = pm.host_port.saturating_add(1000);
-                            let green_name = format!("nexus-{}-green", payload.app_id);
-                            let _ = docker_command().args(["rm", "-f", &green_name]).output();
-                            let img = if let Some(ref tv) = payload.target_version {
-                                let base = r.spec.docker_image.split(':').next().unwrap_or(&r.spec.docker_image);
-                                format!("{}:{}", base, tv)
-                            } else {
-                                r.spec.docker_image.clone()
-                            };
-                            let run_green = docker_command()
-                                .args([
-                                    "run",
-                                    "-d",
-                                    "--name",
-                                    &green_name,
-                                    "-p",
-                                    &format!("127.0.0.1:{}:{}", standby_port, pm.container_port),
-                                    &img,
-                                ])
-                                .output();
-                            if let Ok(rg) = run_green {
-                                if rg.status.success() {
-                                    let mut green_ok = false;
-                                    for _ in 0..15 {
-                                        if std::net::TcpStream::connect(("127.0.0.1", standby_port)).is_ok() {
-                                            green_ok = true;
-                                            break;
-                                        }
-                                        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-                                    }
-                                    let _ = docker_command().args(["rm", "-f", &green_name]).output();
-                                    if !green_ok {
-                                        healthy = false;
-                                        msg = Some("Blue/Green standby failed readiness probe â€” rolled back".into());
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // 3. Atomic swap if standby probe succeeded
-                if healthy {
-                    let up_out = docker_command()
-                        .args(["compose", "-f", &cp, "up", "-d", "--no-build", "--force-recreate"])
-                        .output();
-                    match up_out {
-                        Ok(out) if out.status.success() => {
-                            let _ = docker_command().args(["image", "prune", "-f"]).output();
-                            new_state = "running".into();
-                            if let Some(ref tv) = payload.target_version {
-                                installed_ver = tv.clone();
-                                if let Some(r) = reg.get_mut(&payload.app_id) {
-                                    r.spec.version = tv.clone();
-                                }
-                            }
-                            msg = Some(format!("Blue/Green upgrade complete -> {}", installed_ver));
-                        }
-                        Ok(out) => {
-                            healthy = false;
-                            msg = Some(String::from_utf8_lossy(&out.stderr).to_string());
-                        }
-                        Err(e) => {
-                            healthy = false;
-                            msg = Some(e.to_string());
-                        }
-                    }
-                }
-            }
+            return pull_and_up_compose(&cp, &payload.app_id, &installed_ver, db_epoch, &stack_dir);
         }
         AppLifecycleAction::Uninstall => {
-            if compose_path.exists() {
-                let _ = docker_command().args(["compose", "-f", &cp, "down"]).output();
-            }
+            let _ = docker_command().args(["compose", "-f", &cp, "down"]).output();
             reg.remove(&payload.app_id);
             let _ = save_registry(&reg);
             return AppStatusReportPayload {
@@ -731,50 +500,20 @@ pub async fn execute_app_action(
                 db_epoch,
                 db_sha256: None,
                 healthy: true,
-                message: Some("Container removed".into()),
+                message: Some(format!("Stopped compose stack at {}", stack_dir.display())),
             };
         }
         AppLifecycleAction::SyncState => {
-            let base = hub_http_base(hub_ws_or_http);
-            let client = reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(20))
-                .build()
-                .unwrap_or_default();
-            let data_dir = app_dir.join("data");
-            let next_epoch = db_epoch + 1;
-            if let Ok(entries) = fs::read_dir(&data_dir) {
-                for entry in entries.flatten() {
-                    let p = entry.path();
-                    if p.extension().and_then(|e| e.to_str()) == Some("db") {
-                        if let Err(e) = upload_atomic_snapshot(
-                            &client,
-                            &base,
-                            &payload.app_id,
-                            &p,
-                            node_id,
-                            next_epoch,
-                            token,
-                        )
-                        .await
-                        {
-                            warn!("SyncState upload failed: {}", e);
-                            msg = Some(e);
-                        } else {
-                            db_epoch = next_epoch;
-                        }
-                    }
-                }
-            }
-            new_state = rec_opt
-                .as_ref()
+            new_state = reg
+                .get(&payload.app_id)
                 .map(|r| r.status.clone())
-                .unwrap_or_else(|| "installed".into());
+                .unwrap_or_else(|| "running".into());
+            msg = Some("SQLite snapshot sync retired; replication is handled by self-hosted sqld.".into());
         }
     }
 
     if let Some(r) = reg.get_mut(&payload.app_id) {
         r.status = new_state.clone();
-        r.db_epoch = db_epoch;
         let _ = save_registry(&reg);
     }
 
@@ -782,7 +521,7 @@ pub async fn execute_app_action(
         app_id: payload.app_id.clone(),
         installed_version: installed_ver,
         state: new_state,
-        container_id: Some(format!("nexus-{}", payload.app_id)),
+        container_id: Some(format!("compose:{}", stack_dir.display())),
         db_epoch,
         db_sha256: None,
         healthy,
