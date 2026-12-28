@@ -257,11 +257,28 @@ struct ClientData {
     origin: String,
 }
 
+fn is_origin_allowed_for_rp(origin: &str, expected_origin: &str, rp_id: &str) -> bool {
+    let norm = origin.trim_end_matches('/').to_lowercase();
+    if norm == expected_origin.trim_end_matches('/').to_lowercase() {
+        return true;
+    }
+    let rp = rp_id.trim().to_lowercase();
+    if rp.is_empty() || rp == "localhost" || rp == "127.0.0.1" {
+        return false;
+    }
+    if let Some(rest) = norm.strip_prefix("https://") {
+        let host = rest.split('/').next().unwrap_or("").split(':').next().unwrap_or("");
+        return host == rp || host.ends_with(&format!(".{rp}"));
+    }
+    false
+}
+
 fn verify_client_data(
     client_data_b64: &str,
     expected_type: &str,
     expected_challenge: &str,
     expected_origin: &str,
+    rp_id: &str,
 ) -> Result<Vec<u8>, String> {
     let raw = b64url_decode_flexible(client_data_b64)?;
     let parsed: ClientData =
@@ -272,7 +289,7 @@ fn verify_client_data(
     if parsed.challenge.trim_end_matches('=') != expected_challenge.trim_end_matches('=') {
         return Err("WebAuthn challenge mismatch".into());
     }
-    if parsed.origin.trim_end_matches('/') != expected_origin.trim_end_matches('/') {
+    if !is_origin_allowed_for_rp(&parsed.origin, expected_origin, rp_id) {
         return Err(format!("WebAuthn origin mismatch: {}", parsed.origin));
     }
     Ok(raw)
@@ -497,6 +514,7 @@ pub async fn registration_verify(
         "webauthn.create",
         &stored.challenge,
         &expected_origin,
+        &stored.rp_id,
     ) {
         return (
             StatusCode::BAD_REQUEST,
@@ -709,6 +727,7 @@ pub async fn authentication_verify(
         "webauthn.get",
         &stored.challenge,
         &expected_origin,
+        &expected_rp,
     ) {
         Ok(bytes) => bytes,
         Err(e) => {
