@@ -191,19 +191,41 @@ impl FromRequestParts<SharedState> for AuthenticatedUser {
             }
         };
 
-        // 4. Verify user exists, is active, and token_version matches
-        let conn = state.db.lock().await;
-        let db_check = conn.query_row(
-            "SELECT role, status, token_version FROM users WHERE id = ?1",
-            params![claims.sub],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, i64>(2)?,
-                ))
-            },
-        );
+        // 4. Verify user exists, is active, and token_version matches (sqld first, local SQLite fallback)
+        let mut db_check: Option<(String, String, i64)> = None;
+        if crate::turso::is_configured() {
+            if let Ok(res) = crate::turso::execute(
+                "SELECT role, status, token_version FROM users WHERE id = ?1 LIMIT 1",
+                vec![crate::turso::arg_text(&claims.sub)],
+            )
+            .await
+            {
+                if let Some(row) = crate::turso::rows_of(&res).into_iter().next() {
+                    let role = crate::turso::cell_str(&row, 0).unwrap_or_default();
+                    let status = crate::turso::cell_str(&row, 1).unwrap_or_else(|| "active".to_string());
+                    let version = crate::turso::cell_i64(&row, 2).unwrap_or(1);
+                    db_check = Some((role, status, version));
+                }
+            }
+        }
+
+        let db_check: Result<(String, String, i64), rusqlite::Error> = match db_check {
+            Some(found) => Ok(found),
+            None => {
+                let conn = state.db.lock().await;
+                conn.query_row(
+                    "SELECT role, status, token_version FROM users WHERE id = ?1",
+                    params![claims.sub],
+                    |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, i64>(2)?,
+                        ))
+                    },
+                )
+            }
+        };
 
         match db_check {
             Ok((role, status, version)) => {

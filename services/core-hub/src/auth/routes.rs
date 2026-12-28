@@ -736,8 +736,15 @@ async fn logout(
     State(state): State<SharedState>,
     auth: AuthenticatedUser,
 ) -> impl IntoResponse {
+    // Dual-write token_version bump to sqld first, then local SQLite, so all VMs revoke consistently.
+    if crate::turso::is_configured() {
+        let _ = crate::turso::execute(
+            "UPDATE users SET token_version = token_version + 1 WHERE id = ?1",
+            vec![crate::turso::arg_text(&auth.user_id)],
+        )
+        .await;
+    }
     let conn = state.db.lock().await;
-    // Increment token_version to immediately invalidate all existing JWTs for this user
     let _ = conn.execute(
         "UPDATE users SET token_version = token_version + 1 WHERE id = ?1",
         params![auth.user_id],
@@ -1609,7 +1616,7 @@ async fn google_auth(
     };
 
     let conn = state.db.lock().await;
-    let user = get_or_create_social_user(&conn, &identity);
+    let mut user = get_or_create_social_user(&conn, &identity);
     record_auth_event(&conn, &user.id, "sign_in", "success", Some("Google"));
 
     let device_id = if let Some(dname) = payload.device_name {
@@ -1625,6 +1632,32 @@ async fn google_auth(
     } else {
         None
     };
+    drop(conn);
+
+    // Sync id, token_version, role, and status from sqld so Google-issued JWTs match middleware checks across all VMs.
+    if crate::turso::is_configured() {
+        if let Ok(res) = crate::turso::execute(
+            "SELECT id, token_version, role, status FROM users WHERE LOWER(email) = ?1 LIMIT 1",
+            vec![crate::turso::arg_text(&user.email.to_lowercase())],
+        )
+        .await
+        {
+            if let Some(row) = crate::turso::rows_of(&res).into_iter().next() {
+                if let Some(id) = crate::turso::cell_str(&row, 0) {
+                    user.id = id;
+                }
+                if let Some(tv) = crate::turso::cell_i64(&row, 1) {
+                    user.token_version = tv;
+                }
+                if let Some(r) = crate::turso::cell_str(&row, 2) {
+                    user.role = r;
+                }
+                if let Some(s) = crate::turso::cell_str(&row, 3) {
+                    user.status = s;
+                }
+            }
+        }
+    }
 
     let jwt_secret = state.jwt_signing_secret();
     let token = issue_user_session(&user, device_id.clone(), jwt_secret).ok();
