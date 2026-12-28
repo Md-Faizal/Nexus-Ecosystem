@@ -6,7 +6,10 @@
 
 export class NexusAuthClient {
   constructor(options = {}) {
-    this.baseUrl = options.baseUrl || '';
+    this.baseUrl = (options.baseUrl || '').replace(/\/+$/, '');
+    this.issuer = (options.issuer || this.baseUrl || (typeof window !== 'undefined' ? window.location.origin : '')).replace(/\/+$/, '');
+    this.clientId = options.clientId || null;
+    this._discovery = null;
     this.storageKey = options.storageKey || 'nexus_auth_token';
     this.userKey = options.userKey || 'nexus_auth_user';
     const nextTarget = typeof window !== 'undefined'
@@ -424,6 +427,91 @@ export class NexusAuthClient {
       await this.request('/api/auth/logout', { method: 'POST' });
     } catch (_) {}
     this.setSession(null, null);
+  }
+
+  // ── OIDC Discovery (Google / Auth0 / Clerk pattern) ────────────────────────
+
+  async discover() {
+    if (this._discovery) return this._discovery;
+    const url = `${this.issuer}/.well-known/openid-configuration`;
+    const res = await fetch(url, { credentials: 'omit' });
+    if (!res.ok) {
+      throw new Error(`OIDC discovery failed (HTTP ${res.status}) at ${url}`);
+    }
+    this._discovery = await res.json();
+    return this._discovery;
+  }
+
+  loginRedirect(returnTo) {
+    if (typeof window === 'undefined') return;
+    const next = returnTo || window.location.href;
+    window.location.replace(`${this.issuer}/?next=${encodeURIComponent(next)}`);
+  }
+
+  ssoLogoutRedirect(returnTo) {
+    if (typeof window === 'undefined') return;
+    const next = returnTo || `${this.issuer}/account`;
+    window.location.replace(`${this.baseUrl}/api/auth/sso-logout?next=${encodeURIComponent(next)}`);
+  }
+
+  async exchangeSsoSession(token = this.token) {
+    return this.request('/api/auth/sso-session', {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+  }
+
+  // ── Account Management (Sessions, Grants, Apps, PATs, Devices, Activity) ───
+
+  async listSessions() {
+    return this.request('/api/auth/sessions');
+  }
+
+  async revokeSession(id) {
+    return this.request(`/api/auth/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  }
+
+  async revokeAllSessions() {
+    return this.request('/api/auth/sessions/revoke-all', { method: 'POST' });
+  }
+
+  async listGrants() {
+    return this.request('/api/auth/grants');
+  }
+
+  async revokeGrant(id) {
+    return this.request(`/api/auth/grants/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  }
+
+  async listApps() {
+    return this.request('/api/auth/apps');
+  }
+
+  async listTokens() {
+    return this.request('/api/auth/tokens');
+  }
+
+  async createToken(payload) {
+    return this.request('/api/auth/tokens', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async revokeToken(id) {
+    return this.request(`/api/auth/tokens/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  }
+
+  async listDevices() {
+    return this.request('/api/auth/devices');
+  }
+
+  async revokeDevice(id) {
+    return this.request(`/api/auth/devices/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  }
+
+  async listActivity() {
+    return this.request('/api/auth/activity');
   }
 }
 

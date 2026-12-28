@@ -748,8 +748,7 @@ async fn logout(
         StatusCode::OK,
         [(
             axum::http::header::SET_COOKIE,
-            "auth_token=; Domain=.faizal.uk; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0"
-                .to_string(),
+            format!("auth_token=; {}Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0", cookie_domain_attr()),
         )],
         Json(json!({ "success": true, "message": "Logged out successfully" })),
     )
@@ -775,8 +774,9 @@ fn auth_json_response(token: Option<String>, user: PublicUserProfile) -> axum::r
 
 pub(crate) fn build_auth_cookie(token: &str) -> String {
     format!(
-        "auth_token={}; Domain=.faizal.uk; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000",
-        token
+        "auth_token={}; {}Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000",
+        token,
+        cookie_domain_attr()
     )
 }
 
@@ -910,22 +910,39 @@ async fn sso_logout(
     (
         [(
             axum::http::header::SET_COOKIE,
-            "auth_token=; Domain=.faizal.uk; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0"
-                .to_string(),
+            format!("auth_token=; {}Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0", cookie_domain_attr()),
         )],
         axum::response::Redirect::to(&dest),
     )
         .into_response()
 }
 
+fn auth_public_url() -> String {
+    std::env::var("NEXUS_AUTH_PUBLIC_URL")
+        .or_else(|_| std::env::var("NEXUS_PUBLIC_URL"))
+        .unwrap_or_else(|_| "https://auth.faizal.uk".to_string())
+        .trim_end_matches('/')
+        .to_string()
+}
+
+fn cookie_domain_attr() -> String {
+    let dom = std::env::var("NEXUS_COOKIE_DOMAIN").unwrap_or_else(|_| ".faizal.uk".to_string());
+    if dom.trim().is_empty() {
+        String::new()
+    } else {
+        format!("Domain={}; ", dom.trim())
+    }
+}
+
 async fn get_public_keys(_state: State<SharedState>) -> impl IntoResponse {
     // Expose public metadata for fleet token verification
+    let base = auth_public_url();
     Json(json!({
-        "issuer": "https://faizal.uk/api/auth",
+        "issuer": format!("{base}/api/auth"),
         "algorithms_supported": ["HS256"],
-        "token_endpoint": "https://faizal.uk/api/auth/login",
-        "userinfo_endpoint": "https://faizal.uk/api/auth/me",
-        "jwks_uri": "https://faizal.uk/api/auth/keys"
+        "token_endpoint": format!("{base}/api/auth/login"),
+        "userinfo_endpoint": format!("{base}/api/auth/me"),
+        "jwks_uri": format!("{base}/api/auth/keys")
     }))
 }
 
@@ -977,7 +994,7 @@ async fn request_magic_link(
         );
     }
 
-    let verify_url = format!("https://faizal.uk/admin/auth/verify?token={}", raw_token);
+    let verify_url = format!("{}/admin/auth/verify?token={}", auth_public_url(), raw_token);
     drop(conn);
     if let Err(e) = send_magic_link_email(
         &state.config,
@@ -1306,7 +1323,7 @@ async fn request_password_reset(
             params![code_id, email, token_hash, expires_at],
         );
 
-        let reset_url = format!("https://faizal.uk/admin/auth/reset?token={}", raw_token);
+        let reset_url = format!("{}/admin/auth/reset?token={}", auth_public_url(), raw_token);
 
         // Also generate a single-use 15m Magic Link for Spotify-style immediate sign-in
         let magic_raw_token = generate_random_token(32);
@@ -1320,7 +1337,7 @@ async fn request_password_reset(
             "#,
             params![magic_code_id, email, magic_token_hash, magic_expires_at],
         );
-        let magic_login_url = format!("https://faizal.uk/admin/auth/verify?token={}", magic_raw_token);
+        let magic_login_url = format!("{}/admin/auth/verify?token={}", auth_public_url(), magic_raw_token);
 
         let config = state.config.clone();
         let db = state.db.clone();
@@ -1896,7 +1913,7 @@ async fn request_device_code(
         Json(DeviceCodeResponse {
             device_code,
             user_code,
-            verification_uri: "https://faizal.uk/auth/device".to_string(),
+            verification_uri: format!("{}/auth/device", auth_public_url()),
             expires_in,
             interval: 5,
         }),
