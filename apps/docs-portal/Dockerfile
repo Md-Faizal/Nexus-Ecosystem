@@ -3,15 +3,16 @@
 # Watchtower keeps my-mac, cos, and pro on the exact same digest — zero rsync, zero drift.
 
 FROM node:22-alpine AS docs-builder
-WORKDIR /app
-COPY apps/docs-portal/package.json ./
-RUN npm install --no-audit --no-fund
-COPY apps/docs-portal ./
-RUN npm run lint && npm run build
+WORKDIR /web
+COPY packages/nexus-ui ./packages/nexus-ui
+COPY apps/docs-portal/package.json ./apps/docs-portal/package.json
+RUN npm --prefix apps/docs-portal install --no-audit --no-fund
+COPY apps/docs-portal ./apps/docs-portal
+RUN npm --prefix apps/docs-portal run lint && npm --prefix apps/docs-portal run build
 
 FROM nginx:1.27-alpine AS runtime
 COPY apps/docs-portal/nginx.conf /etc/nginx/conf.d/default.conf
-COPY --from=docs-builder /app/dist /usr/share/nginx/html
+COPY --from=docs-builder /web/apps/docs-portal/dist /usr/share/nginx/html
 COPY docs/site /usr/share/nginx/html/nexus
 EXPOSE 80
 HEALTHCHECK --interval=30s --timeout=3s --retries=3 \
