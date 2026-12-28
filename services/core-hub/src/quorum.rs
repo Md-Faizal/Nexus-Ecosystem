@@ -671,10 +671,12 @@ async fn acquire_external_witness_lease(
 }
 
 async fn persist_lease(state: &SharedState, lease: &LeaderLeaseNoticePayload) {
-    {
+    let previous_leader = {
         let mut map = state.quorum.leases.write().await;
+        let prev = map.get(&lease.scope).map(|l| l.leader_id.clone());
         map.insert(lease.scope.clone(), lease.clone());
-    }
+        prev
+    };
 
     let tier_str = match lease.leader_tier {
         NodeTier::CloudPeer => "cloud_peer",
@@ -685,8 +687,8 @@ async fn persist_lease(state: &SharedState, lease: &LeaderLeaseNoticePayload) {
         NodeTier::MobileAmbient => "mobile_ambient",
     };
 
-    let conn = state.db.lock().await;
     let ttl_expr = format!("+{} seconds", lease.lease_ttl_secs.max(15));
+    let conn = state.db.lock().await;
     let _ = conn.execute(
         r#"
         INSERT INTO quorum_leases (scope, leader_node_id, leader_tier, term, db_epoch, score, all_clouds_dark, expires_at, updated_at)
@@ -712,6 +714,77 @@ async fn persist_lease(state: &SharedState, lease: &LeaderLeaseNoticePayload) {
             ttl_expr
         ],
     );
+    drop(conn);
+
+    // Mirror lease to self-hosted sqld so every equal peer sees the same leader & term immediately.
+    if crate::turso::is_configured() {
+        let sql = r#"
+            INSERT INTO quorum_leases (scope, leader_node_id, leader_tier, term, db_epoch, score, all_clouds_dark, expires_at, updated_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, datetime('now', ?8), CURRENT_TIMESTAMP)
+            ON CONFLICT(scope) DO UPDATE SET
+                leader_node_id = excluded.leader_node_id,
+                leader_tier = excluded.leader_tier,
+                term = excluded.term,
+                db_epoch = excluded.db_epoch,
+                score = excluded.score,
+                all_clouds_dark = excluded.all_clouds_dark,
+                expires_at = excluded.expires_at,
+                updated_at = CURRENT_TIMESTAMP
+        "#;
+        let _ = crate::turso::execute(
+            sql,
+            vec![
+                crate::turso::arg_text(&lease.scope),
+                crate::turso::arg_text(&lease.leader_id),
+                crate::turso::arg_text(tier_str),
+                serde_json::json!({ "type": "integer", "value": lease.term.to_string() }),
+                serde_json::json!({ "type": "integer", "value": lease.db_epoch.to_string() }),
+                serde_json::json!({ "type": "float", "value": lease.score }),
+                serde_json::json!({ "type": "integer", "value": if lease.all_clouds_dark { "1" } else { "0" } }),
+                crate::turso::arg_text(&ttl_expr),
+            ],
+        )
+        .await;
+    }
+
+    // Trigger dynamic sqld + Stalwart Mail promotion/demotion hooks when cluster leadership changes.
+    if lease.scope == "cluster_leader" && previous_leader.as_deref() != Some(lease.leader_id.as_str()) {
+        let is_self_leader = lease.leader_id == state.config.node_name;
+        let db_hook = if is_self_leader {
+            std::env::var("DB_PROMOTE_CMD").ok()
+        } else {
+            std::env::var("DB_DEMOTE_CMD").ok()
+        };
+        let mail_hook = if is_self_leader {
+            std::env::var("MAIL_PROMOTE_CMD").ok()
+        } else {
+            std::env::var("MAIL_DEMOTE_CMD").ok()
+        };
+
+        for (label, hook_opt) in [("db", db_hook), ("mail", mail_hook)] {
+            if let Some(cmd_str) = hook_opt.filter(|s| !s.trim().is_empty()) {
+                let leader_id = lease.leader_id.clone();
+                let term = lease.term;
+                tokio::spawn(async move {
+                    info!(
+                        "Running quorum {label} hook (leader='{leader_id}', term={term}): {cmd_str}"
+                    );
+                    let status = tokio::process::Command::new("sh")
+                        .arg("-c")
+                        .arg(&cmd_str)
+                        .env("QUORUM_LEADER_ID", &leader_id)
+                        .env("QUORUM_TERM", term.to_string())
+                        .status()
+                        .await;
+                    match status {
+                        Ok(s) if s.success() => info!("Quorum {label} hook succeeded"),
+                        Ok(s) => warn!("Quorum {label} hook exited with {s}"),
+                        Err(e) => warn!("Quorum {label} hook failed to spawn: {e}"),
+                    }
+                });
+            }
+        }
+    }
 }
 
 /// Periodic background watcher: re-elects `cluster_leader` whenever the active lease expires or disconnects.

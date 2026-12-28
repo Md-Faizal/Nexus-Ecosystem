@@ -154,6 +154,22 @@ pub fn cell_i64(row: &[Value], idx: usize) -> Option<i64> {
     cell_str(row, idx).and_then(|s| s.parse::<i64>().ok())
 }
 
+pub fn arg_blob(bytes: &[u8]) -> Value {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    json!({ "type": "blob", "base64": STANDARD.encode(bytes) })
+}
+
+pub fn cell_bytes(row: &[Value], idx: usize) -> Option<Vec<u8>> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    let cell = row.get(idx)?;
+    if cell.get("type").and_then(|t| t.as_str()) != Some("blob") {
+        return None;
+    }
+    cell.get("base64")
+        .and_then(|v| v.as_str())
+        .and_then(|b64| STANDARD.decode(b64).ok())
+}
+
 pub fn rows_of(result: &Value) -> Vec<Vec<Value>> {
     result
         .get("rows")

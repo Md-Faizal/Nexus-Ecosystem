@@ -28,14 +28,8 @@ services:
       - RESEND_API_KEY=${RESEND_API_KEY:-}
       - NEXUS_RESEND_KEY_ENCRYPTION_KEY=${NEXUS_RESEND_KEY_ENCRYPTION_KEY:-}
     volumes:
-      # Frontend static assets (deploy independently via rsync)
-      - /home/ubuntu/stack/apps/personal-site/frontend/dist:/app/frontend/dist:ro
-      # Persistent SQLite database directory (keeps .db, -wal, -shm together across container recreates)
+      # Persistent SQLite emergency fallback (primary state lives in self-hosted sqld)
       - /home/ubuntu/stack/apps/personal-site/backend:/app/data
-      # LiteFS distributed SQLite FUSE mount (rshared required for FUSE)
-      - /home/ubuntu/MacOS-Production/database-litefs:/app/database-litefs:rshared
-      # Dynamic uploads (profile pics, project images)
-      - /home/ubuntu/stack/apps/personal-site/public:/app/public
       # Read-only Docker socket — lets health engine inspect sibling containers
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - /home/ubuntu/stack/ops/ipc:/run/stack-service-ipc
