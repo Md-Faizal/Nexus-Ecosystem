@@ -283,6 +283,41 @@ fn generate_compose_yml(app: &StoreAppSpec, data_dir: &Path, env_file: &Path) ->
     )
 }
 
+/// Resolves an existing host `docker-compose.yml` directory for a Store `app_id`,
+/// preventing the Agent from spawning duplicate `nexus-<app_id>` zombie containers
+/// on hosts that already run a dedicated compose stack (e.g. `macos-rust`, `personal-site`).
+fn find_existing_stack_compose_dir(app_id: &str) -> Option<PathBuf> {
+    let env_key = format!(
+        "NEXUS_COMPOSE_DIR_{}",
+        app_id.to_uppercase().replace('-', "_")
+    );
+    if let Ok(explicit) = std::env::var(&env_key) {
+        let p = PathBuf::from(explicit.trim());
+        if p.join("docker-compose.yml").exists() {
+            return Some(p);
+        }
+    }
+    let root = std::env::var("NEXUS_APPS_DIR")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/home/ubuntu/stack/apps"));
+
+    let mut candidates = vec![app_id.to_string()];
+    if app_id == "macos-server" {
+        candidates.push("macos-rust".to_string());
+    } else if app_id == "personal-site-rust" || app_id == "nexus-core" {
+        candidates.push("personal-site".to_string());
+    }
+    for name in candidates {
+        let dir = root.join(name);
+        if dir.join("docker-compose.yml").exists() {
+            return Some(dir);
+        }
+    }
+    None
+}
+
 pub async fn execute_app_install(
     payload: &AppInstallPayload,
     hub_ws_or_http: &str,
@@ -308,6 +343,82 @@ pub async fn execute_app_install(
                 "Incompatible arch '{}'; app requires {:?}",
                 host_arch, payload.app.supported_arches
             )),
+        };
+    }
+
+    // If this host already runs a dedicated docker-compose stack for this app,
+    // update its currently running services in-place instead of spawning `nexus-<app_id>`.
+    if let Some(stack_dir) = find_existing_stack_compose_dir(&payload.app.id) {
+        let compose_file = stack_dir.join("docker-compose.yml");
+        let cf = compose_file.to_string_lossy().to_string();
+        let _ = docker_command().args(["logout", "ghcr.io"]).output();
+
+        let running_services: Vec<String> = docker_command()
+            .args(["compose", "-f", &cf, "ps", "--services", "--status", "running"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| {
+                String::from_utf8_lossy(&o.stdout)
+                    .lines()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(ToOwned::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        if running_services.is_empty() {
+            return AppStatusReportPayload {
+                app_id: payload.app.id.clone(),
+                installed_version: payload.app.version.clone(),
+                state: "stopped".into(),
+                container_id: Some(format!("compose:{}", stack_dir.display())),
+                db_epoch: payload.db_epoch,
+                db_sha256: None,
+                healthy: true,
+                message: Some(format!(
+                    "Existing compose stack at {} has no running services; skipped auto-start",
+                    stack_dir.display()
+                )),
+            };
+        }
+
+        let mut pull_args = vec!["compose".to_string(), "-f".to_string(), cf.clone(), "pull".to_string()];
+        pull_args.extend(running_services.iter().cloned());
+        let _ = docker_command().args(&pull_args).output();
+
+        let mut up_args = vec!["compose".to_string(), "-f".to_string(), cf, "up".to_string(), "-d".to_string(), "--no-deps".to_string()];
+        up_args.extend(running_services.iter().cloned());
+        let (state, healthy, message) = match docker_command().args(&up_args).output() {
+            Ok(out) if out.status.success() => (
+                "running".to_string(),
+                true,
+                Some(format!("Updated compose services: {}", running_services.join(", "))),
+            ),
+            Ok(out) => (
+                "error".to_string(),
+                false,
+                Some(String::from_utf8_lossy(&out.stderr).to_string()),
+            ),
+            Err(e) => ("error".to_string(), false, Some(e.to_string())),
+        };
+        info!(
+            "Store Rollout '{}' via compose stack {} ({:?}) -> {}",
+            payload.app.id,
+            stack_dir.display(),
+            running_services,
+            state
+        );
+        return AppStatusReportPayload {
+            app_id: payload.app.id.clone(),
+            installed_version: payload.app.version.clone(),
+            state,
+            container_id: Some(format!("compose:{}", stack_dir.display())),
+            db_epoch: payload.db_epoch,
+            db_sha256: None,
+            healthy,
+            message,
         };
     }
 
