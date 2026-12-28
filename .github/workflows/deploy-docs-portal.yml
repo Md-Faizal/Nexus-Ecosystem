@@ -1,4 +1,4 @@
-name: Deploy Docs Portal & Nexus Handbook (GHCR)
+name: "📚 [FRONTEND] Docs Hub & Nexus Handbook (nexus-docs)"
 
 # Pure GHCR build-and-push pipeline — ZERO SSH, ZERO rsync, ZERO HOPSYNC.
 # Bundles both apps/docs-portal (/) and docs/site/ (/nexus/) into one tiny nginx:1.27-alpine image.

@@ -1,4 +1,4 @@
-name: Deploy Personal Site (Rust + React)
+name: "🦀 [FRONTEND + BACKEND] Nexus Core Hub & Portfolio (personal-site-rust)"
 
 # Standardized Swarm Deployment Pipeline (modeled after MacOS & Bloomberg Terminal architecture):
 # - Auto-triggers on push to master/main or 1-Click manual dispatch with dry-run support

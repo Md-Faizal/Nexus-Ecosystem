@@ -1,4 +1,4 @@
-name: Deploy Nexus Auth (nexus-auth)
+name: "🔐 [FRONTEND + BACKEND] Nexus Auth & Account (nexus-auth)"
 
 on:
   push:
