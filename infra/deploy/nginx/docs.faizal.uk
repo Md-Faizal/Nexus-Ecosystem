@@ -67,16 +67,17 @@ server {
         return 301 /macos/;
     }
 
-    # Nexus Fleet & Central Auth Engineering Handbook (published by Nexus-Ecosystem)
+    # Nexus Fleet & Central Auth Engineering Handbook (GHCR nexus-docs container :4301)
     location ^~ /nexus/ {
         auth_request /_nexus_auth;
         error_page 401 403 = @nexus_login;
-        alias /home/ubuntu/MacOS-Production/docs-sites/nexus/;
-        index index.html;
-        try_files $uri $uri/ $uri.html /nexus/index.html;
-        add_header Cache-Control "private, max-age=3600";
-        add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
-        add_header X-Content-Type-Options "nosniff" always;
+        proxy_pass http://127.0.0.1:4301;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
     }
 
     location = /nexus {
@@ -101,37 +102,14 @@ server {
         return 301 /pdf/;
     }
 
-    # React Docs Hub compiled shell CSS/JS & favicon (no secrets/data; keeps UI reliable behind SSO)
-    location = /favicon.svg {
-        try_files $uri =404;
-        expires 7d;
-        add_header Cache-Control "public, max-age=604800";
-        add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
-    }
-
-    location ~* ^/assets/.*\.(?:css|js)$ {
-        try_files $uri =404;
-        expires 1h;
-        add_header Cache-Control "public, max-age=3600";
-        add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
-        add_header X-Content-Type-Options "nosniff" always;
-    }
-
-    # React Docs Hub SPA shell (auth checked in-app via /api/auth/me; /macos/, /pdf/, and /api/ stay server-gated)
+    # React Docs Hub SPA shell (GHCR nexus-docs container :4301 — zero rsync drift)
     location / {
-        try_files $uri $uri/ /index.html;
-        add_header Cache-Control "no-cache, no-store, must-revalidate";
-        add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
-        add_header X-Content-Type-Options "nosniff" always;
-    }
-
-    location ~* \.(?:css|js|json|png|jpg|jpeg|svg|webp|woff2?)$ {
-        auth_request /_nexus_auth;
-        error_page 401 403 = @nexus_login;
-        try_files $uri =404;
-        expires 1h;
-        add_header Cache-Control "private, max-age=3600";
-        add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
-        add_header X-Content-Type-Options "nosniff" always;
+        proxy_pass http://127.0.0.1:4301;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
     }
 }
