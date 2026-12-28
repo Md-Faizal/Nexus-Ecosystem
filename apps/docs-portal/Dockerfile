@@ -4,8 +4,8 @@
 
 FROM node:22-alpine AS docs-builder
 WORKDIR /app
-COPY apps/docs-portal/package.json apps/docs-portal/package-lock.json ./
-RUN npm ci --prefer-offline --no-audit --no-fund
+COPY apps/docs-portal/package.json ./
+RUN npm install --no-audit --no-fund
 COPY apps/docs-portal ./
 RUN npm run lint && npm run build
 
