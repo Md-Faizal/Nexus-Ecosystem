@@ -8,7 +8,7 @@ use axum::{
 };
 use rusqlite::params;
 use std::net::SocketAddr;
-use tracing::error;
+use tracing::{error, warn};
 
 pub async fn track_visit(
     State(state): State<SharedState>,
@@ -31,14 +31,33 @@ pub async fn track_visit(
         .and_then(|p| p.path.clone())
         .unwrap_or_else(|| "/".into());
 
+    let mut wrote_sqld = false;
+    if crate::turso::is_configured() {
+        match crate::turso::execute(
+            "INSERT INTO visitors (ip, user_agent, path) VALUES (?1, ?2, ?3)",
+            vec![
+                crate::turso::arg_text(&ip),
+                crate::turso::arg_text(user_agent),
+                crate::turso::arg_text(&path),
+            ],
+        )
+        .await
+        {
+            Ok(_) => wrote_sqld = true,
+            Err(e) => warn!("sqld insert visitor failed, falling back to local SQLite: {e}"),
+        }
+    }
+
     let conn = state.db.lock().await;
     let res = conn.execute(
         "INSERT INTO visitors (ip, user_agent, path) VALUES (?1, ?2, ?3)",
         params![ip, user_agent, path],
     );
 
-    if let Err(e) = res {
-        error!("Error inserting visitor track: {}", e);
+    if !wrote_sqld && res.is_err() {
+        if let Err(e) = res {
+            error!("Error inserting visitor track: {}", e);
+        }
         Json(serde_json::json!({ "success": false }))
     } else {
         Json(serde_json::json!({ "success": true }))

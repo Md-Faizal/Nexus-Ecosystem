@@ -8,16 +8,40 @@ use axum::{
 };
 use rusqlite::params;
 use serde::Deserialize;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 
 fn is_sensitive_setting(key: &str) -> bool {
     let k = key.to_ascii_lowercase();
-    k.contains("password") || k.contains("secret") || k.contains("key") || k.contains("token") || k.contains("pin")
+    k.contains("password")
+        || k.contains("secret")
+        || k.contains("key")
+        || k.contains("token")
+        || k.contains("pin")
 }
 
-pub async fn get_settings(
-    State(state): State<SharedState>,
-) -> impl IntoResponse {
+pub async fn get_settings(State(state): State<SharedState>) -> impl IntoResponse {
+    if crate::turso::is_configured() {
+        if let Ok(res) = crate::turso::execute("SELECT key, value FROM settings", vec![]).await {
+            let settings = crate::turso::rows_of(&res)
+                .into_iter()
+                .map(|row| {
+                    let key = crate::turso::cell_str(&row, 0).unwrap_or_default();
+                    let raw_val = crate::turso::cell_str(&row, 1).unwrap_or_default();
+                    let value = if is_sensitive_setting(&key) && !raw_val.is_empty() {
+                        "********".to_string()
+                    } else {
+                        raw_val
+                    };
+                    SettingItem { key, value }
+                })
+                .collect::<Vec<_>>();
+            return Json(serde_json::json!({
+                "success": true,
+                "settings": settings
+            }));
+        }
+    }
+
     let conn = state.db.lock().await;
     let mut stmt = match conn.prepare("SELECT key, value FROM settings") {
         Ok(s) => s,
@@ -67,12 +91,29 @@ pub async fn update_setting(
         }
     );
 
+    let mut wrote_sqld = false;
+    if crate::turso::is_configured() {
+        match crate::turso::execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
+            vec![
+                crate::turso::arg_text(&payload.key),
+                crate::turso::arg_text(&payload.value),
+            ],
+        )
+        .await
+        {
+            Ok(_) => wrote_sqld = true,
+            Err(e) => warn!("sqld update_setting failed, falling back to local SQLite: {e}"),
+        }
+    }
+
     let conn = state.db.lock().await;
     match conn.execute(
         "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
         params![payload.key, payload.value],
     ) {
         Ok(_) => Json(serde_json::json!({ "success": true })),
+        Err(_) if wrote_sqld => Json(serde_json::json!({ "success": true })),
         Err(e) => Json(serde_json::json!({ "success": false, "error": e.to_string() })),
     }
 }
@@ -118,6 +159,19 @@ pub async fn update_resend_api_key(
         }
     };
 
+    if crate::turso::is_configured() {
+        let _ = crate::turso::execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('resend_api_key_encrypted', ?1)",
+            vec![crate::turso::arg_text(&encrypted_key)],
+        )
+        .await;
+        let _ = crate::turso::execute(
+            "DELETE FROM settings WHERE key = 'resend_api_key'",
+            vec![],
+        )
+        .await;
+    }
+
     let mut conn = state.db.lock().await;
     let result = (|| {
         let tx = conn.transaction()?;
@@ -155,9 +209,24 @@ pub async fn update_resend_api_key(
     }
 }
 
-pub async fn get_maintenance_status(
-    State(state): State<SharedState>,
-) -> impl IntoResponse {
+pub async fn get_maintenance_status(State(state): State<SharedState>) -> impl IntoResponse {
+    if crate::turso::is_configured() {
+        if let Ok(res) = crate::turso::execute(
+            "SELECT value FROM settings WHERE key = 'maintenance_mode'",
+            vec![],
+        )
+        .await
+        {
+            let is_maintenance = crate::turso::rows_of(&res)
+                .into_iter()
+                .next()
+                .and_then(|row| crate::turso::cell_str(&row, 0))
+                .map(|v| v == "true")
+                .unwrap_or(false);
+            return Json(serde_json::json!({ "maintenance": is_maintenance }));
+        }
+    }
+
     let conn = state.db.lock().await;
     let val: Option<String> = conn
         .query_row(
@@ -171,9 +240,23 @@ pub async fn get_maintenance_status(
     Json(serde_json::json!({ "maintenance": is_maintenance }))
 }
 
-pub async fn get_theme_config(
-    State(state): State<SharedState>,
-) -> impl IntoResponse {
+pub async fn get_theme_config(State(state): State<SharedState>) -> impl IntoResponse {
+    if crate::turso::is_configured() {
+        if let Ok(res) = crate::turso::execute(
+            "SELECT value FROM settings WHERE key = 'site_theme'",
+            vec![],
+        )
+        .await
+        {
+            let theme = crate::turso::rows_of(&res)
+                .into_iter()
+                .next()
+                .and_then(|row| crate::turso::cell_str(&row, 0))
+                .unwrap_or_else(|| "classic".into());
+            return Json(serde_json::json!({ "theme": theme }));
+        }
+    }
+
     let conn = state.db.lock().await;
     let val: Option<String> = conn
         .query_row(

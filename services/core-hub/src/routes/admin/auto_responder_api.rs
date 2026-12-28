@@ -230,12 +230,19 @@ pub async fn update_config(
     State(state): State<SharedState>,
     Json(payload): Json<UpdateConfigRequest>,
 ) -> impl IntoResponse {
-    let conn = state.db.lock().await;
     for (key, value) in &payload.settings {
         // Only allow auto_responder_* keys to be upserted via this endpoint
         if !key.starts_with("auto_responder_") {
             continue;
         }
+        if crate::turso::is_configured() {
+            let _ = crate::turso::execute(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
+                vec![crate::turso::arg_text(key), crate::turso::arg_text(value)],
+            )
+            .await;
+        }
+        let conn = state.db.lock().await;
         if let Err(e) = conn.execute(
             "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
             params![key, value],
@@ -339,6 +346,18 @@ pub async fn clear_cooldown(
     State(state): State<SharedState>,
     Json(payload): Json<ClearCooldownRequest>,
 ) -> impl IntoResponse {
+    if crate::turso::is_configured() {
+        if let Some(ref email) = payload.email {
+            let _ = crate::turso::execute(
+                "DELETE FROM mail_responder_cooldown WHERE sender_email = ?1",
+                vec![crate::turso::arg_text(email)],
+            )
+            .await;
+        } else {
+            let _ = crate::turso::execute("DELETE FROM mail_responder_cooldown", vec![]).await;
+        }
+    }
+
     let conn = state.db.lock().await;
 
     let result = if let Some(ref email) = payload.email {

@@ -413,6 +413,22 @@ pub async fn oauth_authorize(
     if let Err(err) = crate::auth::routes::upsert_user_app_grant(&conn, &user.user_id, &app_id, &grant_scopes) {
         warn!("Failed to record OAuth grant for user '{}' -> app '{}': {}", user.user_id, app_id, err);
     }
+    drop(conn);
+
+    // Mirror OAuth authorization code to self-hosted sqld so /oauth/token succeeds on any VM.
+    if crate::turso::is_configured() {
+        let _ = crate::turso::execute(
+            "INSERT INTO auth_codes (id, email, code_hash, code_type, metadata, expires_at) VALUES (?1, ?2, ?3, 'oauth_code', ?4, ?5)",
+            vec![
+                crate::turso::arg_text(&auth_code),
+                crate::turso::arg_text(&user.email),
+                crate::turso::arg_text(&code_hash),
+                crate::turso::arg_text(&meta),
+                crate::turso::arg_text(&expires_at),
+            ],
+        )
+        .await;
+    }
 
     let state_param = query.state.map(|s| format!("&state={}", url_encode(&s))).unwrap_or_default();
     let separator = if redirect_uri.contains('?') { "&" } else { "?" };
@@ -465,20 +481,42 @@ pub async fn oauth_token(
             }
         };
 
+        // Check self-hosted sqld first so cross-VM OAuth code exchanges always succeed.
+        let mut code_record: Option<(String, String, String, String)> = None;
+        if crate::turso::is_configured() {
+            if let Ok(res) = crate::turso::execute(
+                "SELECT id, email, metadata, expires_at FROM auth_codes WHERE id = ?1 AND code_type = 'oauth_code' AND used_at IS NULL AND datetime(expires_at) > datetime('now') LIMIT 1",
+                vec![crate::turso::arg_text(code)],
+            )
+            .await
+            {
+                if let Some(row) = crate::turso::rows_of(&res).into_iter().next() {
+                    code_record = Some((
+                        crate::turso::cell_str(&row, 0).unwrap_or_default(),
+                        crate::turso::cell_str(&row, 1).unwrap_or_default(),
+                        crate::turso::cell_str(&row, 2).unwrap_or_default(),
+                        crate::turso::cell_str(&row, 3).unwrap_or_default(),
+                    ));
+                }
+            }
+        }
+
         let conn = state.db.lock().await;
 
-        let code_record: Option<(String, String, String, String)> = conn
-            .query_row(
-                r#"
-                SELECT id, email, metadata, expires_at
-                FROM auth_codes
-                WHERE id = ?1 AND code_type = 'oauth_code' AND used_at IS NULL AND datetime(expires_at) > datetime('now')
-                LIMIT 1
-                "#,
-                params![code],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-            )
-            .ok();
+        if code_record.is_none() {
+            code_record = conn
+                .query_row(
+                    r#"
+                    SELECT id, email, metadata, expires_at
+                    FROM auth_codes
+                    WHERE id = ?1 AND code_type = 'oauth_code' AND used_at IS NULL AND datetime(expires_at) > datetime('now')
+                    LIMIT 1
+                    "#,
+                    params![code],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .ok();
+        }
 
         let (code_id, user_email, metadata_raw, _) = match code_record {
             Some(rec) => rec,
@@ -520,20 +558,51 @@ pub async fn oauth_token(
             }
         }
 
-        // Mark code as used
+        // Mark code as used (local SQLite + sqld)
         let _ = conn.execute(
             "UPDATE auth_codes SET used_at = CURRENT_TIMESTAMP WHERE id = ?1",
             params![code_id],
         );
-
-        // Fetch user record
-        let user: Option<(String, String, Option<String>, String, String, i64)> = conn
-            .query_row(
-                "SELECT id, email, username, full_name, role, token_version FROM users WHERE LOWER(email) = LOWER(?1) AND status = 'active' LIMIT 1",
-                params![user_email],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+        drop(conn);
+        if crate::turso::is_configured() {
+            let _ = crate::turso::execute(
+                "UPDATE auth_codes SET used_at = CURRENT_TIMESTAMP WHERE id = ?1",
+                vec![crate::turso::arg_text(&code_id)],
             )
-            .ok();
+            .await;
+        }
+
+        // Fetch user record (sqld first, local SQLite fallback)
+        let mut user: Option<(String, String, Option<String>, String, String, i64)> = None;
+        if crate::turso::is_configured() {
+            if let Ok(res) = crate::turso::execute(
+                "SELECT id, email, username, full_name, role, token_version FROM users WHERE LOWER(email) = LOWER(?1) AND status = 'active' LIMIT 1",
+                vec![crate::turso::arg_text(&user_email)],
+            )
+            .await
+            {
+                if let Some(row) = crate::turso::rows_of(&res).into_iter().next() {
+                    user = Some((
+                        crate::turso::cell_str(&row, 0).unwrap_or_default(),
+                        crate::turso::cell_str(&row, 1).unwrap_or_default(),
+                        crate::turso::cell_str(&row, 2),
+                        crate::turso::cell_str(&row, 3).unwrap_or_default(),
+                        crate::turso::cell_str(&row, 4).unwrap_or_else(|| "member".into()),
+                        crate::turso::cell_i64(&row, 5).unwrap_or(1),
+                    ));
+                }
+            }
+        }
+        if user.is_none() {
+            let conn = state.db.lock().await;
+            user = conn
+                .query_row(
+                    "SELECT id, email, username, full_name, role, token_version FROM users WHERE LOWER(email) = LOWER(?1) AND status = 'active' LIMIT 1",
+                    params![user_email],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+                )
+                .ok();
+        }
 
         let (user_id, email, username, full_name, role, token_version) = match user {
             Some(u) => u,
@@ -591,28 +660,46 @@ pub async fn oauth_token(
             preferred_username: username.unwrap_or(email),
         };
 
-        let id_token = match sign_oidc_id_token(&conn, &id_claims) {
-            Ok(t) => t,
-            Err(e) => {
-                error!("Failed to sign OIDC RS256 id_token: {}", e);
-                return (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(serde_json::json!({ "error": "server_error", "error_description": "ID token signing failed" })),
-                )
-                    .into_response();
+        let id_token = {
+            let conn = state.db.lock().await;
+            match sign_oidc_id_token(&conn, &id_claims) {
+                Ok(t) => t,
+                Err(e) => {
+                    error!("Failed to sign OIDC RS256 id_token: {}", e);
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(serde_json::json!({ "error": "server_error", "error_description": "ID token signing failed" })),
+                    )
+                        .into_response();
+                }
             }
         };
 
         let refresh_token = format!("rt_sso_{}", uuid::Uuid::new_v4().simple());
+        let family_id = uuid::Uuid::new_v4().to_string();
 
-        // Save refresh token
-        let _ = conn.execute(
-            r#"
-            INSERT INTO refresh_tokens (id, user_id, device_id, family_id)
-            VALUES (?1, ?2, 'oidc_sso', ?3)
-            "#,
-            params![refresh_token, user_id, uuid::Uuid::new_v4().to_string()],
-        );
+        // Save refresh token (local SQLite + sqld)
+        {
+            let conn = state.db.lock().await;
+            let _ = conn.execute(
+                r#"
+                INSERT INTO refresh_tokens (id, user_id, device_id, family_id)
+                VALUES (?1, ?2, 'oidc_sso', ?3)
+                "#,
+                params![refresh_token, user_id, family_id],
+            );
+        }
+        if crate::turso::is_configured() {
+            let _ = crate::turso::execute(
+                "INSERT INTO refresh_tokens (id, user_id, device_id, family_id) VALUES (?1, ?2, 'oidc_sso', ?3)",
+                vec![
+                    crate::turso::arg_text(&refresh_token),
+                    crate::turso::arg_text(&user_id),
+                    crate::turso::arg_text(&family_id),
+                ],
+            )
+            .await;
+        }
 
         return (
             StatusCode::OK,

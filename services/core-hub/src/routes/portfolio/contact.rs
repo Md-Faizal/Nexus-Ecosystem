@@ -9,8 +9,7 @@ use axum::{
 };
 use rusqlite::params;
 use std::net::SocketAddr;
-use tracing::error;
-
+use tracing::{error, warn};
 
 pub async fn save_message(
     State(state): State<SharedState>,
@@ -26,7 +25,6 @@ pub async fn save_message(
         return Json(ApiResponse::<()>::err("All fields are required."));
     }
 
-    // Extract client IP
     let ip = headers
         .get("x-forwarded-for")
         .and_then(|v| v.to_str().ok())
@@ -40,7 +38,25 @@ pub async fn save_message(
         payload.message.clone(),
     );
 
-    // Insert into SQLite database
+    let mut wrote_sqld = false;
+    if crate::turso::is_configured() {
+        match crate::turso::execute(
+            "INSERT INTO messages (name, email, subject, message, ip_address) VALUES (?1, ?2, ?3, ?4, ?5)",
+            vec![
+                crate::turso::arg_text(&name),
+                crate::turso::arg_text(&email),
+                crate::turso::arg_text(&subject),
+                crate::turso::arg_text(&content),
+                crate::turso::arg_text(&ip),
+            ],
+        )
+        .await
+        {
+            Ok(_) => wrote_sqld = true,
+            Err(e) => warn!("sqld insert message failed, falling back to local SQLite: {e}"),
+        }
+    }
+
     let insert_result = {
         let conn = state.db.lock().await;
         conn.execute(
@@ -49,12 +65,13 @@ pub async fn save_message(
         )
     };
 
-    if let Err(e) = insert_result {
-        error!("Error inserting contact message: {}", e);
-        return Json(ApiResponse::<()>::err("Database error"));
+    if !wrote_sqld {
+        if let Err(e) = insert_result {
+            error!("Error inserting contact message: {}", e);
+            return Json(ApiResponse::<()>::err("Database error"));
+        }
     }
 
-    // Trigger background email dispatch via configured mail relay (Stalwart)
     let state_clone = state.clone();
     let ip_clone = ip.clone();
     tokio::spawn(async move {
@@ -73,9 +90,35 @@ pub async fn save_message(
     Json(ApiResponse::ok(()))
 }
 
-pub async fn get_messages(
-    State(state): State<SharedState>,
-) -> impl IntoResponse {
+pub async fn get_messages(State(state): State<SharedState>) -> impl IntoResponse {
+    if crate::turso::is_configured() {
+        if let Ok(res) = crate::turso::execute(
+            "SELECT id, name, email, subject, message, ip_address, created_at FROM messages ORDER BY created_at DESC",
+            vec![],
+        )
+        .await
+        {
+            let messages = crate::turso::rows_of(&res)
+                .into_iter()
+                .map(|row| {
+                    serde_json::json!({
+                        "id": crate::turso::cell_i64(&row, 0).unwrap_or_default(),
+                        "name": crate::turso::cell_str(&row, 1).unwrap_or_default(),
+                        "email": crate::turso::cell_str(&row, 2).unwrap_or_default(),
+                        "subject": crate::turso::cell_str(&row, 3).unwrap_or_default(),
+                        "message": crate::turso::cell_str(&row, 4).unwrap_or_default(),
+                        "ip_address": crate::turso::cell_str(&row, 5),
+                        "created_at": crate::turso::cell_str(&row, 6),
+                    })
+                })
+                .collect::<Vec<_>>();
+            return Json(serde_json::json!({
+                "success": true,
+                "messages": messages
+            }));
+        }
+    }
+
     let conn = state.db.lock().await;
     let mut stmt = match conn.prepare(
         "SELECT id, name, email, subject, message, ip_address, created_at FROM messages ORDER BY created_at DESC",
@@ -109,6 +152,14 @@ pub async fn delete_message(
     State(state): State<SharedState>,
     axum::extract::Path(id): axum::extract::Path<i64>,
 ) -> impl IntoResponse {
+    if crate::turso::is_configured() {
+        let _ = crate::turso::execute(
+            "DELETE FROM messages WHERE id = ?1",
+            vec![serde_json::json!({ "type": "integer", "value": id.to_string() })],
+        )
+        .await;
+    }
+
     let conn = state.db.lock().await;
     match conn.execute("DELETE FROM messages WHERE id = ?1", params![id]) {
         Ok(_) => Json(serde_json::json!({ "success": true })),
