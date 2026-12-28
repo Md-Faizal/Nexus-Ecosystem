@@ -39,9 +39,136 @@ pub struct StoreAppView {
     pub installations: Vec<nexus_protocol::NodeAppState>,
 }
 
+fn parse_store_app_from_libsql_row(row: &[serde_json::Value]) -> Option<StoreAppSpec> {
+    let id = crate::turso::cell_str(row, 0)?;
+    let name = crate::turso::cell_str(row, 1).unwrap_or_else(|| id.clone());
+    let description = crate::turso::cell_str(row, 2).unwrap_or_default();
+    let cat_str = crate::turso::cell_str(row, 3).unwrap_or_else(|| "app".into());
+    let docker_image = crate::turso::cell_str(row, 4).unwrap_or_default();
+    let arches_str = crate::turso::cell_str(row, 5).unwrap_or_else(|| "[\"x86_64\"]".into());
+    let ports_str = crate::turso::cell_str(row, 6).unwrap_or_else(|| "[]".into());
+    let dbs_str = crate::turso::cell_str(row, 7).unwrap_or_else(|| "[]".into());
+    let saves_str = crate::turso::cell_str(row, 8).unwrap_or_else(|| "[]".into());
+    let min_ram_mb = crate::turso::cell_str(row, 9)
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(128);
+    let requires_public_ip = crate::turso::cell_str(row, 10)
+        .map(|s| s == "1" || s.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+    let oidc_app_id = crate::turso::cell_str(row, 11);
+    let policy_str = crate::turso::cell_str(row, 12).unwrap_or_else(|| "cloud_first".into());
+    let version = crate::turso::cell_str(row, 13).unwrap_or_else(|| "1.0.0".into());
+    let is_core_three = crate::turso::cell_str(row, 14)
+        .map(|s| s == "1" || s.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+    let long_description = crate::turso::cell_str(row, 15).unwrap_or_default();
+    let developer = crate::turso::cell_str(row, 16).unwrap_or_else(|| "Md Faizal".into());
+    let changelog = crate::turso::cell_str(row, 17).unwrap_or_default();
+    let tags_str = crate::turso::cell_str(row, 18).unwrap_or_else(|| "[]".into());
+    let disk_size_mb = crate::turso::cell_str(row, 19)
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(256);
+    let launch_url = crate::turso::cell_str(row, 20);
+    let repo_url = crate::turso::cell_str(row, 21);
+
+    let category = match cat_str.as_str() {
+        "core" => nexus_protocol::AppCategory::Core,
+        "game" => nexus_protocol::AppCategory::Game,
+        _ => nexus_protocol::AppCategory::App,
+    };
+    let failover_policy = match policy_str.as_str() {
+        "load_balance" => nexus_protocol::AppFailoverPolicy::LoadBalance,
+        "on_demand" => nexus_protocol::AppFailoverPolicy::OnDemand,
+        _ => nexus_protocol::AppFailoverPolicy::CloudFirst,
+    };
+
+    Some(StoreAppSpec {
+        id,
+        name,
+        description,
+        category,
+        docker_image,
+        supported_arches: serde_json::from_str(&arches_str).unwrap_or_default(),
+        ports: serde_json::from_str(&ports_str).unwrap_or_default(),
+        sqlite_db_paths: serde_json::from_str(&dbs_str).unwrap_or_default(),
+        save_dirs: serde_json::from_str(&saves_str).unwrap_or_default(),
+        min_ram_mb,
+        requires_public_ip,
+        oidc_app_id,
+        failover_policy,
+        version,
+        is_core_three,
+        long_description,
+        developer,
+        changelog,
+        tags: serde_json::from_str(&tags_str).unwrap_or_default(),
+        disk_size_mb,
+        launch_url,
+        repo_url,
+    })
+}
+
+async fn list_store_apps_primary(state: &SharedState) -> Vec<StoreAppSpec> {
+    if crate::turso::is_configured() {
+        let sql = "SELECT id, name, description, category, docker_image, supported_arches_json, ports_json, sqlite_db_paths_json, save_dirs_json, min_ram_mb, requires_public_ip, oidc_app_id, failover_policy, version, is_core_three, long_description, developer, changelog, tags_json, disk_size_mb, launch_url, repo_url FROM store_apps ORDER BY is_core_three DESC, category ASC, name ASC";
+        if let Ok(res) = crate::turso::execute(sql, vec![]).await {
+            return crate::turso::rows_of(&res)
+                .into_iter()
+                .filter_map(|r| parse_store_app_from_libsql_row(&r))
+                .collect();
+        }
+    }
+    crate::db::list_store_apps(&state.db).await
+}
+
+async fn get_store_app_primary(state: &SharedState, app_id: &str) -> Option<StoreAppSpec> {
+    if crate::turso::is_configured() {
+        let sql = "SELECT id, name, description, category, docker_image, supported_arches_json, ports_json, sqlite_db_paths_json, save_dirs_json, min_ram_mb, requires_public_ip, oidc_app_id, failover_policy, version, is_core_three, long_description, developer, changelog, tags_json, disk_size_mb, launch_url, repo_url FROM store_apps WHERE id = ?1";
+        if let Ok(res) = crate::turso::execute(sql, vec![crate::turso::arg_text(app_id)]).await {
+            return crate::turso::rows_of(&res)
+                .into_iter()
+                .next()
+                .and_then(|r| parse_store_app_from_libsql_row(&r));
+        }
+    }
+    crate::db::get_store_app(&state.db, app_id).await
+}
+
+async fn list_node_app_states_primary(state: &SharedState) -> Vec<nexus_protocol::NodeAppState> {
+    if crate::turso::is_configured() {
+        let sql = "SELECT node_id, app_id, installed_version, container_status, last_synced_epoch, last_synced_at, serving_port, is_active_writer FROM node_installed_apps";
+        if let Ok(res) = crate::turso::execute(sql, vec![]).await {
+            return crate::turso::rows_of(&res)
+                .into_iter()
+                .filter_map(|r| {
+                    let node_id = crate::turso::cell_str(&r, 0)?;
+                    let app_id = crate::turso::cell_str(&r, 1)?;
+                    Some(nexus_protocol::NodeAppState {
+                        node_id,
+                        app_id,
+                        installed_version: crate::turso::cell_str(&r, 2).unwrap_or_default(),
+                        container_status: crate::turso::cell_str(&r, 3)
+                            .unwrap_or_else(|| "unknown".into()),
+                        last_synced_epoch: crate::turso::cell_str(&r, 4)
+                            .and_then(|s| s.parse::<u64>().ok())
+                            .unwrap_or(0),
+                        last_synced_at: crate::turso::cell_str(&r, 5),
+                        serving_port: crate::turso::cell_str(&r, 6)
+                            .and_then(|s| s.parse::<u16>().ok()),
+                        is_active_writer: crate::turso::cell_str(&r, 7)
+                            .map(|s| s == "1" || s.eq_ignore_ascii_case("true"))
+                            .unwrap_or(false),
+                    })
+                })
+                .collect();
+        }
+    }
+    crate::db::list_node_app_states(&state.db).await
+}
+
 pub async fn list_store_catalog(State(state): State<SharedState>) -> impl IntoResponse {
-    let apps = crate::db::list_store_apps(&state.db).await;
-    let states = crate::db::list_node_app_states(&state.db).await;
+    let apps = list_store_apps_primary(&state).await;
+    let states = list_node_app_states_primary(&state).await;
     let leases = state.quorum.leases.read().await;
     let thresholds = crate::db::get_overflow_thresholds(&state.db).await;
 
@@ -68,9 +195,378 @@ pub async fn list_store_catalog(State(state): State<SharedState>) -> impl IntoRe
 
     Json(serde_json::json!({
         "success": true,
+        "source": if crate::turso::is_configured() { "sqld" } else { "sqlite" },
         "apps": out,
         "overflow_policy": thresholds,
     }))
+}
+
+#[derive(Deserialize)]
+pub struct CreateStoreAppPayload {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default = "default_app_category")]
+    pub category: String,
+    #[serde(default = "default_app_version")]
+    pub version: String,
+    pub docker_image: String,
+    #[serde(default = "default_arches")]
+    pub supported_arches: Vec<String>,
+    #[serde(default = "default_min_ram")]
+    pub min_ram_mb: u64,
+    #[serde(default)]
+    pub is_core_three: bool,
+    #[serde(default)]
+    pub long_description: String,
+    #[serde(default = "default_developer")]
+    pub developer: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    pub launch_url: Option<String>,
+    pub repo_url: Option<String>,
+}
+
+fn default_app_category() -> String {
+    "app".into()
+}
+fn default_app_version() -> String {
+    "1.0.0".into()
+}
+fn default_arches() -> Vec<String> {
+    vec!["x86_64".into()]
+}
+fn default_min_ram() -> u64 {
+    128
+}
+fn default_developer() -> String {
+    "Md Faizal".into()
+}
+
+fn valid_app_id(id: &str) -> bool {
+    (2..=64).contains(&id.len())
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// `POST /api/store/apps` — Register a new app in the Nexus Store catalog (`sqld`).
+pub async fn create_store_app(
+    State(state): State<SharedState>,
+    Json(payload): Json<CreateStoreAppPayload>,
+) -> impl IntoResponse {
+    let id = payload.id.trim().to_lowercase();
+    if !valid_app_id(&id) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "success": false, "error": "Invalid app id (use 2..64 lowercase letters, digits, or hyphens)" })),
+        );
+    }
+    let name = payload.name.trim();
+    let docker_image = payload.docker_image.trim();
+    if name.is_empty() || docker_image.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "success": false, "error": "name and docker_image are required" })),
+        );
+    }
+    if get_store_app_primary(&state, &id).await.is_some() {
+        return (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({ "success": false, "error": format!("App '{}' already exists", id) })),
+        );
+    }
+
+    let arches_json = serde_json::to_string(&payload.supported_arches).unwrap_or_else(|_| "[\"x86_64\"]".into());
+    let tags_json = serde_json::to_string(&payload.tags).unwrap_or_else(|_| "[]".into());
+    let core_flag = if payload.is_core_three { "1" } else { "0" };
+    let ram_str = payload.min_ram_mb.to_string();
+
+    let sql = "INSERT INTO store_apps (id, name, description, category, version, docker_image, supported_arches_json, min_ram_mb, is_core_three, long_description, developer, tags_json, launch_url, repo_url) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)";
+    let res = if crate::turso::is_configured() {
+        crate::turso::execute(
+            sql,
+            vec![
+                crate::turso::arg_text(&id),
+                crate::turso::arg_text(name),
+                crate::turso::arg_text(payload.description.trim()),
+                crate::turso::arg_text(payload.category.trim()),
+                crate::turso::arg_text(payload.version.trim()),
+                crate::turso::arg_text(docker_image),
+                crate::turso::arg_text(&arches_json),
+                serde_json::json!({ "type": "integer", "value": ram_str }),
+                serde_json::json!({ "type": "integer", "value": core_flag }),
+                crate::turso::arg_text(payload.long_description.trim()),
+                crate::turso::arg_text(payload.developer.trim()),
+                crate::turso::arg_text(&tags_json),
+                crate::turso::arg_opt_text(payload.launch_url.filter(|s| !s.trim().is_empty())),
+                crate::turso::arg_opt_text(payload.repo_url.filter(|s| !s.trim().is_empty())),
+            ],
+        )
+        .await
+        .map(|_| ())
+    } else {
+        let conn = state.db.lock().await;
+        conn.execute(
+            sql,
+            rusqlite::params![
+                id,
+                name,
+                payload.description.trim(),
+                payload.category.trim(),
+                payload.version.trim(),
+                docker_image,
+                arches_json,
+                payload.min_ram_mb as i64,
+                if payload.is_core_three { 1i64 } else { 0i64 },
+                payload.long_description.trim(),
+                payload.developer.trim(),
+                tags_json,
+                payload.launch_url.filter(|s| !s.trim().is_empty()),
+                payload.repo_url.filter(|s| !s.trim().is_empty()),
+            ],
+        )
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+    };
+
+    match res {
+        Ok(()) => (
+            StatusCode::CREATED,
+            Json(serde_json::json!({ "success": true, "id": id, "message": format!("Created app '{}'", id) })),
+        ),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "success": false, "error": e })),
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct UpdateStoreAppPayload {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub long_description: Option<String>,
+    pub category: Option<String>,
+    pub version: Option<String>,
+    pub docker_image: Option<String>,
+    pub min_ram_mb: Option<u64>,
+    pub is_core_three: Option<bool>,
+    pub tags: Option<Vec<String>>,
+    pub launch_url: Option<String>,
+    pub repo_url: Option<String>,
+}
+
+/// `PUT /api/store/apps/:id` — Edit an existing app in the Nexus Store catalog (`sqld`).
+pub async fn update_store_app(
+    State(state): State<SharedState>,
+    Path(app_id): Path<String>,
+    Json(payload): Json<UpdateStoreAppPayload>,
+) -> impl IntoResponse {
+    let Some(mut app) = get_store_app_primary(&state, &app_id).await else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "success": false, "error": "App not found in Store" })),
+        );
+    };
+
+    if let Some(v) = payload.name {
+        let t = v.trim();
+        if !t.is_empty() {
+            app.name = t.to_string();
+        }
+    }
+    if let Some(v) = payload.description {
+        app.description = v.trim().to_string();
+    }
+    if let Some(v) = payload.long_description {
+        app.long_description = v.trim().to_string();
+    }
+    let cat_str = payload.category.unwrap_or_else(|| match app.category {
+        nexus_protocol::AppCategory::Core => "core".into(),
+        nexus_protocol::AppCategory::Game => "game".into(),
+        _ => "app".into(),
+    });
+    if let Some(v) = payload.version {
+        let t = v.trim();
+        if !t.is_empty() {
+            app.version = t.to_string();
+        }
+    }
+    if let Some(v) = payload.docker_image {
+        let t = v.trim();
+        if !t.is_empty() {
+            app.docker_image = t.to_string();
+        }
+    }
+    if let Some(v) = payload.min_ram_mb {
+        app.min_ram_mb = v;
+    }
+    if let Some(v) = payload.is_core_three {
+        app.is_core_three = v;
+    }
+    if let Some(v) = payload.tags {
+        app.tags = v;
+    }
+    if payload.launch_url.is_some() {
+        app.launch_url = payload.launch_url.filter(|s| !s.trim().is_empty());
+    }
+    if payload.repo_url.is_some() {
+        app.repo_url = payload.repo_url.filter(|s| !s.trim().is_empty());
+    }
+
+    let tags_json = serde_json::to_string(&app.tags).unwrap_or_else(|_| "[]".into());
+    let sql = "UPDATE store_apps SET name=?1, description=?2, long_description=?3, category=?4, version=?5, docker_image=?6, min_ram_mb=?7, is_core_three=?8, tags_json=?9, launch_url=?10, repo_url=?11, updated_at=CURRENT_TIMESTAMP WHERE id=?12";
+
+    let res = if crate::turso::is_configured() {
+        crate::turso::execute(
+            sql,
+            vec![
+                crate::turso::arg_text(&app.name),
+                crate::turso::arg_text(&app.description),
+                crate::turso::arg_text(&app.long_description),
+                crate::turso::arg_text(&cat_str),
+                crate::turso::arg_text(&app.version),
+                crate::turso::arg_text(&app.docker_image),
+                serde_json::json!({ "type": "integer", "value": app.min_ram_mb.to_string() }),
+                serde_json::json!({ "type": "integer", "value": if app.is_core_three { "1" } else { "0" } }),
+                crate::turso::arg_text(&tags_json),
+                crate::turso::arg_opt_text(app.launch_url.clone()),
+                crate::turso::arg_opt_text(app.repo_url.clone()),
+                crate::turso::arg_text(&app_id),
+            ],
+        )
+        .await
+        .map(|_| ())
+    } else {
+        let conn = state.db.lock().await;
+        conn.execute(
+            sql,
+            rusqlite::params![
+                app.name,
+                app.description,
+                app.long_description,
+                cat_str,
+                app.version,
+                app.docker_image,
+                app.min_ram_mb as i64,
+                if app.is_core_three { 1i64 } else { 0i64 },
+                tags_json,
+                app.launch_url,
+                app.repo_url,
+                app_id,
+            ],
+        )
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+    };
+
+    match res {
+        Ok(()) => (
+            StatusCode::OK,
+            Json(serde_json::json!({ "success": true, "app": app })),
+        ),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "success": false, "error": e })),
+        ),
+    }
+}
+
+#[derive(Deserialize, Default)]
+pub struct DeleteStoreAppQuery {
+    #[serde(default)]
+    pub uninstall: bool,
+}
+
+/// `DELETE /api/store/apps/:id` — Remove an app from the Store catalog (`sqld`).
+/// Pass `?uninstall=true` to also dispatch `uninstall` to online installed nodes first.
+pub async fn delete_store_app(
+    State(state): State<SharedState>,
+    Path(app_id): Path<String>,
+    Query(query): Query<DeleteStoreAppQuery>,
+) -> impl IntoResponse {
+    if get_store_app_primary(&state, &app_id).await.is_none() {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "success": false, "error": "App not found in Store" })),
+        );
+    }
+
+    let mut uninstalled_nodes = Vec::new();
+    if query.uninstall {
+        let states = list_node_app_states_primary(&state).await;
+        let targets: Vec<String> = states
+            .into_iter()
+            .filter(|s| s.app_id == app_id)
+            .map(|s| s.node_id)
+            .collect();
+        let sessions = state.fleet.sessions.read().await;
+        for nid in targets {
+            if let Some(sess) = sessions.get(&nid) {
+                let frame = serde_json::json!({
+                    "frame_id": 31,
+                    "node_id": "hub",
+                    "timestamp": now_millis(),
+                    "msg": {
+                        "type": "app_action",
+                        "payload": AppActionPayload {
+                            command_id: uuid::Uuid::new_v4().to_string(),
+                            app_id: app_id.clone(),
+                            action: AppLifecycleAction::Uninstall,
+                            target_version: None,
+                        }
+                    }
+                })
+                .to_string();
+                if sess.ws_tx.send(frame).await.is_ok() {
+                    uninstalled_nodes.push(nid);
+                }
+            }
+        }
+    }
+
+    let res = if crate::turso::is_configured() {
+        let _ = crate::turso::execute(
+            "DELETE FROM node_installed_apps WHERE app_id = ?1",
+            vec![crate::turso::arg_text(&app_id)],
+        )
+        .await;
+        crate::turso::execute(
+            "DELETE FROM store_apps WHERE id = ?1",
+            vec![crate::turso::arg_text(&app_id)],
+        )
+        .await
+        .map(|_| ())
+    } else {
+        let conn = state.db.lock().await;
+        let _ = conn.execute(
+            "DELETE FROM node_installed_apps WHERE app_id = ?1",
+            rusqlite::params![app_id],
+        );
+        conn.execute(
+            "DELETE FROM store_apps WHERE id = ?1",
+            rusqlite::params![app_id],
+        )
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+    };
+
+    match res {
+        Ok(()) => (
+            StatusCode::OK,
+            Json(serde_json::json!({
+                "success": true,
+                "deleted_id": app_id,
+                "uninstalled_online_nodes": uninstalled_nodes,
+            })),
+        ),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "success": false, "error": e })),
+        ),
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -90,7 +586,7 @@ pub async fn deploy_store_app(
     Path(app_id): Path<String>,
     Json(payload): Json<DeployAppPayload>,
 ) -> impl IntoResponse {
-    let app = match crate::db::get_store_app(&state.db, &app_id).await {
+    let app = match get_store_app_primary(&state, &app_id).await {
         Some(a) => a,
         None => {
             return (
@@ -272,7 +768,7 @@ pub async fn rollout_store_app(
         }
     }
 
-    let app = match crate::db::get_store_app(&state.db, &app_id).await {
+    let mut app = match get_store_app_primary(&state, &app_id).await {
         Some(a) => a,
         None => {
             return (
@@ -281,8 +777,12 @@ pub async fn rollout_store_app(
             )
         }
     };
+    app.version = version.clone();
+    if let Some(img) = docker_image {
+        app.docker_image = img.to_string();
+    }
 
-    let installed = crate::db::list_node_app_states(&state.db).await;
+    let installed = list_node_app_states_primary(&state).await;
     let target_nodes: Vec<String> = installed
         .into_iter()
         .filter(|s| s.app_id == app_id)
@@ -379,7 +879,25 @@ pub async fn dispatch_install_to_node(
         .collect();
 
     let initial_status = if is_online { "updating" } else { "queued" };
-    {
+    if crate::turso::is_configured() {
+        let _ = crate::turso::execute(
+            r#"
+            INSERT INTO node_installed_apps (node_id, app_id, installed_version, container_status, last_synced_epoch, pending_upgrade_version)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?3)
+            ON CONFLICT(node_id, app_id) DO UPDATE SET
+                pending_upgrade_version = excluded.pending_upgrade_version,
+                updated_at = CURRENT_TIMESTAMP
+            "#,
+            vec![
+                crate::turso::arg_text(node_id),
+                crate::turso::arg_text(&app.id),
+                crate::turso::arg_text(&app.version),
+                crate::turso::arg_text(initial_status),
+                serde_json::json!({ "type": "integer", "value": db_epoch.to_string() }),
+            ],
+        )
+        .await;
+    } else {
         let conn = state.db.lock().await;
         let _ = conn.execute(
             r#"
@@ -456,7 +974,7 @@ pub async fn control_store_app(
         return match elect_leader_for_scope(&state, &scope, payload.node_id.clone()).await {
             Ok(rec) => {
                 if let Some(ref winner) = rec.winner_id {
-                    if let Some(app) = crate::db::get_store_app(&state.db, &app_id).await {
+                    if let Some(app) = get_store_app_primary(&state, &app_id).await {
                         let _ = dispatch_install_to_node(&state, &app, winner, true).await;
                     }
                 }

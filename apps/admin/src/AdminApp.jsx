@@ -11,6 +11,7 @@ import {
   LogOut,
   Monitor,
   Moon,
+  Package,
   RefreshCw,
   Search,
   Server,
@@ -25,6 +26,7 @@ import { AnimatedSegmentedSlider, DynamicHalftoneBackground, fzMonogram } from '
 import { nexusAuth } from '@nexus/auth';
 import { OverviewPage } from './pages/OverviewPage';
 import { ClusterPage } from './pages/ClusterPage';
+import { StorePage } from './pages/StorePage';
 import { ServicesPage } from './pages/ServicesPage';
 import { SecurityPage } from './pages/SecurityPage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -34,6 +36,7 @@ import './admin.css';
 const TABS = [
   { id: 'overview', label: 'Overview', icon: Activity },
   { id: 'cluster', label: 'Cluster', icon: Server },
+  { id: 'store', label: 'Store', icon: Package },
   { id: 'services', label: 'Services', icon: HardDrive },
   { id: 'security', label: 'Security', icon: ShieldAlert },
   { id: 'settings', label: 'Settings', icon: Settings },
@@ -673,6 +676,17 @@ export default function AdminApp({ user, onLogout }) {
                 'Dummy fleet records purged.'
               )
             }
+          />
+        )}
+        {tab === 'store' && (
+          <StorePage
+            storeApps={storeApps}
+            fleetNodes={fleetNodes}
+            quorum={quorum}
+            query={query}
+            busyAction={busyAction}
+            onRefresh={fetchAll}
+            onNotify={notify}
           />
         )}
         {tab === 'services' && (

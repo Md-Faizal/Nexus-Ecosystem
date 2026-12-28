@@ -238,7 +238,14 @@ pub async fn run_server(config: AppConfig) -> Result<(), Box<dyn std::error::Err
             "/snapshot/:app_id/:db_name",
             get(routes::store_api::download_app_snapshot).post(routes::store_api::upload_app_snapshot),
         )
-        .route("/store/apps", get(routes::store_api::list_store_catalog))
+        .route(
+            "/store/apps",
+            get(routes::store_api::list_store_catalog).post(routes::store_api::create_store_app),
+        )
+        .route(
+            "/store/apps/:id",
+            put(routes::store_api::update_store_app).delete(routes::store_api::delete_store_app),
+        )
         .route("/store/apps/:id/deploy", post(routes::store_api::deploy_store_app))
         .route("/store/apps/:id/rollout", post(routes::store_api::rollout_store_app))
         .route("/store/apps/:id/action", post(routes::store_api::control_store_app))

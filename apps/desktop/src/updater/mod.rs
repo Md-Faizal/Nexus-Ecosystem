@@ -172,6 +172,7 @@ impl AgentUpdater {
         let mut stream = dl_res.bytes_stream();
         let mut new_bytes = Vec::with_capacity(total_size as usize);
         let mut downloaded: u64 = 0;
+        let mut last_pct: i64 = -1;
 
         while let Some(chunk_res) = stream.next().await {
             let chunk = chunk_res?;
@@ -179,19 +180,39 @@ impl AgentUpdater {
             new_bytes.extend_from_slice(&chunk);
             if total_size > 0 {
                 let pct = (downloaded as f64 / total_size as f64) * 100.0;
-                let mb_down = downloaded as f64 / (1024.0 * 1024.0);
-                let mb_total = total_size as f64 / (1024.0 * 1024.0);
-                print!("\r\x1b[1;33m⚡ Progress:\x1b[0m {:.2}/{:.2} MB ({:.1}%)   ", mb_down, mb_total, pct);
-            } else {
-                let mb_down = downloaded as f64 / (1024.0 * 1024.0);
-                print!("\r\x1b[1;33m⚡ Progress:\x1b[0m {:.2} MB   ", mb_down);
+                let pct_int = pct as i64;
+                if pct_int >= last_pct + 5 || downloaded == total_size {
+                    last_pct = pct_int;
+                    let mb_down = downloaded as f64 / (1024.0 * 1024.0);
+                    let mb_total = total_size as f64 / (1024.0 * 1024.0);
+                    print!("\r\x1b[1;33m⚡ Progress:\x1b[0m {:.2}/{:.2} MB ({:.0}%)   ", mb_down, mb_total, pct);
+                    let _ = std::io::stdout().flush();
+                }
             }
-            let _ = std::io::stdout().flush();
         }
         println!();
-        // Validate downloaded binary size & executable magic header
+        // Validate downloaded binary size, executable magic header, and SHA-256 (if provided)
         if new_bytes.len() < 1_000_000 {
             return Err(format!("Downloaded binary too small ({} bytes); aborting update", new_bytes.len()).into());
+        }
+        if let Some(expected_sha) = artifact
+            .and_then(|a| a.sha256.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("placeholder_sha256"))
+        {
+            use sha2::{Digest, Sha256};
+            let mut hasher = Sha256::new();
+            hasher.update(&new_bytes);
+            let actual_sha = hex::encode(hasher.finalize());
+            if !actual_sha.eq_ignore_ascii_case(expected_sha) {
+                return Err(format!(
+                    "SHA-256 mismatch for {}: expected {}, got {}",
+                    artifact_key, expected_sha, actual_sha
+                ).into());
+            }
+            if !silent_bg {
+                println!("\x1b[32m✓ SHA-256 verified.\x1b[0m");
+            }
         }
         #[cfg(target_os = "windows")]
         if !new_bytes.starts_with(b"MZ") {
@@ -296,13 +317,41 @@ impl AgentUpdater {
             let _ = fs::copy(&current_exe, &backup_exe);
             fs::rename(&temp_exe, &current_exe)?;
 
+            // Verify swapped binary actually executes and reports the expected version
+            let ver_check = std::process::Command::new(&current_exe)
+                .arg("--version")
+                .output();
+            match ver_check {
+                Ok(out) if out.status.success() => {
+                    let reported = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                    if !reported.contains(remote_version) && !force {
+                        let _ = fs::copy(&backup_exe, &current_exe);
+                        return Err(format!(
+                            "Post-swap version mismatch: expected '{}', binary reported '{}' (rolled back)",
+                            remote_version, reported
+                        ).into());
+                    }
+                    if !silent_bg {
+                        println!("\x1b[90mVerified binary: {}\x1b[0m", reported);
+                    }
+                }
+                Ok(out) => {
+                    let _ = fs::copy(&backup_exe, &current_exe);
+                    return Err(format!(
+                        "Post-swap binary failed --version (exit {:?}); rolled back to previous binary",
+                        out.status.code()
+                    ).into());
+                }
+                Err(e) => {
+                    let _ = fs::copy(&backup_exe, &current_exe);
+                    return Err(format!("Post-swap binary exec error ({}); rolled back", e).into());
+                }
+            }
+
             #[cfg(target_os = "linux")]
             {
                 let _ = std::process::Command::new("systemctl")
                     .args(["try-restart", "nexus-agent"])
-                    .status();
-                let _ = std::process::Command::new("systemctl")
-                    .args(["--user", "try-restart", "nexus-agent"])
                     .status();
             }
 
