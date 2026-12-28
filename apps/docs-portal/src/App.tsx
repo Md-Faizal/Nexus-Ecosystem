@@ -360,7 +360,8 @@ export default function App() {
       // ignore
     }
     window.setTimeout(() => {
-      window.location.href = `https://faizal.uk/api/auth/sso-logout?next=${encodeURIComponent('https://docs.faizal.uk/')}`;
+      const issuer = ((import.meta as unknown as { env?: Record<string, string> }).env?.VITE_NEXUS_AUTH_ISSUER || 'https://auth.faizal.uk').replace(/\/+$/, '');
+      window.location.href = `${issuer}/api/auth/sso-logout?next=${encodeURIComponent(`${window.location.origin}/`)}`;
     }, 360);
   };
 
