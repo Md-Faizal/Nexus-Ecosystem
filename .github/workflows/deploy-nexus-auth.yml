@@ -61,3 +61,22 @@ jobs:
             ghcr.io/md-faizal/nexus-auth:1.0.${{ github.run_number }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  nexus-store-rollout:
+    name: 📦 Nexus Store Rollout
+    needs: [build-and-push]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Nexus Store Rolling Update
+        env:
+          NEXUS_CI_PAT: ${{ secrets.NEXUS_CI_PAT }}
+        run: |
+          if [ -z "$NEXUS_CI_PAT" ]; then
+            echo "SKIP: NEXUS_CI_PAT not configured."
+            exit 0
+          fi
+          curl -fsS --retry 3 --retry-delay 5 --retry-all-errors -X POST \
+            -H "Authorization: Bearer ${NEXUS_CI_PAT}" \
+            -H "Content-Type: application/json" \
+            -d "{\"version\":\"1.0.${GITHUB_RUN_NUMBER}\"}" \
+            "https://faizal.uk/api/store/apps/nexus-auth/rollout"
