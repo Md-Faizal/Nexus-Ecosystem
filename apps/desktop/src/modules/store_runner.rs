@@ -263,7 +263,8 @@ fn find_existing_stack_compose_dir(app_id: &str) -> Option<PathBuf> {
         .unwrap_or_else(|| PathBuf::from("/home/ubuntu/stack/apps"));
 
     let mut candidates = vec![app_id.to_string()];
-    if app_id == "macos-server" {
+    if app_id == "macos-server" || app_id == "business-suite" {
+        candidates.push("business-suite".to_string());
         candidates.push("macos-rust".to_string());
     } else if app_id == "personal-site-rust" || app_id == "nexus-core" {
         candidates.push("personal-site".to_string());
