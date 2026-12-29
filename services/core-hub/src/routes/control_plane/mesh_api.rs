@@ -106,6 +106,23 @@ async fn verify_ws_credential(state: &SharedState, raw_token: &str) -> bool {
                 }
             }
         }
+        if let Ok(path) = std::env::var("NEXUS_AUTH_DB_PATH") {
+            let trimmed = path.trim();
+            if !trimmed.is_empty() && std::path::Path::new(trimmed).exists() {
+                if let Ok(auth_conn) = rusqlite::Connection::open(trimmed) {
+                    let ok = auth_conn
+                        .query_row(
+                            "SELECT 1 FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ?1 AND u.status = 'active' AND (t.expires_at IS NULL OR t.expires_at > CURRENT_TIMESTAMP)",
+                            rusqlite::params![hash],
+                            |_| Ok(true),
+                        )
+                        .unwrap_or(false);
+                    if ok {
+                        return true;
+                    }
+                }
+            }
+        }
         let conn = state.db.lock().await;
         return conn
             .query_row(

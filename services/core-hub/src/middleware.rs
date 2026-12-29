@@ -109,6 +109,15 @@ fn admin_credential(req: &Request, allow_legacy: bool) -> String {
         .unwrap_or_default()
 }
 
+fn open_separate_auth_db() -> Option<rusqlite::Connection> {
+    let path = std::env::var("NEXUS_AUTH_DB_PATH").ok()?;
+    let trimmed = path.trim();
+    if trimmed.is_empty() || !std::path::Path::new(trimmed).exists() {
+        return None;
+    }
+    rusqlite::Connection::open(trimmed).ok()
+}
+
 async fn is_admin_credential_valid(state: &SharedState, raw_token: &str, allow_pin: bool) -> bool {
     if allow_pin && !raw_token.is_empty() && raw_token == state.config.admin_pin {
         return true;
@@ -128,6 +137,30 @@ async fn is_admin_credential_valid(state: &SharedState, raw_token: &str, allow_p
                     .await;
                     return true;
                 }
+            }
+        }
+
+        if let Some(auth_conn) = open_separate_auth_db() {
+            let is_valid: bool = auth_conn
+                .query_row(
+                    r#"
+                    SELECT 1 FROM api_tokens t
+                    JOIN users u ON u.id = t.user_id
+                    WHERE t.token_hash = ?1
+                      AND u.status = 'active'
+                      AND (u.role = 'owner' OR u.role = 'admin')
+                      AND (t.expires_at IS NULL OR t.expires_at > CURRENT_TIMESTAMP)
+                    "#,
+                    rusqlite::params![token_hash],
+                    |_| Ok(true),
+                )
+                .unwrap_or(false);
+            if is_valid {
+                let _ = auth_conn.execute(
+                    "UPDATE api_tokens SET last_used_at = CURRENT_TIMESTAMP WHERE token_hash = ?1",
+                    rusqlite::params![token_hash],
+                );
+                return true;
             }
         }
 
@@ -157,6 +190,18 @@ async fn is_admin_credential_valid(state: &SharedState, raw_token: &str, allow_p
     }
 
     if let Ok(claims) = state.verify_jwt_claims(raw_token) {
+        if let Some(auth_conn) = open_separate_auth_db() {
+            let ok = auth_conn
+                .query_row(
+                    "SELECT 1 FROM users WHERE id = ?1 AND status = 'active' AND token_version = ?2 AND (role = 'owner' OR role = 'admin')",
+                    rusqlite::params![claims.sub, claims.token_version],
+                    |_| Ok(true),
+                )
+                .unwrap_or(false);
+            if ok {
+                return true;
+            }
+        }
         let conn = state.db.lock().await;
         return conn
             .query_row(
