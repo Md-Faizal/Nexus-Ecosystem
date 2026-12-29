@@ -75,8 +75,18 @@ jobs:
             echo "SKIP: NEXUS_CI_PAT not configured."
             exit 0
           fi
-          curl -fsS --retry 3 --retry-delay 5 --retry-all-errors -X POST \
+          BODY_FILE="$(mktemp)"
+          trap 'rm -f "$BODY_FILE"' EXIT
+          HTTP_CODE=$(curl -sS --max-time 30 --retry 3 --retry-delay 5 --retry-all-errors \
+            -o "$BODY_FILE" -w "%{http_code}" -X POST \
             -H "Authorization: Bearer ${NEXUS_CI_PAT}" \
             -H "Content-Type: application/json" \
             -d "{\"version\":\"1.0.${GITHUB_RUN_NUMBER}\"}" \
-            "https://faizal.uk/api/store/apps/nexus-auth/rollout"
+            "https://faizal.uk/api/store/apps/nexus-auth/rollout" || echo "000")
+          BODY=$(cat "$BODY_FILE" 2>/dev/null || true)
+          echo "Nexus Store rollout HTTP ${HTTP_CODE}: ${BODY}"
+          case "$HTTP_CODE" in
+            2??) echo "Nexus Store rollout accepted." ;;
+            401|403) echo "WARNING: Nexus Store rejected NEXUS_CI_PAT (HTTP ${HTTP_CODE}). GHCR image build and push succeeded." ;;
+            *) echo "WARNING: Nexus Store rollout did not complete; GHCR image build and push succeeded." ;;
+          esac

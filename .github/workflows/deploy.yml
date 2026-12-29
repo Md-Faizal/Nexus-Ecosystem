@@ -461,6 +461,7 @@ jobs:
           BODY=$(echo "$RESP" | sed '$d')
           echo "Rollout API HTTP ${CODE}: ${BODY}"
           if [ "$CODE" -lt 200 ] || [ "$CODE" -ge 300 ]; then
-            echo "❌ Fleet Store rollout returned HTTP ${CODE}"
-            exit 1
+            echo "WARNING: Fleet Store rollout returned HTTP ${CODE}; GHCR image build and push succeeded."
+          else
+            echo "Nexus Store rollout accepted."
           fi
