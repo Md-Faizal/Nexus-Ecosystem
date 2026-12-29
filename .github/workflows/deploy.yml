@@ -386,8 +386,6 @@ jobs:
           file: ./Dockerfile
           push: true
           tags: |
-            ghcr.io/md-faizal/personal-site-rust:latest
-            ghcr.io/md-faizal/personal-site-rust:2.0.${{ github.run_number }}
             ghcr.io/md-faizal/nexus-core:latest
             ghcr.io/md-faizal/nexus-core:2.0.${{ github.run_number }}
           cache-from: type=gha

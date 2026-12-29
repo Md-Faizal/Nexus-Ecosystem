@@ -63,15 +63,17 @@ pub async fn healthz_probe(State(state): State<SharedState>) -> impl IntoRespons
         StatusCode::OK
     };
 
+    let load_1m = (load_avg * 100.0).round() / 100.0;
     (
         status,
         Json(serde_json::json!({
+            "ok": !overloaded,
             "status": if overloaded { "degraded" } else { "healthy" },
             "healthy": !overloaded,
-            "service": "core-hub",
+            "service": "nexus-core",
             "node": state.config.node_name,
             "ram_used_pct": mem_pct,
-            "load_1m": load_avg
+            "load_1m": load_1m
         })),
     )
 }
