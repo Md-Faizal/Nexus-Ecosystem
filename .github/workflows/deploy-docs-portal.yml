@@ -1,8 +1,4 @@
-name: "📚 [FRONTEND] Docs Hub & Nexus Handbook (docs.faizal.uk)"
-
-# Pure GHCR build-and-push pipeline — ZERO SSH, ZERO rsync, ZERO HOPSYNC.
-# Bundles both apps/docs-portal (/) and docs/site/ (/nexus/) into one tiny nginx:1.27-alpine image.
-# Watchtower automatically rolls the exact same digest to my-mac, cos, and pro.
+name: "📚 [FRONTEND] Docs Hub & Nexus Handbook (Rsync → Host Nginx)"
 
 on:
   push:
@@ -11,6 +7,7 @@ on:
       - 'apps/docs-portal/**'
       - 'docs/site/**'
       - 'packages/nexus-ui/**'
+      - 'infra/scripts/deploy-static.sh'
       - '.github/workflows/deploy-docs-portal.yml'
   workflow_dispatch:
 
@@ -18,61 +15,54 @@ concurrency:
   group: deploy-docs-portal
   cancel-in-progress: true
 
-permissions:
-  contents: read
-  packages: write
-
 jobs:
-  build-and-push:
-    name: Build & Push ghcr.io/md-faizal/nexus-docs
-    runs-on: ubuntu-latest
+  deploy-frontend:
+    name: "⚡ Build & Deploy Docs Static Site (Rsync → All 3 VMs)"
+    runs-on: ubuntu-22.04
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
 
-      - name: Validate docs/site static assets
+      - name: Build docs-portal + bundle docs/site
         run: |
           test -s docs/site/index.html
-          test -s docs/site/theme.css
-          test -s docs/site/site.js
+          npm --prefix apps/docs-portal install --no-audit --no-fund
+          npm --prefix apps/docs-portal run lint
+          npm --prefix apps/docs-portal run build
+          rm -rf .ci-docs-dist
+          cp -r apps/docs-portal/dist .ci-docs-dist
+          mkdir -p .ci-docs-dist/nexus
+          cp -r docs/site/. .ci-docs-dist/nexus/
 
-      - name: Log in to GHCR
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Build & Push nexus-docs image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: ./apps/docs-portal/Dockerfile
-          push: true
-          tags: |
-            ghcr.io/md-faizal/nexus-docs:latest
-            ghcr.io/md-faizal/nexus-docs:1.0.${{ github.run_number }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-  nexus-store-rollout:
-    name: 📦 Nexus Store Rollout
-    needs: [build-and-push]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Trigger Nexus Store Rolling Update
+      - name: Push Atomic Static Release to VMs
         env:
-          NEXUS_CI_PAT: ${{ secrets.NEXUS_CI_PAT }}
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_KEY: ${{ secrets.SSH_KEY }}
+          COS_SSH_HOST: ${{ secrets.COS_SSH_HOST }}
+          COS_SSH_USER: ${{ secrets.COS_SSH_USER }}
+          COS_SSH_KEY: ${{ secrets.COS_SSH_KEY }}
+          PRO_SSH_HOST: ${{ secrets.PRO_SSH_HOST }}
+          PRO_SSH_USER: ${{ secrets.PRO_SSH_USER }}
+          PRO_SSH_KEY: ${{ secrets.PRO_SSH_KEY }}
         run: |
-          if [ -z "$NEXUS_CI_PAT" ]; then
-            echo "SKIP: NEXUS_CI_PAT not configured."
-            exit 0
-          fi
-          curl -fsS --retry 3 --retry-delay 5 --retry-all-errors -X POST \
-            -H "Authorization: Bearer ${NEXUS_CI_PAT}" \
-            -H "Content-Type: application/json" \
-            -d "{\"version\":\"1.0.${GITHUB_RUN_NUMBER}\"}" \
-            "https://faizal.uk/api/store/apps/nexus-docs/rollout"
+          SHA="${GITHUB_SHA::10}"
+          deploy_vm() {
+            local label="$1" host="$2" user="$3" key="$4"
+            if [ -z "$host" ] || [ -z "$user" ] || [ -z "$key" ]; then
+              echo "SKIP ${label}: SSH secrets not configured."
+              return 0
+            fi
+            local kf
+            kf="$(mktemp)"
+            printf '%s\n' "$key" > "$kf"
+            chmod 600 "$kf"
+            bash infra/scripts/deploy-static.sh docs .ci-docs-dist "$SHA" "$user" "$host" "$kf"
+            rm -f "$kf"
+          }
+          deploy_vm "my-mac" "$SSH_HOST" "$SSH_USER" "$SSH_KEY"
+          deploy_vm "cos" "$COS_SSH_HOST" "$COS_SSH_USER" "$COS_SSH_KEY"
+          deploy_vm "pro" "$PRO_SSH_HOST" "$PRO_SSH_USER" "$PRO_SSH_KEY"

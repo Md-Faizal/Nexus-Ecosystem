@@ -590,6 +590,69 @@ export function StorePage({
 
   return (
     <div className="space-y-5">
+      {/* Live Rollout Monitor */}
+      {(() => {
+        const deployedApps = storeApps.filter((a) => Array.isArray(a.installations) && a.installations.length > 0);
+        if (deployedApps.length === 0) return null;
+        const activeCount = deployedApps.reduce(
+          (sum, a) =>
+            sum +
+            a.installations.filter((i) =>
+              ['updating', 'installing', 'starting', 'queued'].includes(String(i.status || '').toLowerCase())
+            ).length,
+          0
+        );
+        return (
+          <div className="squircle-surface rounded-3xl border border-white/10 bg-[#0b1014]/80 p-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-300">
+                <span className={`h-2 w-2 rounded-full ${activeCount > 0 ? 'bg-amber-400 animate-pulse' : 'bg-[#89ff00]'}`} />
+                Live Rollout Monitor
+              </div>
+              <div className="text-[11px] font-mono-code text-slate-400">
+                {activeCount > 0 ? `${activeCount} node rollout(s) in progress` : `${deployedApps.length} app(s) synced`}
+              </div>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {deployedApps.map((app) => {
+                const installs = app.installations || [];
+                const drifted = installs.some(
+                  (i) => i.version && app.version && String(i.version) !== String(app.version)
+                );
+                return (
+                  <div
+                    key={app.id}
+                    className={`rounded-2xl border p-3 transition ${
+                      drifted ? 'border-amber-400/30 bg-amber-500/5' : 'border-white/10 bg-black/30'
+                    }`}
+                  >
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <span className="truncate text-xs font-semibold text-white">{app.name}</span>
+                      <span className="shrink-0 font-mono-code text-[10px] text-slate-400">
+                        v{app.version || 'latest'}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {installs.map((inst) => (
+                        <span
+                          key={`${app.id}-${inst.node_id}`}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-black/40 px-2 py-0.5 text-[10px] font-mono-code text-slate-300"
+                          title={`${inst.node_id}: ${inst.status || 'unknown'}${inst.version ? ` (v${inst.version})` : ''}`}
+                        >
+                          <span className={`h-1.5 w-1.5 rounded-full ${statusDotClass(inst.status)}`} />
+                          {inst.node_id}
+                          {inst.version ? `·${inst.version}` : ''}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Top Toolbar */}
       <div className="squircle-surface flex flex-col gap-4 rounded-3xl border border-white/10 bg-[#0b1014]/80 p-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-wrap items-center gap-3">

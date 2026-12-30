@@ -14,7 +14,7 @@ services:
     restart: unless-stopped
     environment:
       - WATCHTOWER_CLEANUP=${WATCHTOWER_CLEANUP:-true}
-      - WATCHTOWER_POLL_INTERVAL=${WATCHTOWER_INTERVAL:-300}
+      - WATCHTOWER_POLL_INTERVAL=${WATCHTOWER_INTERVAL:-60}
       - WATCHTOWER_ROLLING_RESTART=${WATCHTOWER_ROLLING_RESTART:-false}
       - WATCHTOWER_DISABLE_CONTAINERS=${WATCHTOWER_DISABLE_CONTAINERS:-sqld-primary,sqld-replica,stalwart-mail,cloudflared,hotel-ops-tunnel,hotel-ops,nexus-personal-site-rust,macos-server-blue,watchtower}
       - WATCHTOWER_INCLUDE_RESTARTING=false

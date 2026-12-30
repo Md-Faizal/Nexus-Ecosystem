@@ -1,16 +1,15 @@
 # docs.faizal.uk — Central Nexus Docs & Infrastructure Hub
-# Owned by: Md-Faizal/Nexus-Ecosystem (infra/deploy/nginx/docs.faizal.uk)
-# Protected end-to-end by Nexus Central Auth (same pattern as mail.faizal.uk).
+# Served statically by host Nginx from /var/www/docs/current (atomic symlink flipped by deploy-static.sh)
+# Protected end-to-end by Nexus Central Auth (auth_request /_nexus_auth).
 
 server {
     listen 80;
     listen [::]:80;
     server_name docs.faizal.uk;
 
-    root /home/ubuntu/MacOS-Production/apps/docs-portal/dist;
+    root /var/www/docs/current;
     index index.html;
 
-    # Prevent search engine indexing
     add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
     add_header X-Content-Type-Options "nosniff" always;
 
@@ -28,7 +27,6 @@ server {
         return 302 https://auth.faizal.uk/?next=https://docs.faizal.uk$request_uri;
     }
 
-    # Auth, OIDC & JWKS routes -> standalone nexus-auth container (127.0.0.1:3003)
     location ^~ /api/auth/ {
         proxy_pass http://127.0.0.1:3003;
         proxy_http_version 1.1;
@@ -39,7 +37,6 @@ server {
         proxy_set_header X-Forwarded-Proto https;
     }
 
-    # Same-origin proxy to Nexus Core API via shared upstream (avoids split-brain on standby VMs)
     location ^~ /api/ {
         proxy_pass http://nexus_core_peers;
         proxy_http_version 1.1;
@@ -51,7 +48,14 @@ server {
         proxy_next_upstream error timeout http_502 http_503 http_504;
     }
 
-    # MacOS Business Suite Engineering Handbook (published by MacOS-Web-and-App)
+    # Hashed assets — NEVER fall back to HTML
+    location ^~ /assets/ {
+        try_files $uri =404;
+        expires 1y;
+        add_header Cache-Control "public, max-age=31536000, immutable";
+    }
+
+    # MacOS Business Suite Engineering Handbook
     location ^~ /macos/ {
         auth_request /_nexus_auth;
         error_page 401 403 = @nexus_login;
@@ -62,29 +66,20 @@ server {
         add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
         add_header X-Content-Type-Options "nosniff" always;
     }
+    location = /macos { return 301 /macos/; }
 
-    location = /macos {
-        return 301 /macos/;
-    }
-
-    # Nexus Fleet & Central Auth Engineering Handbook (GHCR nexus-docs container :4301)
+    # Nexus Fleet & Central Auth Engineering Handbook (served from /var/www/docs/current/nexus/)
     location ^~ /nexus/ {
         auth_request /_nexus_auth;
         error_page 401 403 = @nexus_login;
-        proxy_pass http://127.0.0.1:4301;
-        proxy_http_version 1.1;
-        proxy_set_header Connection "";
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto https;
+        try_files $uri $uri/ $uri.html /nexus/index.html;
+        add_header Cache-Control "private, max-age=3600";
+        add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
+        add_header X-Content-Type-Options "nosniff" always;
     }
+    location = /nexus { return 301 /nexus/; }
 
-    location = /nexus {
-        return 301 /nexus/;
-    }
-
-    # Generated PDF handbook & volumes (published by MacOS-Web-and-App)
+    # Generated PDF handbook & volumes
     location ^~ /pdf/ {
         auth_request /_nexus_auth;
         error_page 401 403 = @nexus_login;
@@ -97,19 +92,11 @@ server {
         add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
         add_header X-Content-Type-Options "nosniff" always;
     }
+    location = /pdf { return 301 /pdf/; }
 
-    location = /pdf {
-        return 301 /pdf/;
-    }
-
-    # React Docs Hub SPA shell (GHCR nexus-docs container :4301 — zero rsync drift)
+    # Docs Hub SPA
     location / {
-        proxy_pass http://127.0.0.1:4301;
-        proxy_http_version 1.1;
-        proxy_set_header Connection "";
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto https;
+        try_files $uri /index.html;
+        add_header Cache-Control "no-store, must-revalidate";
     }
 }

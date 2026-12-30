@@ -1,16 +1,20 @@
 # auth.faizal.uk — Standalone Nexus Identity Provider (IdP) & Account Center
-# Proxies all routes straight to the isolated `nexus-auth` container (127.0.0.1:3003),
-# which bundles both the auth and account SPAs inside its GHCR image (zero rsync drift).
+# Static frontend: /var/www/nexus-auth/current (atomic symlink flipped by deploy-static.sh)
+# API backend:     nexus-auth API container (127.0.0.1:3003)
 
 server {
     listen 80;
     listen [::]:80;
     server_name auth.faizal.uk;
 
+    root /var/www/nexus-auth/current;
+    index index.html;
+
     add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
     add_header X-Content-Type-Options "nosniff" always;
 
-    location / {
+    # Auth, OIDC, JWKS & account API routes -> API-only nexus-auth container
+    location ~ ^/(api/auth/|\.well-known/) {
         proxy_pass http://127.0.0.1:3003;
         proxy_http_version 1.1;
         proxy_set_header Connection "";
@@ -18,5 +22,35 @@ server {
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto https;
+    }
+
+    # Hashed Vite assets — NEVER fall back to HTML
+    location ^~ /auth-assets/ {
+        try_files $uri =404;
+        expires 1y;
+        add_header Cache-Control "public, max-age=31536000, immutable";
+    }
+    location ^~ /account-assets/ {
+        try_files $uri =404;
+        expires 1y;
+        add_header Cache-Control "public, max-age=31536000, immutable";
+    }
+
+    location = /favicon.svg {
+        try_files $uri =404;
+        expires 7d;
+        add_header Cache-Control "public";
+    }
+
+    # Account SPA
+    location ^~ /account {
+        try_files $uri /account.html;
+        add_header Cache-Control "no-store, must-revalidate";
+    }
+
+    # Auth SPA
+    location / {
+        try_files $uri /index.html;
+        add_header Cache-Control "no-store, must-revalidate";
     }
 }

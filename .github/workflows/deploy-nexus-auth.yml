@@ -1,4 +1,4 @@
-name: "🔐 [FRONTEND + BACKEND] Nexus Auth & Account (auth.faizal.uk)"
+name: "🔐 Nexus Auth & Account (Frontend: Rsync · Backend: GHCR)"
 
 on:
   push:
@@ -12,6 +12,7 @@ on:
       - 'apps/account/**'
       - 'packages/nexus-ui/**'
       - 'packages/nexus-auth/**'
+      - 'infra/scripts/deploy-static.sh'
       - '.github/workflows/deploy-nexus-auth.yml'
   workflow_dispatch:
 
@@ -24,14 +25,65 @@ permissions:
   packages: write
 
 jobs:
+  deploy-frontend:
+    name: "⚡ Deploy Auth & Account Frontends (Rsync → All 3 VMs)"
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Build auth & account SPAs
+        run: |
+          npm ci --prefer-offline --no-audit --no-fund
+          npm run build:auth
+          npm run build:account
+          rm -rf .ci-auth-dist
+          mkdir -p .ci-auth-dist
+          cp apps/auth/dist/index.html .ci-auth-dist/index.html
+          cp -r apps/auth/dist/auth-assets .ci-auth-dist/auth-assets
+          cp apps/account/dist/index.html .ci-auth-dist/account.html
+          cp -r apps/account/dist/account-assets .ci-auth-dist/account-assets
+          [ -f apps/auth/public/favicon.svg ] && cp apps/auth/public/favicon.svg .ci-auth-dist/favicon.svg || true
+
+      - name: Push Atomic Static Release to VMs
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_KEY: ${{ secrets.SSH_KEY }}
+          COS_SSH_HOST: ${{ secrets.COS_SSH_HOST }}
+          COS_SSH_USER: ${{ secrets.COS_SSH_USER }}
+          COS_SSH_KEY: ${{ secrets.COS_SSH_KEY }}
+          PRO_SSH_HOST: ${{ secrets.PRO_SSH_HOST }}
+          PRO_SSH_USER: ${{ secrets.PRO_SSH_USER }}
+          PRO_SSH_KEY: ${{ secrets.PRO_SSH_KEY }}
+        run: |
+          SHA="${GITHUB_SHA::10}"
+          deploy_vm() {
+            local label="$1" host="$2" user="$3" key="$4"
+            if [ -z "$host" ] || [ -z "$user" ] || [ -z "$key" ]; then
+              echo "SKIP ${label}: SSH secrets not configured."
+              return 0
+            fi
+            local kf
+            kf="$(mktemp)"
+            printf '%s\n' "$key" > "$kf"
+            chmod 600 "$kf"
+            bash infra/scripts/deploy-static.sh nexus-auth .ci-auth-dist "$SHA" "$user" "$host" "$kf"
+            rm -f "$kf"
+          }
+          deploy_vm "my-mac" "$SSH_HOST" "$SSH_USER" "$SSH_KEY"
+          deploy_vm "cos" "$COS_SSH_HOST" "$COS_SSH_USER" "$COS_SSH_KEY"
+          deploy_vm "pro" "$PRO_SSH_HOST" "$PRO_SSH_USER" "$PRO_SSH_KEY"
+
   build-and-push:
-    name: Build & Push ghcr.io/md-faizal/nexus-auth
+    name: "🦀 Build & Push API-only nexus-auth (GHCR)"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - uses: dtolnay/rust-toolchain@stable
-
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
@@ -63,7 +115,7 @@ jobs:
           cache-to: type=gha,mode=max
 
   nexus-store-rollout:
-    name: 📦 Nexus Store Rollout
+    name: "📦 Nexus Store Rollout (Backend)"
     needs: [build-and-push]
     runs-on: ubuntu-latest
     steps:
@@ -75,18 +127,10 @@ jobs:
             echo "SKIP: NEXUS_CI_PAT not configured."
             exit 0
           fi
-          BODY_FILE="$(mktemp)"
-          trap 'rm -f "$BODY_FILE"' EXIT
           HTTP_CODE=$(curl -sS --max-time 30 --retry 3 --retry-delay 5 --retry-all-errors \
-            -o "$BODY_FILE" -w "%{http_code}" -X POST \
+            -o /tmp/rollout.json -w "%{http_code}" -X POST \
             -H "Authorization: Bearer ${NEXUS_CI_PAT}" \
             -H "Content-Type: application/json" \
             -d "{\"version\":\"1.0.${GITHUB_RUN_NUMBER}\"}" \
             "https://faizal.uk/api/store/apps/nexus-auth/rollout" || echo "000")
-          BODY=$(cat "$BODY_FILE" 2>/dev/null || true)
-          echo "Nexus Store rollout HTTP ${HTTP_CODE}: ${BODY}"
-          case "$HTTP_CODE" in
-            2??) echo "Nexus Store rollout accepted." ;;
-            401|403) echo "WARNING: Nexus Store rejected NEXUS_CI_PAT (HTTP ${HTTP_CODE}). GHCR image build and push succeeded." ;;
-            *) echo "WARNING: Nexus Store rollout did not complete; GHCR image build and push succeeded." ;;
-          esac
+          echo "Nexus Store rollout HTTP ${HTTP_CODE}: $(cat /tmp/rollout.json 2>/dev/null || true)"
