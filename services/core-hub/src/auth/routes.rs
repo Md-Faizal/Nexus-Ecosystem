@@ -79,7 +79,6 @@ fn friendly_product_from_host(host: &str) -> Option<String> {
         "mail.faizal.uk" => Some("Stalwart Mail"),
         "docs.faizal.uk" => Some("Nexus Docs Hub"),
         "mac.faizal.uk" => Some("MacOS Business Suite"),
-        "erp.faizal.uk" => Some("Zentra ERP"),
         "uca.faizal.uk" => Some("Customer Portal"),
         "utkal.faizal.uk" => Some("Utkal Chemical"),
         "cockpit.faizal.uk" => Some("Server Cockpit"),

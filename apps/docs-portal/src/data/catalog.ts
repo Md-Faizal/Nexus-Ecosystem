@@ -139,7 +139,6 @@ export const LIVE_SITES: LiveSite[] = [
   { id: 'mine', name: 'Mine Service', url: 'https://mine.faizal.uk', category: 'ops', auth: 'App', summary: 'Auxiliary service.' },
   { id: 'uca', name: 'Customer Portal', url: 'https://uca.faizal.uk', pingUrl: 'https://uca.faizal.uk/health', category: 'public', auth: 'Public', summary: 'Public ledger portal.' },
   { id: 'utkal', name: 'Utkal Chemical', url: 'https://utkal.faizal.uk', pingUrl: 'https://utkal.faizal.uk/', category: 'public', auth: 'Public', summary: 'Brand & compliance site.' },
-  { id: 'erp', name: 'Zentra ERP', url: 'https://erp.faizal.uk', pingUrl: 'https://erp.faizal.uk/', category: 'core', auth: 'App', summary: 'React ERP dashboard.' },
 ];
 
 export const BETTERSTACK_MONITORS: BetterStackMonitor[] = [
