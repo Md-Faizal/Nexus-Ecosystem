@@ -24,9 +24,15 @@ trap 'rm -f "${TAR_FILE}"' EXIT
 tar -czf "${TAR_FILE}" -C "${LOCAL_DIST}" .
 
 SSH_OPTS=(-o StrictHostKeyChecking=accept-new -o ConnectTimeout=15)
+CLEAN_KEY=""
 if [[ -n "${SSH_KEY}" ]]; then
-  SSH_OPTS+=(-i "${SSH_KEY}")
+  CLEAN_KEY="$(mktemp)"
+  tr -d '\r' < "${SSH_KEY}" > "${CLEAN_KEY}"
+  printf '\n' >> "${CLEAN_KEY}"
+  chmod 600 "${CLEAN_KEY}"
+  SSH_OPTS+=(-i "${CLEAN_KEY}")
 fi
+trap 'rm -f "${TAR_FILE}" "${CLEAN_KEY:-}"' EXIT
 
 echo "==> Uploading ${APP_NAME}@${RELEASE_SHA} to ${SSH_USER}@${SSH_HOST}"
 scp "${SSH_OPTS[@]}" "${TAR_FILE}" "${SSH_USER}@${SSH_HOST}:/tmp/${APP_NAME}-${RELEASE_SHA}.tar.gz"
