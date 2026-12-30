@@ -1,4 +1,4 @@
-name: Nexus Store Fleet Rollout
+name: "[OPS] Nexus Store Fleet Rollout"
 
 # Dispatch a rolling update for ANY Store app/game across all local and remote installed nodes.
 # Other repos (macos-production, threater-app, mc-manager, cs-panel) can also call

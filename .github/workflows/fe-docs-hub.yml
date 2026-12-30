@@ -1,0 +1,73 @@
+name: "[FE] Docs Hub & Nexus Handbook (docs.faizal.uk)"
+
+on:
+  push:
+    branches: [master, main]
+    paths:
+      - 'apps/docs-portal/**'
+      - 'docs/site/**'
+      - 'packages/nexus-ui/**'
+      - 'infra/scripts/deploy-static.sh'
+      - '.github/workflows/fe-docs-hub.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fe-docs-hub
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    name: Build & Deploy Static Release (All 3 VMs)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: package-lock.json
+
+      - name: Build docs-portal + bundle docs/site
+        run: |
+          test -s docs/site/index.html
+          npm --prefix apps/docs-portal install --no-audit --no-fund
+          npm --prefix apps/docs-portal run lint
+          npm --prefix apps/docs-portal run build
+          rm -rf .ci-docs-dist
+          cp -r apps/docs-portal/dist .ci-docs-dist
+          mkdir -p .ci-docs-dist/nexus
+          cp -r docs/site/. .ci-docs-dist/nexus/
+
+      - name: Deploy atomic release to VMs
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_KEY: ${{ secrets.SSH_KEY }}
+          COS_SSH_HOST: ${{ secrets.COS_SSH_HOST }}
+          COS_SSH_USER: ${{ secrets.COS_SSH_USER }}
+          COS_SSH_KEY: ${{ secrets.COS_SSH_KEY }}
+          PRO_SSH_HOST: ${{ secrets.PRO_SSH_HOST }}
+          PRO_SSH_USER: ${{ secrets.PRO_SSH_USER }}
+          PRO_SSH_KEY: ${{ secrets.PRO_SSH_KEY }}
+        run: |
+          SHA="${GITHUB_SHA::10}"
+          deploy_vm() {
+            local label="$1" host="$2" user="$3" key="$4"
+            if [ -z "$host" ] || [ -z "$user" ] || [ -z "$key" ]; then
+              echo "SKIP ${label}: SSH secrets not configured."
+              return 0
+            fi
+            local kf
+            kf="$(mktemp)"
+            printf '%s\n' "$key" > "$kf"
+            chmod 600 "$kf"
+            bash infra/scripts/deploy-static.sh docs .ci-docs-dist "$SHA" "$user" "$host" "$kf"
+            rm -f "$kf"
+          }
+          deploy_vm "my-mac" "$SSH_HOST" "$SSH_USER" "$SSH_KEY"
+          deploy_vm "cos" "$COS_SSH_HOST" "$COS_SSH_USER" "$COS_SSH_KEY"
+          deploy_vm "pro" "$PRO_SSH_HOST" "$PRO_SSH_USER" "$PRO_SSH_KEY"

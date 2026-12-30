@@ -1,0 +1,87 @@
+name: "[BE] Nexus Core Hub API (faizal.uk · admin.faizal.uk)"
+
+on:
+  push:
+    branches: [master, main]
+    paths:
+      - 'services/core-hub/**'
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'Dockerfile'
+      - '.github/workflows/be-nexus-core.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: be-nexus-core
+  cancel-in-progress: false
+
+jobs:
+  build-and-push:
+    name: Test & Push API-only Image (GHCR)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+          shared-key: nexus-core-release
+
+      - name: Run core unit tests
+        run: cargo test -p nexus-protocol -p personal-site-rust -p nexus-mobile-core
+
+      - name: Build personal-site-rust release binary
+        run: |
+          cargo build --release -p personal-site-rust
+          BIN=$(find . -name personal-site-rust -path "*/release/personal-site-rust" | head -n 1)
+          [ -z "$BIN" ] && [ -f target/release/personal-site-rust ] && BIN="target/release/personal-site-rust"
+          cp "$BIN" ./personal-site-rust
+          chmod +x ./personal-site-rust
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: |
+            ghcr.io/md-faizal/nexus-core:latest
+            ghcr.io/md-faizal/nexus-core:2.0.${{ github.run_number }}
+          cache-from: type=gha,scope=nexus-core
+          cache-to: type=gha,mode=max,scope=nexus-core
+
+  rollout:
+    name: Nexus Store Rollout
+    needs: [build-and-push]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Dispatch Store rollout
+        env:
+          NEXUS_CI_PAT: ${{ secrets.NEXUS_CI_PAT }}
+        run: |
+          if [ -z "$NEXUS_CI_PAT" ]; then
+            echo "SKIP: NEXUS_CI_PAT not configured."
+            exit 0
+          fi
+          SHORT_SHA="${GITHUB_SHA::7}"
+          VERSION="2.0.${GITHUB_RUN_NUMBER}-${SHORT_SHA}"
+          HTTP_CODE=$(curl -sS --max-time 30 --retry 3 --retry-delay 5 --retry-all-errors \
+            -o /tmp/rollout.json -w "%{http_code}" -X POST \
+            -H "Authorization: Bearer ${NEXUS_CI_PAT}" \
+            -H "Content-Type: application/json" \
+            -d "{\"version\":\"${VERSION}\"}" \
+            "https://faizal.uk/api/store/apps/personal-site-rust/rollout" || echo "000")
+          echo "Rollout HTTP ${HTTP_CODE}: $(cat /tmp/rollout.json 2>/dev/null || true)"

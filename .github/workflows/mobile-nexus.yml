@@ -1,4 +1,4 @@
-name: Mobile CI (Rust Core + Android)
+name: "[MOBILE] Nexus Mobile CI"
 
 on:
   push:
@@ -8,7 +8,7 @@ on:
     paths:
       - 'apps/mobile/**'
       - 'crates/nexus-protocol/**'
-      - '.github/workflows/mobile-ci.yml'
+      - '.github/workflows/mobile-nexus.yml'
   workflow_dispatch:
 
 jobs:

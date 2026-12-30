@@ -1,4 +1,4 @@
-name: "⚡ Fast Release: Nexus Agent CLI (Windows, Linux & macOS)"
+name: "[CLI] Nexus Agent Release (Win / Linux / macOS)"
 
 on:
   workflow_dispatch:
