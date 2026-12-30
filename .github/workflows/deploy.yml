@@ -430,8 +430,9 @@ jobs:
           for asset in $ASSETS; do
             for attempt in 1 2 3 4 5; do
               CACHE_BUSTER="${GITHUB_SHA}-${attempt}-${RANDOM}"
-              HTTP=$(curl -s -o /dev/null -w "%{http_code}" -m 10 \
-                "https://faizal.uk${asset}?deploy-check=${CACHE_BUSTER}" || echo "000")
+              HTTP=$(curl -s -o /dev/null -w "%{http_code}" --max-time 15 --retry 2 --retry-delay 2 --retry-all-errors \
+                "https://faizal.uk${asset}?deploy-check=${CACHE_BUSTER}" || true)
+              HTTP="${HTTP:-000}"
               if [ "$HTTP" != "200" ]; then
                 echo "❌ Production asset check failed: ${asset} returned HTTP ${HTTP}"
                 exit 1
