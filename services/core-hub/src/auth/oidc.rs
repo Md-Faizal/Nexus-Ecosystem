@@ -402,32 +402,31 @@ pub async fn oauth_authorize(
     })
     .to_string();
 
-    let _ = conn.execute(
-        r#"
-        INSERT INTO auth_codes (id, email, code_hash, code_type, metadata, expires_at)
-        VALUES (?1, ?2, ?3, 'oauth_code', ?4, ?5)
-        "#,
-        params![auth_code, user.email, code_hash, meta, expires_at],
-    );
-
     if let Err(err) = crate::auth::routes::upsert_user_app_grant(&conn, &user.user_id, &app_id, &grant_scopes) {
         warn!("Failed to record OAuth grant for user '{}' -> app '{}': {}", user.user_id, app_id, err);
     }
     drop(conn);
 
-    // Mirror OAuth authorization code to self-hosted sqld so /oauth/token succeeds on any VM.
-    if crate::turso::is_configured() {
-        let _ = crate::turso::execute(
-            "INSERT INTO auth_codes (id, email, code_hash, code_type, metadata, expires_at) VALUES (?1, ?2, ?3, 'oauth_code', ?4, ?5)",
-            vec![
-                crate::turso::arg_text(&auth_code),
-                crate::turso::arg_text(&user.email),
-                crate::turso::arg_text(&code_hash),
-                crate::turso::arg_text(&meta),
-                crate::turso::arg_text(&expires_at),
-            ],
+    // Store OAuth authorization code exclusively in self-hosted sqld (no SQLite fallback).
+    if let Err(e) = crate::auth::codes::insert_code(
+        &auth_code,
+        &user.email,
+        &code_hash,
+        "oauth_code",
+        Some(&meta),
+        &expires_at,
+    )
+    .await
+    {
+        error!("Failed to store OAuth authorization code in sqld: {}", e);
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({
+                "error": "temporarily_unavailable",
+                "error_description": "Authorization code store unavailable"
+            })),
         )
-        .await;
+            .into_response();
     }
 
     let state_param = query.state.map(|s| format!("&state={}", url_encode(&s))).unwrap_or_default();
@@ -481,42 +480,21 @@ pub async fn oauth_token(
             }
         };
 
-        // Check self-hosted sqld first so cross-VM OAuth code exchanges always succeed.
-        let mut code_record: Option<(String, String, String, String)> = None;
-        if crate::turso::is_configured() {
-            if let Ok(res) = crate::turso::execute(
-                "SELECT id, email, metadata, expires_at FROM auth_codes WHERE id = ?1 AND code_type = 'oauth_code' AND used_at IS NULL AND datetime(expires_at) > datetime('now') LIMIT 1",
-                vec![crate::turso::arg_text(code)],
-            )
-            .await
-            {
-                if let Some(row) = crate::turso::rows_of(&res).into_iter().next() {
-                    code_record = Some((
-                        crate::turso::cell_str(&row, 0).unwrap_or_default(),
-                        crate::turso::cell_str(&row, 1).unwrap_or_default(),
-                        crate::turso::cell_str(&row, 2).unwrap_or_default(),
-                        crate::turso::cell_str(&row, 3).unwrap_or_default(),
-                    ));
-                }
-            }
-        }
-
-        let conn = state.db.lock().await;
-
-        if code_record.is_none() {
-            code_record = conn
-                .query_row(
-                    r#"
-                    SELECT id, email, metadata, expires_at
-                    FROM auth_codes
-                    WHERE id = ?1 AND code_type = 'oauth_code' AND used_at IS NULL AND datetime(expires_at) > datetime('now')
-                    LIMIT 1
-                    "#,
-                    params![code],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        // Read OAuth authorization code exclusively from self-hosted sqld (no SQLite fallback).
+        let code_record = match crate::auth::codes::find_pending_oauth_code(code).await {
+            Ok(rec) => rec,
+            Err(e) => {
+                error!("Failed to read OAuth authorization code from sqld: {}", e);
+                return (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    Json(serde_json::json!({
+                        "error": "temporarily_unavailable",
+                        "error_description": "Authorization code store unavailable"
+                    })),
                 )
-                .ok();
-        }
+                    .into_response();
+            }
+        };
 
         let (code_id, user_email, metadata_raw, _) = match code_record {
             Some(rec) => rec,
@@ -558,18 +536,17 @@ pub async fn oauth_token(
             }
         }
 
-        // Mark code as used (local SQLite + sqld)
-        let _ = conn.execute(
-            "UPDATE auth_codes SET used_at = CURRENT_TIMESTAMP WHERE id = ?1",
-            params![code_id],
-        );
-        drop(conn);
-        if crate::turso::is_configured() {
-            let _ = crate::turso::execute(
-                "UPDATE auth_codes SET used_at = CURRENT_TIMESTAMP WHERE id = ?1",
-                vec![crate::turso::arg_text(&code_id)],
+        // Mark code as used in self-hosted sqld (no SQLite fallback).
+        if let Err(e) = crate::auth::codes::mark_used_by_id(&code_id).await {
+            error!("Failed to mark OAuth authorization code used in sqld: {}", e);
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(serde_json::json!({
+                    "error": "temporarily_unavailable",
+                    "error_description": "Authorization code store unavailable"
+                })),
             )
-            .await;
+                .into_response();
         }
 
         // Fetch user record (sqld first, local SQLite fallback)

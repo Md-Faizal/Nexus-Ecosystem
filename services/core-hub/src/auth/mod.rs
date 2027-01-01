@@ -1,3 +1,4 @@
+pub mod codes;
 pub mod crypto;
 pub mod device_flow;
 pub mod email_flows;

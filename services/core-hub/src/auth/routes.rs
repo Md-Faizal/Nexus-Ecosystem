@@ -983,25 +983,29 @@ async fn request_magic_link(
     let code_id = format!("code_{}", uuid::Uuid::new_v4().simple());
     let expires_at = (Utc::now() + chrono::Duration::minutes(15)).to_rfc3339();
 
-    if let Err(e) = conn.execute(
-        r#"
-        INSERT INTO auth_codes (id, email, code_hash, code_type, expires_at)
-        VALUES (?1, ?2, ?3, 'magic_link', ?4)
-        "#,
-        params![code_id, email, token_hash, expires_at],
-    ) {
-        error!("Failed to save magic link: {}", e);
+    drop(conn);
+
+    if let Err(e) = crate::auth::codes::insert_code(
+        &code_id,
+        &email,
+        &token_hash,
+        "magic_link",
+        None,
+        &expires_at,
+    )
+    .await
+    {
+        error!("Failed to save magic link in sqld: {}", e);
         return (
-            StatusCode::INTERNAL_SERVER_ERROR,
+            StatusCode::SERVICE_UNAVAILABLE,
             Json(json!({
                 "success": false,
-                "error": "Unable to create a sign-in link. Please try again."
+                "error": "Unable to create a sign-in link. Verification store unavailable."
             })),
         );
     }
 
     let verify_url = format!("{}/admin/auth/verify?token={}", auth_public_url(), raw_token);
-    drop(conn);
     if let Err(e) = send_magic_link_email(
         &state.config,
         &state.db,
@@ -1012,12 +1016,8 @@ async fn request_magic_link(
     .await
     {
         error!("Failed to send magic link email: {}", e);
-        let cleanup_conn = state.db.lock().await;
-        if let Err(cleanup_error) = cleanup_conn.execute(
-            "DELETE FROM auth_codes WHERE id = ?1 AND code_type = 'magic_link' AND used_at IS NULL",
-            params![code_id],
-        ) {
-            error!("Failed to remove undelivered magic link: {}", cleanup_error);
+        if let Err(cleanup_error) = crate::auth::codes::delete_unused_by_id(&code_id, "magic_link").await {
+            error!("Failed to remove undelivered magic link from sqld: {}", cleanup_error);
         }
         return (
             StatusCode::BAD_GATEWAY,
@@ -1047,31 +1047,27 @@ async fn verify_magic_link(
     Query(query): Query<MagicLinkVerifyQuery>,
 ) -> impl IntoResponse {
     let token_hash = sha256_hash(query.token.trim());
-    let conn = state.db.lock().await;
 
-    let code_check = conn.query_row(
-        r#"
-        SELECT email, expires_at, used_at FROM auth_codes
-        WHERE code_hash = ?1 AND code_type = 'magic_link'
-        LIMIT 1
-        "#,
-        params![token_hash],
-        |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, Option<String>>(2)?,
-            ))
-        },
-    );
+    let code_check = match crate::auth::codes::find_by_hash(&token_hash, "magic_link").await {
+        Ok(res) => res,
+        Err(e) => {
+            error!("Failed to read magic link from sqld: {}", e);
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({ "success": false, "error": "Verification store unavailable" })),
+            )
+                .into_response();
+        }
+    };
 
     let (email, expires_at_str, used_at) = match code_check {
-        Ok(res) => res,
-        Err(_) => {
+        Some(res) => res,
+        None => {
             return (
                 StatusCode::BAD_REQUEST,
                 Json(json!({ "success": false, "error": "Invalid or expired magic link" })),
-            ).into_response();
+            )
+                .into_response();
         }
     };
 
@@ -1091,13 +1087,18 @@ async fn verify_magic_link(
         }
     }
 
-    // Mark as used
-    let _ = conn.execute(
-        "UPDATE auth_codes SET used_at = CURRENT_TIMESTAMP WHERE code_hash = ?1",
-        params![token_hash],
-    );
+    // Mark as used in sqld
+    if let Err(e) = crate::auth::codes::mark_used_by_hash(&token_hash).await {
+        error!("Failed to mark magic link used in sqld: {}", e);
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "success": false, "error": "Verification store unavailable" })),
+        )
+            .into_response();
+    }
 
     // Look up or auto-create user
+    let conn = state.db.lock().await;
     let user = get_or_create_user_by_email(&conn, &email);
     record_auth_event(&conn, &user.id, "sign_in", "success", Some("Magic link"));
     let jwt_secret = state.jwt_signing_secret();
@@ -1113,7 +1114,7 @@ async fn send_otp(
 ) -> impl IntoResponse {
     let product_name = describe_client_product(&headers, None);
     let email = payload.email.trim().to_lowercase();
-    let mut conn = state.db.lock().await;
+    let conn = state.db.lock().await;
     if payload.allow_create == Some(false) {
         let exists: bool = conn
             .query_row("SELECT 1 FROM users WHERE LOWER(email) = ?1", params![email], |_| Ok(true))
@@ -1134,35 +1135,26 @@ async fn send_otp(
     let code_hash = sha256_hash(&otp_code);
     let code_id = format!("otp_{}", uuid::Uuid::new_v4().simple());
     let expires_at = (Utc::now() + chrono::Duration::minutes(10)).to_rfc3339();
+    drop(conn);
 
-    let save_result = (|| -> rusqlite::Result<()> {
-        let transaction = conn.transaction()?;
-        transaction.execute(
-            "DELETE FROM auth_codes WHERE email = ?1 AND code_type = 'otp' AND used_at IS NULL",
-            params![email],
-        )?;
-        transaction.execute(
-            r#"
-            INSERT INTO auth_codes (id, email, code_hash, code_type, expires_at)
-            VALUES (?1, ?2, ?3, 'otp', ?4)
-            "#,
-            params![code_id, email, code_hash, expires_at],
-        )?;
-        transaction.commit()
-    })();
-
-    if let Err(e) = save_result {
-        error!("Failed to save OTP verification code: {}", e);
+    if let Err(e) = crate::auth::codes::replace_pending_otp(
+        &code_id,
+        &email,
+        &code_hash,
+        &expires_at,
+    )
+    .await
+    {
+        error!("Failed to save OTP verification code in sqld: {}", e);
         return (
-            StatusCode::INTERNAL_SERVER_ERROR,
+            StatusCode::SERVICE_UNAVAILABLE,
             Json(json!({
                 "success": false,
-                "error": "Unable to create a verification code. Please try again."
+                "error": "Unable to create a verification code. Verification store unavailable."
             })),
         );
     }
 
-    drop(conn);
     if let Err(e) = send_otp_email(
         &state.config,
         &state.db,
@@ -1173,12 +1165,8 @@ async fn send_otp(
     .await
     {
         error!("Failed to send OTP verification email: {}", e);
-        let cleanup_conn = state.db.lock().await;
-        if let Err(cleanup_error) = cleanup_conn.execute(
-            "DELETE FROM auth_codes WHERE id = ?1 AND code_type = 'otp' AND used_at IS NULL",
-            params![code_id],
-        ) {
-            error!("Failed to remove undelivered OTP verification code: {}", cleanup_error);
+        if let Err(cleanup_error) = crate::auth::codes::delete_unused_by_id(&code_id, "otp").await {
+            error!("Failed to remove undelivered OTP verification code from sqld: {}", cleanup_error);
         }
         return (
             StatusCode::BAD_GATEWAY,
@@ -1204,32 +1192,27 @@ async fn verify_otp(
 ) -> impl IntoResponse {
     let email = payload.email.trim().to_lowercase();
     let code_hash = sha256_hash(payload.code.trim());
-    let conn = state.db.lock().await;
 
-    let otp_row = conn.query_row(
-        r#"
-        SELECT id, expires_at, used_at, attempts FROM auth_codes
-        WHERE email = ?1 AND code_type = 'otp' AND used_at IS NULL
-        ORDER BY created_at DESC LIMIT 1
-        "#,
-        params![email],
-        |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, Option<String>>(2)?,
-                row.get::<_, i64>(3)?,
-            ))
-        },
-    );
-
-    let (code_id, expires_at_str, _, attempts) = match otp_row {
+    let otp_row = match crate::auth::codes::find_latest_pending_otp(&email).await {
         Ok(res) => res,
-        Err(_) => {
+        Err(e) => {
+            error!("Failed to read OTP verification code from sqld: {}", e);
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({ "success": false, "error": "Verification store unavailable" })),
+            )
+                .into_response();
+        }
+    };
+
+    let (code_id, expires_at_str, attempts) = match otp_row {
+        Some(res) => res,
+        None => {
             return (
                 StatusCode::BAD_REQUEST,
                 Json(json!({ "success": false, "error": "No pending verification code found" })),
-            ).into_response();
+            )
+                .into_response();
         }
     };
 
@@ -1249,32 +1232,40 @@ async fn verify_otp(
         }
     }
 
-    // Verify hash match
-    let match_exists: bool = conn
-        .query_row(
-            "SELECT 1 FROM auth_codes WHERE id = ?1 AND code_hash = ?2",
-            params![code_id, code_hash],
-            |_| Ok(true),
-        )
-        .unwrap_or(false);
+    // Verify hash match in sqld
+    let match_exists = match crate::auth::codes::otp_hash_matches(&code_id, &code_hash).await {
+        Ok(m) => m,
+        Err(e) => {
+            error!("Failed to verify OTP hash in sqld: {}", e);
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({ "success": false, "error": "Verification store unavailable" })),
+            )
+                .into_response();
+        }
+    };
 
     if !match_exists {
-        let _ = conn.execute(
-            "UPDATE auth_codes SET attempts = attempts + 1 WHERE id = ?1",
-            params![code_id],
-        );
+        if let Err(e) = crate::auth::codes::increment_attempts(&code_id).await {
+            error!("Failed to increment OTP attempts in sqld: {}", e);
+        }
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "success": false, "error": "Invalid 6-digit code" })),
         ).into_response();
     }
 
-    // Mark as used
-    let _ = conn.execute(
-        "UPDATE auth_codes SET used_at = CURRENT_TIMESTAMP WHERE id = ?1",
-        params![code_id],
-    );
+    // Mark as used in sqld
+    if let Err(e) = crate::auth::codes::mark_used_by_id(&code_id).await {
+        error!("Failed to mark OTP code used in sqld: {}", e);
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "success": false, "error": "Verification store unavailable" })),
+        )
+            .into_response();
+    }
 
+    let conn = state.db.lock().await;
     let user = get_or_create_user_by_email(&conn, &email);
     record_auth_event(&conn, &user.id, "sign_in", "success", Some("Email OTP"));
     let device_id = if let Some(dname) = payload.device_name {
@@ -1315,19 +1306,32 @@ async fn request_password_reset(
         .query_row("SELECT 1 FROM users WHERE LOWER(email) = ?1", params![email], |_| Ok(true))
         .unwrap_or(false);
 
+    drop(conn);
     if user_exists {
         let raw_token = generate_random_token(32);
         let token_hash = sha256_hash(&raw_token);
         let code_id = format!("reset_{}", uuid::Uuid::new_v4().simple());
         let expires_at = (Utc::now() + chrono::Duration::hours(1)).to_rfc3339();
 
-        let _ = conn.execute(
-            r#"
-            INSERT INTO auth_codes (id, email, code_hash, code_type, expires_at)
-            VALUES (?1, ?2, ?3, 'password_reset', ?4)
-            "#,
-            params![code_id, email, token_hash, expires_at],
-        );
+        if let Err(e) = crate::auth::codes::insert_code(
+            &code_id,
+            &email,
+            &token_hash,
+            "password_reset",
+            None,
+            &expires_at,
+        )
+        .await
+        {
+            error!("Failed to save password reset token in sqld: {}", e);
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({
+                    "success": false,
+                    "error": "Verification store unavailable"
+                })),
+            );
+        }
 
         let reset_url = format!("{}/admin/auth/reset?token={}", auth_public_url(), raw_token);
 
@@ -1336,13 +1340,18 @@ async fn request_password_reset(
         let magic_token_hash = sha256_hash(&magic_raw_token);
         let magic_code_id = format!("code_{}", uuid::Uuid::new_v4().simple());
         let magic_expires_at = (Utc::now() + chrono::Duration::minutes(15)).to_rfc3339();
-        let _ = conn.execute(
-            r#"
-            INSERT INTO auth_codes (id, email, code_hash, code_type, expires_at)
-            VALUES (?1, ?2, ?3, 'magic_link', ?4)
-            "#,
-            params![magic_code_id, email, magic_token_hash, magic_expires_at],
-        );
+        if let Err(e) = crate::auth::codes::insert_code(
+            &magic_code_id,
+            &email,
+            &magic_token_hash,
+            "magic_link",
+            None,
+            &magic_expires_at,
+        )
+        .await
+        {
+            error!("Failed to save reset magic link in sqld: {}", e);
+        }
         let magic_login_url = format!("{}/admin/auth/verify?token={}", auth_public_url(), magic_raw_token);
 
         let config = state.config.clone();
@@ -1385,31 +1394,27 @@ async fn confirm_password_reset(
     }
 
     let token_hash = sha256_hash(payload.token.trim());
-    let conn = state.db.lock().await;
 
-    let code_row = conn.query_row(
-        r#"
-        SELECT email, expires_at, used_at FROM auth_codes
-        WHERE code_hash = ?1 AND code_type = 'password_reset'
-        LIMIT 1
-        "#,
-        params![token_hash],
-        |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, Option<String>>(2)?,
-            ))
-        },
-    );
+    let code_row = match crate::auth::codes::find_by_hash(&token_hash, "password_reset").await {
+        Ok(res) => res,
+        Err(e) => {
+            error!("Failed to read password reset token from sqld: {}", e);
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({ "success": false, "error": "Verification store unavailable" })),
+            )
+                .into_response();
+        }
+    };
 
     let (email, expires_at_str, used_at) = match code_row {
-        Ok(res) => res,
-        Err(_) => {
+        Some(res) => res,
+        None => {
             return (
                 StatusCode::BAD_REQUEST,
                 Json(json!({ "success": false, "error": "Invalid or expired reset token" })),
-            ).into_response();
+            )
+                .into_response();
         }
     };
 
@@ -1434,14 +1439,20 @@ async fn confirm_password_reset(
         Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "success": false, "error": e }))).into_response(),
     };
 
+    if let Err(e) = crate::auth::codes::mark_used_by_hash(&token_hash).await {
+        error!("Failed to mark password reset token used in sqld: {}", e);
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "success": false, "error": "Verification store unavailable" })),
+        )
+            .into_response();
+    }
+    let conn = state.db.lock().await;
     let _ = conn.execute(
         "UPDATE users SET password_hash = ?1, token_version = token_version + 1 WHERE LOWER(email) = ?2",
         params![new_hash, email],
     );
-    let _ = conn.execute(
-        "UPDATE auth_codes SET used_at = CURRENT_TIMESTAMP WHERE code_hash = ?1",
-        params![token_hash],
-    );
+    drop(conn);
     if crate::turso::is_configured() {
         let _ = crate::turso::execute(
             "UPDATE users SET password_hash = ?1, token_version = token_version + 1 WHERE LOWER(email) = ?2",
@@ -1807,7 +1818,7 @@ async fn update_pin(
     auth: AuthenticatedUser,
     Json(payload): Json<PinUpdateRequest>,
 ) -> impl IntoResponse {
-    let conn = state.db.lock().await;
+    let mut conn = state.db.lock().await;
     let user_row = conn.query_row(
         "SELECT email, password_hash, security_answer_hash FROM users WHERE id = ?1",
         params![auth.user_id],
@@ -1853,23 +1864,40 @@ async fn update_pin(
     if !verified {
         if let Some(code) = payload.otp_code.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             let code_hash = sha256_hash(code);
-            let otp_row = conn.query_row(
-                "SELECT id, expires_at FROM auth_codes WHERE LOWER(email) = ?1 AND code_type = 'otp' AND used_at IS NULL AND code_hash = ?2 ORDER BY created_at DESC LIMIT 1",
-                params![email.to_lowercase(), code_hash],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-            );
-            if let Ok((code_id, expires_at_str)) = otp_row {
-                let not_expired = chrono::DateTime::parse_from_rfc3339(&expires_at_str)
-                    .map(|exp| exp >= Utc::now())
-                    .unwrap_or(true);
-                if not_expired {
-                    let _ = conn.execute(
-                        "UPDATE auth_codes SET used_at = CURRENT_TIMESTAMP WHERE id = ?1",
-                        params![code_id],
+            let email_lower = email.to_lowercase();
+            drop(conn);
+            match crate::auth::codes::find_pending_otp_by_hash(&email_lower, &code_hash).await {
+                Ok(Some((code_id, expires_at_str))) => {
+                    let not_expired = chrono::DateTime::parse_from_rfc3339(&expires_at_str)
+                        .map(|exp| exp >= Utc::now())
+                        .unwrap_or(true);
+                    if not_expired {
+                        if let Err(e) = crate::auth::codes::mark_used_by_id(&code_id).await {
+                            error!("Failed to mark re-auth OTP used in sqld: {}", e);
+                            return (
+                                StatusCode::SERVICE_UNAVAILABLE,
+                                Json(json!({
+                                    "success": false,
+                                    "error": "Verification store unavailable"
+                                })),
+                            );
+                        }
+                        verified = true;
+                    }
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    error!("Failed to verify re-auth OTP in sqld: {}", e);
+                    return (
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        Json(json!({
+                            "success": false,
+                            "error": "Verification store unavailable"
+                        })),
                     );
-                    verified = true;
                 }
             }
+            conn = state.db.lock().await;
         }
     }
 
