@@ -168,11 +168,11 @@ pub async fn send_otp_email(
     code: &str,
     product_name: &str,
 ) -> Result<(), String> {
-    let subject = format!("{} sign-in code: {}", product_name, code);
+    let subject = format!("{} verification code: {}", product_name, code);
     let html = render_otp_email(code, product_name);
     let text = format!(
-      "Your sign-in code for {} is {}. It expires in 10 minutes. If you did not request it, ignore this message.",
-      product_name, code
+        "Your {} verification code is: {}\n\n{}\n\nThis one-time code expires in 10 minutes. If you did not request it, ignore this message.\n\n@faizal.uk #{}",
+        product_name, code, code, code
     );
     mailer::send_auth_email_with_text(config, db, recipient, &subject, html, text, "auth_otp").await
 }

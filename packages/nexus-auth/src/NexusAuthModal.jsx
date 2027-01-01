@@ -216,15 +216,31 @@ export default function NexusAuthModal({
     }
   };
 
+  const applyOtpPaste = (rawText) => {
+    const digits = (rawText || '').replace(/\D/g, '').slice(0, 6).split('');
+    if (!digits.length) return;
+    const next = ['', '', '', '', '', ''];
+    digits.forEach((d, i) => {
+      if (i < 6) next[i] = d;
+    });
+    setOtpDigits(next);
+    const focusIdx = Math.min(digits.length, 5);
+    otpRefs[focusIdx].current?.focus();
+    if (digits.length === 6) verifyOtpCode(next.join(''));
+  };
+
+  const handleOtpPaste = (e) => {
+    const pasted = e.clipboardData?.getData('text') || '';
+    if (!pasted) return;
+    e.preventDefault();
+    applyOtpPaste(pasted);
+  };
+
   const handleOtpChange = (index, val) => {
     const clean = val.replace(/\D/g, '');
-    if (val.length > 1) {
-      // Paste handling
-      const pasteDigits = val.replace(/\D/g, '').slice(0, 6).split('');
-      const next = [...otpDigits];
-      pasteDigits.forEach((d, i) => { if (i < 6) next[i] = d; });
-      setOtpDigits(next);
-      if (pasteDigits.length === 6) verifyOtpCode(next.join(''));
+    if (clean.length > 1) {
+      // Paste / autofill handling (e.g. one-time-code SMS/email autofill)
+      applyOtpPaste(clean);
       return;
     }
 
@@ -566,8 +582,13 @@ export default function NexusAuthModal({
                         ref={otpRefs[i]}
                         type="text"
                         inputMode="numeric"
-                        maxLength={1}
+                        pattern="[0-9]*"
+                        autoComplete={i === 0 ? 'one-time-code' : 'off'}
+                        name={i === 0 ? 'otp' : undefined}
+                        aria-label={`Verification code digit ${i + 1}`}
+                        maxLength={i === 0 ? 6 : 1}
                         value={digit}
+                        onPaste={handleOtpPaste}
                         onChange={(e) => handleOtpChange(i, e.target.value)}
                         onKeyDown={(e) => handleOtpKeyDown(i, e)}
                         className="w-11 h-12 text-center text-xl font-bold bg-neutral-900 border border-white/15 rounded-xl text-[#89ff00] focus:border-[#89ff00] focus:outline-none transition-all"
