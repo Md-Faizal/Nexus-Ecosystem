@@ -11,6 +11,7 @@ members = [
     "services/core-hub",
     "services/nexus-auth",
     "services/watchdog",
+    "tools/node-db-sync",
 ]
 
 [profile.release]
