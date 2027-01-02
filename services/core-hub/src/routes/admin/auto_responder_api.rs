@@ -32,7 +32,7 @@ fn default_config() -> AutoResponderConfig {
         cta_primary_url: "".into(),
         cta_secondary_text: "".into(),
         cta_secondary_url: "".into(),
-        footer_note: "Automated acknowledgment".into(),
+        footer_note: "Made with love & curiosity 🤍".into(),
     }
 }
 
