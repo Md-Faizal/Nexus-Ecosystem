@@ -386,7 +386,7 @@ export function MailPage({ onNotify }) {
                 {previewHtml ? (
                   <iframe
                     title="Auto-reply preview"
-                    sandbox=""
+                    sandbox="allow-popups allow-popups-to-escape-sandbox"
                     srcDoc={previewHtml}
                     className="w-full h-[460px] bg-white"
                   />
