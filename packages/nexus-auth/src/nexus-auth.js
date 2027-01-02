@@ -99,9 +99,10 @@ export class NexusAuthClient {
   }
 
   async request(path, options = {}) {
+    const { responseType = 'json', ...fetchOptions } = options;
     const headers = {
       'Content-Type': 'application/json',
-      ...(options.headers || {})
+      ...(fetchOptions.headers || {})
     };
 
     if (this.token) {
@@ -110,7 +111,7 @@ export class NexusAuthClient {
 
     const res = await fetch(`${this.baseUrl}${path}`, {
       credentials: 'include',
-      ...options,
+      ...fetchOptions,
       headers
     });
 
@@ -121,27 +122,27 @@ export class NexusAuthClient {
       delete retryHeaders['Authorization'];
       const retryRes = await fetch(`${this.baseUrl}${path}`, {
         credentials: 'include',
-        ...options,
+        ...fetchOptions,
         headers: retryHeaders
       });
-      const retryData = await retryRes.json().catch(() => ({}));
       if (!retryRes.ok) {
+        const retryData = await retryRes.json().catch(() => ({}));
         const err = new Error(retryData.error || `HTTP ${retryRes.status}`);
         err.status = retryRes.status;
         err.account_exists = retryData.account_exists;
         throw err;
       }
-      return retryData;
+      return responseType === 'text' ? retryRes.text() : retryRes.json().catch(() => ({}));
     }
 
-    const data = await res.json().catch(() => ({}));
     if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
       const err = new Error(data.error || `HTTP ${res.status}`);
       err.status = res.status;
       err.account_exists = data.account_exists;
       throw err;
     }
-    return data;
+    return responseType === 'text' ? res.text() : res.json().catch(() => ({}));
   }
 
   // ── Password Authentication ────────────────────────────────────────────────

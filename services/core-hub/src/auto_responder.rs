@@ -103,9 +103,33 @@ async fn check_inbox_and_reply(
     .with_custom_certificate_verifier(Arc::new(DangerSkipCertVerifier))
     .with_no_client_auth();
 
+    let imap_host = std::env::var("AUTO_RESPONDER_IMAP_HOST")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| std::env::var("AUTO_RESPONDER_HOST").ok().filter(|s| !s.trim().is_empty()))
+        .unwrap_or_else(|| "mail.faizal.uk".to_string());
+    let imap_port: u16 = std::env::var("AUTO_RESPONDER_IMAP_PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(993);
+    let imap_user = std::env::var("AUTO_RESPONDER_USER")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| std::env::var("SMTP_USER").ok().filter(|s| !s.trim().is_empty()))
+        .ok_or("AUTO_RESPONDER_USER is not configured")?;
+    let imap_pass = std::env::var("AUTO_RESPONDER_PASS")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| std::env::var("SMTP_PASS").ok().filter(|s| !s.trim().is_empty()))
+        .ok_or("AUTO_RESPONDER_PASS is not configured")?;
+    let tls_server_name = std::env::var("AUTO_RESPONDER_TLS_SNI")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| imap_host.clone());
+
     let connector = TlsConnector::from(Arc::new(client_config));
-    let stream = TcpStream::connect(("127.0.0.1", 993)).await?;
-    let domain = ServerName::try_from("mail.faizal.uk".to_string())
+    let stream = TcpStream::connect((imap_host.as_str(), imap_port)).await?;
+    let domain = ServerName::try_from(tls_server_name)
         .map_err(|e| format!("Invalid DNS name: {}", e))?;
     let tls_stream = connector.connect(domain, stream).await?;
 
@@ -119,10 +143,10 @@ async fn check_inbox_and_reply(
         return Err(format!("Unexpected IMAP greeting: {}", line).into());
     }
 
-    // 2. Authenticate
-    writer
-        .write_all(b"A01 LOGIN me@faizal.uk FaizalMail2026!\r\n")
-        .await?;
+    // 2. Authenticate (quoted IMAP strings safely handle special characters)
+    let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
+    let login_cmd = format!("A01 LOGIN \"{}\" \"{}\"\r\n", esc(&imap_user), esc(&imap_pass));
+    writer.write_all(login_cmd.as_bytes()).await?;
     writer.flush().await?;
 
     let mut logged_in = false;

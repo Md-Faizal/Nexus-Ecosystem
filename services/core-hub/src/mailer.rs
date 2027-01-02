@@ -563,21 +563,40 @@ pub async fn send_auto_reply(
     html_body: &str,
     text_body: &str,
 ) -> Result<(), String> {
-    let host = "127.0.0.1";
-    let port = 465;
-    let user = "me@faizal.uk";
-    let pass = "FaizalMail2026!";
+    let host = std::env::var("AUTO_RESPONDER_SMTP_HOST")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| std::env::var("AUTO_RESPONDER_HOST").ok().filter(|s| !s.trim().is_empty()))
+        .unwrap_or_else(|| "mail.faizal.uk".to_string());
+    let port: u16 = std::env::var("AUTO_RESPONDER_SMTP_PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(465);
+    let user = std::env::var("AUTO_RESPONDER_USER")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| std::env::var("SMTP_USER").ok().filter(|s| !s.trim().is_empty()))
+        .ok_or_else(|| "AUTO_RESPONDER_USER is not configured".to_string())?;
+    let pass = std::env::var("AUTO_RESPONDER_PASS")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| std::env::var("SMTP_PASS").ok().filter(|s| !s.trim().is_empty()))
+        .ok_or_else(|| "AUTO_RESPONDER_PASS is not configured".to_string())?;
+    let tls_sni = std::env::var("AUTO_RESPONDER_TLS_SNI")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| host.clone());
 
-    let tls = TlsParameters::builder("mail.faizal.uk".to_string())
+    let tls = TlsParameters::builder(tls_sni)
         .dangerous_accept_invalid_certs(true)
         .dangerous_accept_invalid_hostnames(true)
         .build()
         .map_err(|e| e.to_string())?;
 
-    let transport = AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(host)
+    let transport = AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&host)
         .port(port)
         .tls(Tls::Wrapper(tls))
-        .credentials(Credentials::new(user.to_string(), pass.to_string()))
+        .credentials(Credentials::new(user, pass))
         .build();
 
     let from_name_clean = if from_name.trim().is_empty() {

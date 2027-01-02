@@ -9,6 +9,7 @@ import {
   HardDrive,
   Lock,
   LogOut,
+  Mail,
   Monitor,
   Moon,
   Package,
@@ -28,6 +29,7 @@ import { OverviewPage } from './pages/OverviewPage';
 import { ClusterPage } from './pages/ClusterPage';
 import { StorePage } from './pages/StorePage';
 import { ServicesPage } from './pages/ServicesPage';
+import { MailPage } from './pages/MailPage';
 import { SecurityPage } from './pages/SecurityPage';
 import { SettingsPage } from './pages/SettingsPage';
 import ReportPreviewModal from './components/ReportPreviewModal';
@@ -38,6 +40,7 @@ const TABS = [
   { id: 'cluster', label: 'Cluster', icon: Server },
   { id: 'store', label: 'Store', icon: Package },
   { id: 'services', label: 'Services', icon: HardDrive },
+  { id: 'mail', label: 'Mail', icon: Mail },
   { id: 'security', label: 'Security', icon: ShieldAlert },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
@@ -716,6 +719,11 @@ export default function AdminApp({ user, onLogout }) {
                 'Mail spool drain triggered.'
               )
             }
+          />
+        )}
+        {tab === 'mail' && (
+          <MailPage
+            onNotify={(type, text) => setNotice({ type, text })}
           />
         )}
         {tab === 'security' && (
