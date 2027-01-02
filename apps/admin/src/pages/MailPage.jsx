@@ -1389,10 +1389,10 @@ export function MailPage({ onNotify }) {
 
           {/* Add / View / Edit Contact Drawer Modal */}
           {editingContact && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+            <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/75 backdrop-blur-sm pt-20 pb-24 px-4 overflow-y-auto">
               <form
                 onSubmit={handleSaveContact}
-                className="squircle-surface w-full max-w-md p-5 space-y-4 border border-white/15"
+                className="squircle-surface w-full max-w-md max-h-[calc(100vh-11rem)] overflow-y-auto p-5 space-y-4 border border-white/15 my-auto"
               >
                 <div className="flex items-center justify-between">
                   <h4 className="text-sm font-semibold text-white">
