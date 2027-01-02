@@ -293,7 +293,7 @@ pub fn render_branded_email(opts: BrandedEmailOptions<'_>) -> String {
           </tr>
           <tr>
             <td style="width:100%; padding: 0;" align="center">
-              <img src="https://faizal.uk/images/mail/pixelated-bar-bottom.png?v=2" style="display: block; height: auto; border: 0; width: 100%;" width="600" alt="">
+              <img src="https://faizal.uk/images/mail/pixelated-bar-bottom.png?v=3" style="display: block; height: auto; border: 0; width: 100%;" width="600" alt="">
             </td>
           </tr>
         </table>
