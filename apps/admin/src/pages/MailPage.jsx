@@ -200,12 +200,20 @@ export function MailPage({ onNotify }) {
     return undefined;
   }, [sub, contactQuery, contactFilter, loadContacts]);
 
-  const loadComposePreview = useCallback(async (draft) => {
+  const loadComposePreview = useCallback(async (draft, draftAttachments) => {
     setComposePreviewLoading(true);
     try {
+      const inlineAtts = (draftAttachments || [])
+        .filter((a) => a.content_id)
+        .map(({ filename, content_type, content_base64, content_id }) => ({
+          filename,
+          content_type,
+          content_base64,
+          content_id,
+        }));
       const res = await nexusAuth.request('/api/admin/mail/preview', {
         method: 'POST',
-        body: JSON.stringify(draft),
+        body: JSON.stringify({ ...draft, attachments: inlineAtts }),
       });
       if (res?.html) setComposePreviewHtml(res.html);
     } catch {
@@ -217,9 +225,9 @@ export function MailPage({ onNotify }) {
 
   useEffect(() => {
     if (sub !== 'compose') return undefined;
-    const t = setTimeout(() => loadComposePreview(compose), 350);
+    const t = setTimeout(() => loadComposePreview(compose, attachments), 350);
     return () => clearTimeout(t);
-  }, [sub, compose, loadComposePreview]);
+  }, [sub, compose, attachments, loadComposePreview]);
 
   const formatBytes = (bytes) => {
     if (!bytes) return '0 B';
@@ -310,6 +318,64 @@ export function MailPage({ onNotify }) {
     if (added.length) setAttachments((prev) => [...prev, ...added]);
   };
 
+  const handleComposePaste = async (e) => {
+    const items = Array.from(e.clipboardData?.items || []);
+    const imageFiles = items
+      .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+      .map((item) => item.getAsFile())
+      .filter(Boolean);
+    if (!imageFiles.length) return;
+
+    e.preventDefault();
+    const el = composeTextareaRef.current;
+    const start = el?.selectionStart ?? compose.body.length;
+    const end = el?.selectionEnd ?? compose.body.length;
+
+    let runningBytes = attachments.reduce((sum, a) => sum + (a.size || 0), 0);
+    const added = [];
+    const snippets = [];
+
+    for (const file of imageFiles) {
+      if (attachments.length + added.length >= 10) {
+        onNotify?.('error', 'Maximum 10 attachments per email.');
+        break;
+      }
+      if (runningBytes + file.size > 10 * 1024 * 1024) {
+        onNotify?.('error', 'Pasted image exceeds the 10 MB total attachment limit.');
+        continue;
+      }
+      const ext = (file.type.split('/')[1] || 'png').replace('jpeg', 'jpg').replace(/[^a-z0-9]/gi, '');
+      const cid = `img_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const filename = file.name && file.name !== 'image.png' ? file.name : `pasted-${cid}.${ext}`;
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Failed to read pasted image'));
+        reader.readAsDataURL(file);
+      });
+      runningBytes += file.size;
+      added.push({
+        id: cid,
+        content_id: cid,
+        filename,
+        content_type: file.type || 'image/png',
+        size: file.size,
+        content_base64: dataUrl,
+      });
+      snippets.push(`\n![${filename}](cid:${cid})\n`);
+    }
+
+    if (added.length) {
+      setAttachments((prev) => [...prev, ...added]);
+      const inserted = snippets.join('');
+      setCompose((p) => ({
+        ...p,
+        body: p.body.slice(0, start) + inserted + p.body.slice(end),
+      }));
+      onNotify?.('success', `Inserted ${added.length} pasted image(s).`);
+    }
+  };
+
   const handleSendCompose = async (e) => {
     e.preventDefault();
     if (!compose.to.trim() || !compose.subject.trim() || !compose.body.trim()) return;
@@ -319,10 +385,11 @@ export function MailPage({ onNotify }) {
         method: 'POST',
         body: JSON.stringify({
           ...compose,
-          attachments: attachments.map(({ filename, content_type, content_base64 }) => ({
+          attachments: attachments.map(({ filename, content_type, content_base64, content_id }) => ({
             filename,
             content_type,
             content_base64,
+            ...(content_id ? { content_id } : {}),
           })),
         }),
       });
@@ -723,10 +790,11 @@ export function MailPage({ onNotify }) {
                 ref={composeTextareaRef}
                 rows={10}
                 required
+                onPaste={handleComposePaste}
                 className={`${inputClass} leading-relaxed`}
                 value={compose.body}
                 onChange={(e) => setCompose((p) => ({ ...p, body: e.target.value }))}
-                placeholder="Write your message — select text and click Bold, Italic, Link, etc. above…"
+                placeholder="Write your message — select text for formatting, or paste screenshots/images directly…"
               />
 
               {attachments.length > 0 && (
@@ -736,12 +804,31 @@ export function MailPage({ onNotify }) {
                       key={att.id}
                       className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.06] border border-white/15 text-[11px] text-slate-200"
                     >
-                      <Paperclip className="w-3 h-3 text-[#89ff00]" />
+                      {att.content_id ? (
+                        <img
+                          src={att.content_base64}
+                          alt={att.filename}
+                          className="w-4 h-4 rounded object-cover"
+                        />
+                      ) : (
+                        <Paperclip className="w-3 h-3 text-[#89ff00]" />
+                      )}
                       <span className="max-w-[160px] truncate">{att.filename}</span>
                       <span className="text-slate-400">({formatBytes(att.size)})</span>
                       <button
                         type="button"
-                        onClick={() => setAttachments((prev) => prev.filter((x) => x.id !== att.id))}
+                        onClick={() => {
+                          setAttachments((prev) => prev.filter((x) => x.id !== att.id));
+                          if (att.content_id) {
+                            setCompose((p) => ({
+                              ...p,
+                              body: p.body.replace(
+                                new RegExp(`\\n?!\\[[^\\]]*\\]\\(cid:${att.content_id}\\)\\n?`, 'g'),
+                                '\n'
+                              ),
+                            }));
+                          }
+                        }}
                         aria-label={`Remove ${att.filename}`}
                         className="p-0.5 rounded-full hover:bg-white/15 text-slate-400 hover:text-white cursor-pointer"
                       >
@@ -814,7 +901,7 @@ export function MailPage({ onNotify }) {
               </div>
               <button
                 type="button"
-                onClick={() => loadComposePreview(compose)}
+                onClick={() => loadComposePreview(compose, attachments)}
                 disabled={composePreviewLoading}
                 className="liquid-glass-pill inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] text-slate-200 cursor-pointer"
               >

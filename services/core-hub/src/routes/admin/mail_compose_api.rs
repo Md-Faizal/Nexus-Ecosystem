@@ -92,6 +92,35 @@ fn render_inline(input: &str) -> String {
     // Escape HTML first so user input can never inject raw scripts/tags.
     let mut s = escape_html(input);
 
+    // Inline images: ![alt](cid:... | https://... | http://...)
+    let mut img_out = String::new();
+    let mut img_rest = s.as_str();
+    while let Some(open) = img_rest.find("![") {
+        img_out.push_str(&img_rest[..open]);
+        let after_open = &img_rest[open + 2..];
+        if let Some(mid) = after_open.find("](") {
+            let alt = &after_open[..mid];
+            let after_mid = &after_open[mid + 2..];
+            if let Some(close) = after_mid.find(')') {
+                let url = after_mid[..close].trim();
+                let safe_img = url.starts_with("cid:")
+                    || url.starts_with("https://")
+                    || url.starts_with("http://");
+                if safe_img {
+                    img_out.push_str(&format!(
+                        "<img src=\"{url}\" alt=\"{alt}\" style=\"display: block; max-width: 100%; height: auto; border: 0; border-radius: 8px; margin: 12px 0;\" />"
+                    ));
+                    img_rest = &after_mid[close + 1..];
+                    continue;
+                }
+            }
+        }
+        img_out.push_str("![");
+        img_rest = after_open;
+    }
+    img_out.push_str(img_rest);
+    s = img_out;
+
     // Inline links: [label](https://...)
     let mut out = String::new();
     let mut rest = s.as_str();
@@ -285,6 +314,7 @@ pub struct ComposeAttachment {
     pub filename: String,
     pub content_type: Option<String>,
     pub content_base64: String,
+    pub content_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -321,7 +351,21 @@ pub async fn preview_composed_email(
         .filter(|s| !s.is_empty())
         .unwrap_or("Message from Mohammad Faizal");
     let raw_body = payload.body.as_deref().unwrap_or("");
-    let body_html = markdown_to_email_html(raw_body);
+    let mut body_html = markdown_to_email_html(raw_body);
+    // In live preview, swap cid:<id> references with inline data URLs so pasted images display immediately.
+    if let Some(ref atts) = payload.attachments {
+        for att in atts {
+            if let Some(ref cid) = att.content_id.as_deref().filter(|s| !s.trim().is_empty()) {
+                let data_url = if att.content_base64.starts_with("data:") {
+                    att.content_base64.clone()
+                } else {
+                    let ct = att.content_type.as_deref().unwrap_or("image/png");
+                    format!("data:{ct};base64,{}", att.content_base64.trim())
+                };
+                body_html = body_html.replace(&format!("cid:{cid}"), &data_url);
+            }
+        }
+    }
     let badge = if payload.show_badge.unwrap_or(false) {
         payload.badge_text.as_deref()
     } else {
@@ -480,6 +524,10 @@ pub async fn send_composed_email(
                 .content_type
                 .unwrap_or_else(|| "application/octet-stream".into()),
             data,
+            content_id: att
+                .content_id
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
         });
     }
 

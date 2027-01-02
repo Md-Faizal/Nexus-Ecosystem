@@ -676,6 +676,8 @@ pub struct EmailAttachment {
     pub filename: String,
     pub content_type: String,
     pub data: Vec<u8>,
+    /// When set, sent as an inline CID resource (`<img src="cid:...">`).
+    pub content_id: Option<String>,
 }
 
 /// Sends a manually composed email via Stalwart SMTPS (with optional attachments
@@ -753,15 +755,34 @@ pub async fn send_custom_email(
             .header(lettre::message::header::References::from(msg_id.to_string()));
     }
 
-    let alt = MultiPart::alternative()
-        .singlepart(SinglePart::plain(text_body.to_string()))
-        .singlepart(SinglePart::html(html_body.to_string()));
+    let (inline_atts, regular_atts): (Vec<&EmailAttachment>, Vec<&EmailAttachment>) =
+        attachments.iter().partition(|a| a.content_id.is_some());
 
-    let email = if attachments.is_empty() {
+    let html_part: SinglePart = SinglePart::html(html_body.to_string());
+    let alt = if inline_atts.is_empty() {
+        MultiPart::alternative()
+            .singlepart(SinglePart::plain(text_body.to_string()))
+            .singlepart(html_part)
+    } else {
+        let mut related = MultiPart::related().singlepart(html_part);
+        for att in inline_atts {
+            let ct = ContentType::parse(&att.content_type)
+                .unwrap_or_else(|_| ContentType::parse("application/octet-stream").expect("valid ct"));
+            let cid = att.content_id.clone().unwrap_or_else(|| att.filename.clone());
+            related = related.singlepart(
+                lettre::message::Attachment::new_inline(cid).body(att.data.clone(), ct),
+            );
+        }
+        MultiPart::alternative()
+            .singlepart(SinglePart::plain(text_body.to_string()))
+            .multipart(related)
+    };
+
+    let email = if regular_atts.is_empty() {
         builder.multipart(alt).map_err(|e| e.to_string())?
     } else {
         let mut mixed = MultiPart::mixed().multipart(alt);
-        for att in attachments {
+        for att in regular_atts {
             let ct = ContentType::parse(&att.content_type)
                 .unwrap_or_else(|_| ContentType::parse("application/octet-stream").expect("valid ct"));
             mixed = mixed.singlepart(
