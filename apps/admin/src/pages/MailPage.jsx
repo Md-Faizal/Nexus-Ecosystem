@@ -120,8 +120,9 @@ export function MailPage({ onNotify }) {
   const [composePreviewHtml, setComposePreviewHtml] = useState('');
   const [composePreviewLoading, setComposePreviewLoading] = useState(false);
   const [sendingCompose, setSendingCompose] = useState(false);
-  const [attachments, setAttachments] = useState([]);
-  const composeTextareaRef = useRef(null);
+  const [attachments, setAttachments] = useState([]); // Regular file attachments only (via Attach button)
+  const inlineImagesRef = useRef(new Map()); // cid -> { cid, filename, content_type, size, content_base64 }
+  const composeEditorRef = useRef(null);
   const fileInputRef = useRef(null);
 
   const hydratedRef = useRef(false);
@@ -200,7 +201,17 @@ export function MailPage({ onNotify }) {
     return undefined;
   }, [sub, contactQuery, contactFilter, loadContacts]);
 
-  const loadComposePreview = useCallback(async (draft, draftAttachments) => {
+  const getActiveInlineCids = useCallback((markdown) => {
+    const cids = new Set();
+    const re = /!\[[^\]]*\]\(cid:([a-zA-Z0-9_-]+)\)/g;
+    let m;
+    while ((m = re.exec(markdown || '')) !== null) {
+      cids.add(m[1]);
+    }
+    return Array.from(cids);
+  }, []);
+
+  const loadComposePreview = useCallback(async (draft) => {
     setComposePreviewLoading(true);
     try {
       // Send only text fields to /preview; substitute cid:<id> locally for instant zero-upload preview.
@@ -210,9 +221,10 @@ export function MailPage({ onNotify }) {
       });
       if (res?.html) {
         let rendered = res.html;
-        for (const att of draftAttachments || []) {
-          if (att.content_id && att.content_base64) {
-            rendered = rendered.replaceAll(`cid:${att.content_id}`, att.content_base64);
+        for (const cid of getActiveInlineCids(draft.body)) {
+          const img = inlineImagesRef.current.get(cid);
+          if (img?.content_base64) {
+            rendered = rendered.replaceAll(`cid:${cid}`, img.content_base64);
           }
         }
         setComposePreviewHtml(rendered);
@@ -222,13 +234,64 @@ export function MailPage({ onNotify }) {
     } finally {
       setComposePreviewLoading(false);
     }
-  }, []);
+  }, [getActiveInlineCids]);
 
   useEffect(() => {
     if (sub !== 'compose') return undefined;
-    const t = setTimeout(() => loadComposePreview(compose, attachments), 350);
+    const t = setTimeout(() => loadComposePreview(compose), 350);
     return () => clearTimeout(t);
-  }, [sub, compose, attachments, loadComposePreview]);
+  }, [sub, compose, loadComposePreview]);
+
+  // Seed editor DOM once when switching into Compose tab
+  useEffect(() => {
+    if (sub === 'compose' && composeEditorRef.current && composeEditorRef.current.innerHTML === '') {
+      composeEditorRef.current.innerHTML = '<p>Hi there,</p><p><br></p>';
+    }
+  }, [sub]);
+
+  const serializeEditorNode = (node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      return node.nodeValue || '';
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return '';
+    const tag = node.tagName.toLowerCase();
+    if (tag === 'img') {
+      const cid = node.getAttribute('data-cid');
+      const alt = (node.getAttribute('alt') || 'image').replace(/[\[\]]/g, '');
+      if (cid) return `\n![${alt}](cid:${cid})\n`;
+      const src = node.getAttribute('src') || '';
+      if (src.startsWith('https://') || src.startsWith('http://')) {
+        return `\n![${alt}](${src})\n`;
+      }
+      return '';
+    }
+    if (tag === 'br') return '\n';
+    const inner = Array.from(node.childNodes).map(serializeEditorNode).join('');
+    if (tag === 'strong' || tag === 'b') return inner ? `**${inner}**` : '';
+    if (tag === 'em' || tag === 'i') return inner ? `*${inner}*` : '';
+    if (tag === 'code') return inner ? `\`${inner}\`` : '';
+    if (tag === 'a') {
+      const href = node.getAttribute('href') || '';
+      return href && inner ? `[${inner}](${href})` : inner;
+    }
+    if (tag === 'h1') return `# ${inner.trim()}\n\n`;
+    if (tag === 'h2' || tag === 'h3') return `## ${inner.trim()}\n\n`;
+    if (tag === 'blockquote') {
+      return inner.trim().split('\n').map((l) => `> ${l}`).join('\n') + '\n\n';
+    }
+    if (tag === 'li') return `- ${inner.trim()}\n`;
+    if (tag === 'ul' || tag === 'ol') return `${inner}\n`;
+    if (tag === 'p' || tag === 'div') return `${inner}\n\n`;
+    return inner;
+  };
+
+  const syncEditorBody = useCallback(() => {
+    const el = composeEditorRef.current;
+    if (!el) return;
+    const raw = Array.from(el.childNodes).map(serializeEditorNode).join('');
+    const cleaned = raw.replace(/\n{3,}/g, '\n\n').trim();
+    setCompose((p) => ({ ...p, body: cleaned }));
+  }, []);
 
   const formatBytes = (bytes) => {
     if (!bytes) return '0 B';
@@ -238,48 +301,33 @@ export function MailPage({ onNotify }) {
   };
 
   const applyFormat = (kind) => {
-    const el = composeTextareaRef.current;
+    const el = composeEditorRef.current;
     if (!el) return;
-    const start = el.selectionStart ?? compose.body.length;
-    const end = el.selectionEnd ?? compose.body.length;
-    const selected = compose.body.slice(start, end);
-    let replacement = selected;
-    let cursorOffset = 0;
-
+    el.focus();
     if (kind === 'bold') {
-      replacement = `**${selected || 'bold text'}**`;
-      cursorOffset = selected ? replacement.length : 2;
+      document.execCommand('bold', false, null);
     } else if (kind === 'italic') {
-      replacement = `*${selected || 'italic text'}*`;
-      cursorOffset = selected ? replacement.length : 1;
-    } else if (kind === 'code') {
-      replacement = `\`${selected || 'code'}\``;
-      cursorOffset = selected ? replacement.length : 1;
+      document.execCommand('italic', false, null);
     } else if (kind === 'heading') {
-      replacement = `## ${selected || 'Heading'}`;
-      cursorOffset = replacement.length;
-    } else if (kind === 'list') {
-      const lines = (selected || 'Item').split('\n').map((l) => (l.startsWith('- ') ? l : `- ${l}`));
-      replacement = lines.join('\n');
-      cursorOffset = replacement.length;
+      document.execCommand('formatBlock', false, '<h2>');
     } else if (kind === 'quote') {
-      const lines = (selected || 'Quoted text').split('\n').map((l) => (l.startsWith('> ') ? l : `> ${l}`));
-      replacement = lines.join('\n');
-      cursorOffset = replacement.length;
+      document.execCommand('formatBlock', false, '<blockquote>');
+    } else if (kind === 'list') {
+      document.execCommand('insertUnorderedList', false, null);
+    } else if (kind === 'code') {
+      const sel = window.getSelection()?.toString() || 'code';
+      document.execCommand('insertHTML', false, `<code>${sel.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</code>`);
     } else if (kind === 'link') {
       const url = window.prompt('Enter URL (https://...)', 'https://');
       if (!url) return;
-      replacement = `[${selected || 'Link text'}](${url.trim()})`;
-      cursorOffset = replacement.length;
+      const safe = url.trim();
+      if (!safe.startsWith('https://') && !safe.startsWith('http://') && !safe.startsWith('mailto:')) {
+        onNotify?.('error', 'URL must start with https://, http://, or mailto:');
+        return;
+      }
+      document.execCommand('createLink', false, safe);
     }
-
-    const nextBody = compose.body.slice(0, start) + replacement + compose.body.slice(end);
-    setCompose((p) => ({ ...p, body: nextBody }));
-    requestAnimationFrame(() => {
-      el.focus();
-      const pos = start + cursorOffset;
-      el.setSelectionRange(pos, pos);
-    });
+    syncEditorBody();
   };
 
   const handleFilesSelected = async (e) => {
@@ -287,13 +335,17 @@ export function MailPage({ onNotify }) {
     e.target.value = '';
     if (!files.length) return;
 
+    const inlineBytes = getActiveInlineCids(compose.body).reduce(
+      (sum, cid) => sum + (inlineImagesRef.current.get(cid)?.size || 0),
+      0
+    );
     const existingBytes = attachments.reduce((sum, a) => sum + (a.size || 0), 0);
-    let runningBytes = existingBytes;
+    let runningBytes = existingBytes + inlineBytes;
     const added = [];
 
     for (const file of files) {
       if (attachments.length + added.length >= 10) {
-        onNotify?.('error', 'Maximum 10 attachments per email.');
+        onNotify?.('error', 'Maximum 10 file attachments per email.');
         break;
       }
       if (runningBytes + file.size > 10 * 1024 * 1024) {
@@ -328,21 +380,15 @@ export function MailPage({ onNotify }) {
     if (!imageFiles.length) return;
 
     e.preventDefault();
-    const el = composeTextareaRef.current;
-    const start = el?.selectionStart ?? compose.body.length;
-    const end = el?.selectionEnd ?? compose.body.length;
+    const activeCids = getActiveInlineCids(compose.body);
+    let runningBytes =
+      attachments.reduce((sum, a) => sum + (a.size || 0), 0) +
+      activeCids.reduce((sum, cid) => sum + (inlineImagesRef.current.get(cid)?.size || 0), 0);
 
-    let runningBytes = attachments.reduce((sum, a) => sum + (a.size || 0), 0);
-    const added = [];
-    const snippets = [];
-
+    let insertedCount = 0;
     for (const file of imageFiles) {
-      if (attachments.length + added.length >= 10) {
-        onNotify?.('error', 'Maximum 10 attachments per email.');
-        break;
-      }
       if (runningBytes + file.size > 10 * 1024 * 1024) {
-        onNotify?.('error', 'Pasted image exceeds the 10 MB total attachment limit.');
+        onNotify?.('error', 'Pasted image exceeds the 10 MB total email limit.');
         continue;
       }
       const ext = (file.type.split('/')[1] || 'png').replace('jpeg', 'jpg').replace(/[^a-z0-9]/gi, '');
@@ -355,48 +401,68 @@ export function MailPage({ onNotify }) {
         reader.readAsDataURL(file);
       });
       runningBytes += file.size;
-      added.push({
-        id: cid,
-        content_id: cid,
+      inlineImagesRef.current.set(cid, {
+        cid,
         filename,
         content_type: file.type || 'image/png',
         size: file.size,
         content_base64: dataUrl,
       });
-      snippets.push(`\n![${filename}](cid:${cid})\n`);
+
+      const el = composeEditorRef.current;
+      if (el) {
+        el.focus();
+        const imgHtml = `<p><img src="${dataUrl}" data-cid="${cid}" alt="${filename}" style="max-width:100%;height:auto;border-radius:8px;margin:8px 0;display:block;" /></p><p><br></p>`;
+        document.execCommand('insertHTML', false, imgHtml);
+      }
+      insertedCount += 1;
     }
 
-    if (added.length) {
-      setAttachments((prev) => [...prev, ...added]);
-      const inserted = snippets.join('');
-      setCompose((p) => ({
-        ...p,
-        body: p.body.slice(0, start) + inserted + p.body.slice(end),
-      }));
-      onNotify?.('success', `Inserted ${added.length} pasted image(s).`);
+    if (insertedCount > 0) {
+      syncEditorBody();
     }
   };
 
   const handleSendCompose = async (e) => {
     e.preventDefault();
-    if (!compose.to.trim() || !compose.subject.trim() || !compose.body.trim()) return;
+    syncEditorBody();
+    const currentBody = composeEditorRef.current
+      ? Array.from(composeEditorRef.current.childNodes).map(serializeEditorNode).join('').replace(/\n{3,}/g, '\n\n').trim()
+      : compose.body;
+    if (!compose.to.trim() || !compose.subject.trim() || !currentBody) return;
+
+    // Only include inline images that are STILL present in the editor DOM (deleting/cutting removes them!)
+    const activeInline = getActiveInlineCids(currentBody)
+      .map((cid) => inlineImagesRef.current.get(cid))
+      .filter(Boolean)
+      .map(({ filename, content_type, content_base64, cid }) => ({
+        filename,
+        content_type,
+        content_base64,
+        content_id: cid,
+      }));
+
+    const regularAtts = attachments.map(({ filename, content_type, content_base64 }) => ({
+      filename,
+      content_type,
+      content_base64,
+    }));
+
     setSendingCompose(true);
     try {
       const res = await nexusAuth.request('/api/admin/mail/send', {
         method: 'POST',
         body: JSON.stringify({
           ...compose,
-          attachments: attachments.map(({ filename, content_type, content_base64, content_id }) => ({
-            filename,
-            content_type,
-            content_base64,
-            ...(content_id ? { content_id } : {}),
-          })),
+          body: currentBody,
+          attachments: [...activeInline, ...regularAtts],
         }),
       });
       if (res?.success) {
         onNotify?.('success', res.message || `Email sent to ${compose.to.trim()}.`);
         setCompose((p) => ({ ...p, to: '', subject: '', body: 'Hi there,\n\n' }));
+        if (composeEditorRef.current) composeEditorRef.current.innerHTML = '<p>Hi there,</p><p><br></p>';
+        inlineImagesRef.current.clear();
         setAttachments([]);
         loadLogs();
         loadContacts(contactQuery, contactFilter);
@@ -787,15 +853,16 @@ export function MailPage({ onNotify }) {
                   />
                 </div>
               </div>
-              <textarea
-                ref={composeTextareaRef}
-                rows={10}
-                required
+              <div
+                ref={composeEditorRef}
+                contentEditable
+                suppressContentEditableWarning
+                role="textbox"
+                aria-multiline="true"
+                aria-label="Email message body"
+                onInput={syncEditorBody}
                 onPaste={handleComposePaste}
-                className={`${inputClass} leading-relaxed`}
-                value={compose.body}
-                onChange={(e) => setCompose((p) => ({ ...p, body: e.target.value }))}
-                placeholder="Write your message — select text for formatting, or paste screenshots/images directly…"
+                className="w-full min-h-[240px] max-h-[480px] overflow-y-auto px-3.5 py-3 rounded-xl bg-white/[0.04] border border-white/10 text-xs text-slate-100 leading-relaxed focus:outline-none focus:border-[#89ff00]/50 [&_h2]:text-base [&_h2]:font-bold [&_h2]:text-white [&_h2]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:my-2 [&_blockquote]:border-l-2 [&_blockquote]:border-[#89ff00]/60 [&_blockquote]:pl-3 [&_blockquote]:my-2 [&_blockquote]:text-slate-300 [&_code]:font-mono-code [&_code]:bg-white/10 [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:rounded [&_a]:text-[#89ff00] [&_a]:underline [&_p]:mb-2"
               />
 
               {attachments.length > 0 && (
@@ -805,31 +872,12 @@ export function MailPage({ onNotify }) {
                       key={att.id}
                       className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.06] border border-white/15 text-[11px] text-slate-200"
                     >
-                      {att.content_id ? (
-                        <img
-                          src={att.content_base64}
-                          alt={att.filename}
-                          className="w-4 h-4 rounded object-cover"
-                        />
-                      ) : (
-                        <Paperclip className="w-3 h-3 text-[#89ff00]" />
-                      )}
+                      <Paperclip className="w-3 h-3 text-[#89ff00]" />
                       <span className="max-w-[160px] truncate">{att.filename}</span>
                       <span className="text-slate-400">({formatBytes(att.size)})</span>
                       <button
                         type="button"
-                        onClick={() => {
-                          setAttachments((prev) => prev.filter((x) => x.id !== att.id));
-                          if (att.content_id) {
-                            setCompose((p) => ({
-                              ...p,
-                              body: p.body.replace(
-                                new RegExp(`\\n?!\\[[^\\]]*\\]\\(cid:${att.content_id}\\)\\n?`, 'g'),
-                                '\n'
-                              ),
-                            }));
-                          }
-                        }}
+                        onClick={() => setAttachments((prev) => prev.filter((x) => x.id !== att.id))}
                         aria-label={`Remove ${att.filename}`}
                         className="p-0.5 rounded-full hover:bg-white/15 text-slate-400 hover:text-white cursor-pointer"
                       >
@@ -902,7 +950,7 @@ export function MailPage({ onNotify }) {
               </div>
               <button
                 type="button"
-                onClick={() => loadComposePreview(compose, attachments)}
+                onClick={() => loadComposePreview(compose)}
                 disabled={composePreviewLoading}
                 className="liquid-glass-pill inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] text-slate-200 cursor-pointer"
               >
