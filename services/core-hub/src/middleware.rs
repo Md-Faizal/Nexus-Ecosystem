@@ -361,12 +361,12 @@ pub async fn leader_write_forward_middleware(
     let leader_opt = crate::quorum::active_leader(&state, "cluster_leader").await;
 
     if let Some(leader) = leader_opt {
-        if leader.leader_id != state.config.node_name {
+        if !node_id_matches(&state.config.node_name, &leader.leader_id) {
             if let Some((_, leader_url)) = state
                 .config
                 .peer_endpoints
                 .iter()
-                .find(|(id, _)| id == &leader.leader_id)
+                .find(|(id, _)| node_id_matches(id, &leader.leader_id))
             {
                 let pq = req
                     .uri()
@@ -375,9 +375,9 @@ pub async fn leader_write_forward_middleware(
                     .unwrap_or(&path);
                 let target_url = format!("{}{}", leader_url.trim_end_matches('/'), pq);
                 let headers_copy = req.headers().clone();
-                if let Ok(body_bytes) = axum::body::to_bytes(req.into_body(), 4 * 1024 * 1024).await {
+                if let Ok(body_bytes) = axum::body::to_bytes(req.into_body(), 16 * 1024 * 1024).await {
                     let client = reqwest::Client::builder()
-                        .timeout(std::time::Duration::from_secs(10))
+                        .timeout(std::time::Duration::from_secs(30))
                         .build();
                     if let Ok(cli) = client {
                         let mut fwd = cli
@@ -393,8 +393,21 @@ pub async fn leader_write_forward_middleware(
                         if let Ok(resp) = fwd.send().await {
                             let status = StatusCode::from_u16(resp.status().as_u16())
                                 .unwrap_or(StatusCode::BAD_GATEWAY);
+                            let content_type = resp
+                                .headers()
+                                .get(reqwest::header::CONTENT_TYPE)
+                                .and_then(|v| v.to_str().ok())
+                                .map(str::to_string);
                             let resp_bytes = resp.bytes().await.unwrap_or_default();
-                            return (status, resp_bytes).into_response();
+                            return match content_type {
+                                Some(ct) => (
+                                    status,
+                                    [(axum::http::header::CONTENT_TYPE, ct)],
+                                    resp_bytes,
+                                )
+                                    .into_response(),
+                                None => (status, resp_bytes).into_response(),
+                            };
                         }
                     }
                 }
@@ -422,4 +435,41 @@ pub async fn leader_write_forward_middleware(
     }
 
     next.run(req).await
+}
+
+/// Matches a configured short node name (e.g. `"macos"`) against either an exact
+/// leader ID or a runtime node ID of the form `"<os>-<node_name>-<hash>"`
+/// (e.g. `"linux-macos-d5f7ea7a"`).
+fn node_id_matches(name: &str, leader_id: &str) -> bool {
+    let n = name.trim().to_ascii_lowercase();
+    let l = leader_id.trim().to_ascii_lowercase();
+    if n.is_empty() || l.is_empty() {
+        return false;
+    }
+    if n == l {
+        return true;
+    }
+    for prefix in ["linux-", "macos-", "windows-"] {
+        if let Some(rest) = l.strip_prefix(prefix) {
+            if rest == n || rest.starts_with(&format!("{n}-")) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::node_id_matches;
+
+    #[test]
+    fn matches_exact_and_prefixed_leader_ids() {
+        assert!(node_id_matches("macos", "macos"));
+        assert!(node_id_matches("macos", "linux-macos-d5f7ea7a"));
+        assert!(node_id_matches("container-of-souls", "linux-container-of-souls-8aba82b4"));
+        assert!(node_id_matches("prometheus", "linux-prometheus-21727930"));
+        assert!(!node_id_matches("macos", "linux-prometheus-21727930"));
+        assert!(!node_id_matches("mac", "linux-macos-d5f7ea7a"));
+    }
 }
