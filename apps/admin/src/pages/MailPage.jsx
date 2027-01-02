@@ -1,11 +1,19 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Bold,
   CheckCircle2,
+  Code,
   Copy,
   Eye,
+  Heading2,
+  Italic,
+  Link2,
+  List,
   Mail,
+  Paperclip,
   Pencil,
   Plus,
+  Quote,
   RefreshCw,
   Search,
   Send,
@@ -112,6 +120,9 @@ export function MailPage({ onNotify }) {
   const [composePreviewHtml, setComposePreviewHtml] = useState('');
   const [composePreviewLoading, setComposePreviewLoading] = useState(false);
   const [sendingCompose, setSendingCompose] = useState(false);
+  const [attachments, setAttachments] = useState([]);
+  const composeTextareaRef = useRef(null);
+  const fileInputRef = useRef(null);
 
   const hydratedRef = useRef(false);
   const saveTimerRef = useRef(null);
@@ -210,6 +221,95 @@ export function MailPage({ onNotify }) {
     return () => clearTimeout(t);
   }, [sub, compose, loadComposePreview]);
 
+  const formatBytes = (bytes) => {
+    if (!bytes) return '0 B';
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  };
+
+  const applyFormat = (kind) => {
+    const el = composeTextareaRef.current;
+    if (!el) return;
+    const start = el.selectionStart ?? compose.body.length;
+    const end = el.selectionEnd ?? compose.body.length;
+    const selected = compose.body.slice(start, end);
+    let replacement = selected;
+    let cursorOffset = 0;
+
+    if (kind === 'bold') {
+      replacement = `**${selected || 'bold text'}**`;
+      cursorOffset = selected ? replacement.length : 2;
+    } else if (kind === 'italic') {
+      replacement = `*${selected || 'italic text'}*`;
+      cursorOffset = selected ? replacement.length : 1;
+    } else if (kind === 'code') {
+      replacement = `\`${selected || 'code'}\``;
+      cursorOffset = selected ? replacement.length : 1;
+    } else if (kind === 'heading') {
+      replacement = `## ${selected || 'Heading'}`;
+      cursorOffset = replacement.length;
+    } else if (kind === 'list') {
+      const lines = (selected || 'Item').split('\n').map((l) => (l.startsWith('- ') ? l : `- ${l}`));
+      replacement = lines.join('\n');
+      cursorOffset = replacement.length;
+    } else if (kind === 'quote') {
+      const lines = (selected || 'Quoted text').split('\n').map((l) => (l.startsWith('> ') ? l : `> ${l}`));
+      replacement = lines.join('\n');
+      cursorOffset = replacement.length;
+    } else if (kind === 'link') {
+      const url = window.prompt('Enter URL (https://...)', 'https://');
+      if (!url) return;
+      replacement = `[${selected || 'Link text'}](${url.trim()})`;
+      cursorOffset = replacement.length;
+    }
+
+    const nextBody = compose.body.slice(0, start) + replacement + compose.body.slice(end);
+    setCompose((p) => ({ ...p, body: nextBody }));
+    requestAnimationFrame(() => {
+      el.focus();
+      const pos = start + cursorOffset;
+      el.setSelectionRange(pos, pos);
+    });
+  };
+
+  const handleFilesSelected = async (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!files.length) return;
+
+    const existingBytes = attachments.reduce((sum, a) => sum + (a.size || 0), 0);
+    let runningBytes = existingBytes;
+    const added = [];
+
+    for (const file of files) {
+      if (attachments.length + added.length >= 10) {
+        onNotify?.('error', 'Maximum 10 attachments per email.');
+        break;
+      }
+      if (runningBytes + file.size > 10 * 1024 * 1024) {
+        onNotify?.('error', `Skipping ${file.name}: exceeds 10 MB total limit.`);
+        continue;
+      }
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error(`Failed to read ${file.name}`));
+        reader.readAsDataURL(file);
+      });
+      runningBytes += file.size;
+      added.push({
+        id: `${file.name}-${file.size}-${Date.now()}-${Math.random()}`,
+        filename: file.name,
+        content_type: file.type || 'application/octet-stream',
+        size: file.size,
+        content_base64: dataUrl,
+      });
+    }
+
+    if (added.length) setAttachments((prev) => [...prev, ...added]);
+  };
+
   const handleSendCompose = async (e) => {
     e.preventDefault();
     if (!compose.to.trim() || !compose.subject.trim() || !compose.body.trim()) return;
@@ -217,11 +317,19 @@ export function MailPage({ onNotify }) {
     try {
       const res = await nexusAuth.request('/api/admin/mail/send', {
         method: 'POST',
-        body: JSON.stringify(compose),
+        body: JSON.stringify({
+          ...compose,
+          attachments: attachments.map(({ filename, content_type, content_base64 }) => ({
+            filename,
+            content_type,
+            content_base64,
+          })),
+        }),
       });
       if (res?.success) {
         onNotify?.('success', res.message || `Email sent to ${compose.to.trim()}.`);
         setCompose((p) => ({ ...p, to: '', subject: '', body: 'Hi there,\n\n' }));
+        setAttachments([]);
         loadLogs();
         loadContacts(contactQuery, contactFilter);
       } else {
@@ -568,20 +676,81 @@ export function MailPage({ onNotify }) {
               />
             </div>
 
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="text-[11px] font-medium text-slate-400">
-                  Message (supports **bold**, *italic*, `code`, - lists, [text](url), &gt; quote)
-                </label>
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-[11px] font-medium text-slate-400">Message</label>
+                <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-white/[0.04] border border-white/10">
+                  {[
+                    { id: 'bold', label: 'Bold', Icon: Bold },
+                    { id: 'italic', label: 'Italic', Icon: Italic },
+                    { id: 'heading', label: 'Heading', Icon: Heading2 },
+                    { id: 'list', label: 'Bullet List', Icon: List },
+                    { id: 'quote', label: 'Quote', Icon: Quote },
+                    { id: 'code', label: 'Code', Icon: Code },
+                    { id: 'link', label: 'Insert Link', Icon: Link2 },
+                  ].map(({ id, label, Icon }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      title={label}
+                      aria-label={label}
+                      onClick={() => applyFormat(id)}
+                      className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 transition cursor-pointer"
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                    </button>
+                  ))}
+                  <div className="w-px h-4 bg-white/10 mx-0.5" />
+                  <button
+                    type="button"
+                    title="Attach images or files"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] text-slate-200 hover:bg-white/10 transition cursor-pointer"
+                  >
+                    <Paperclip className="w-3.5 h-3.5 text-[#89ff00]" />
+                    Attach
+                  </button>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    multiple
+                    onChange={handleFilesSelected}
+                    className="hidden"
+                  />
+                </div>
               </div>
               <textarea
+                ref={composeTextareaRef}
                 rows={10}
                 required
-                className={`${inputClass} font-mono-code leading-relaxed`}
+                className={`${inputClass} leading-relaxed`}
                 value={compose.body}
                 onChange={(e) => setCompose((p) => ({ ...p, body: e.target.value }))}
-                placeholder="Write your message here…"
+                placeholder="Write your message — select text and click Bold, Italic, Link, etc. above…"
               />
+
+              {attachments.length > 0 && (
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {attachments.map((att) => (
+                    <span
+                      key={att.id}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.06] border border-white/15 text-[11px] text-slate-200"
+                    >
+                      <Paperclip className="w-3 h-3 text-[#89ff00]" />
+                      <span className="max-w-[160px] truncate">{att.filename}</span>
+                      <span className="text-slate-400">({formatBytes(att.size)})</span>
+                      <button
+                        type="button"
+                        onClick={() => setAttachments((prev) => prev.filter((x) => x.id !== att.id))}
+                        aria-label={`Remove ${att.filename}`}
+                        className="p-0.5 rounded-full hover:bg-white/15 text-slate-400 hover:text-white cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

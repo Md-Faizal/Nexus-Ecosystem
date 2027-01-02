@@ -669,3 +669,113 @@ pub async fn send_auto_reply(
     info!("✅ Rust Auto-Responder: Dispatched acknowledgement to {}", to_addr);
     Ok(())
 }
+
+/// Binary attachment for manually composed emails sent from Admin → Mail → Compose.
+#[derive(Debug, Clone)]
+pub struct EmailAttachment {
+    pub filename: String,
+    pub content_type: String,
+    pub data: Vec<u8>,
+}
+
+/// Sends a manually composed email via Stalwart SMTPS (with optional attachments
+/// and without auto-reply suppression headers or forced `Re:` subject prefixes).
+pub async fn send_custom_email(
+    to_addr: &str,
+    from_name: &str,
+    from_email: &str,
+    reply_to: &str,
+    orig_msg_id: Option<&str>,
+    subject: &str,
+    html_body: &str,
+    text_body: &str,
+    attachments: &[EmailAttachment],
+) -> Result<(), String> {
+    let host = std::env::var("AUTO_RESPONDER_SMTP_HOST")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| std::env::var("AUTO_RESPONDER_HOST").ok().filter(|s| !s.trim().is_empty()))
+        .unwrap_or_else(|| "mail.faizal.uk".to_string());
+    let port: u16 = std::env::var("AUTO_RESPONDER_SMTP_PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(465);
+    let user = std::env::var("AUTO_RESPONDER_USER")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| std::env::var("SMTP_USER").ok().filter(|s| !s.trim().is_empty()))
+        .ok_or_else(|| "AUTO_RESPONDER_USER is not configured".to_string())?;
+    let pass = std::env::var("AUTO_RESPONDER_PASS")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| std::env::var("SMTP_PASS").ok().filter(|s| !s.trim().is_empty()))
+        .ok_or_else(|| "AUTO_RESPONDER_PASS is not configured".to_string())?;
+    let tls_sni = std::env::var("AUTO_RESPONDER_TLS_SNI")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| host.clone());
+
+    let tls = TlsParameters::builder(tls_sni)
+        .dangerous_accept_invalid_certs(true)
+        .dangerous_accept_invalid_hostnames(true)
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let transport = AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&host)
+        .port(port)
+        .tls(Tls::Wrapper(tls))
+        .credentials(Credentials::new(user, pass))
+        .build();
+
+    let from_name_clean = if from_name.trim().is_empty() { "Mohammad Faizal" } else { from_name.trim() };
+    let from_email_clean = if from_email.trim().is_empty() { "me@faizal.uk" } else { from_email.trim() };
+    let reply_to_clean = if reply_to.trim().is_empty() { "me@faizal.uk" } else { reply_to.trim() };
+
+    let mut builder = Message::builder()
+        .from(
+            format!("\"{}\" <{}>", from_name_clean, from_email_clean)
+                .parse()
+                .map_err(|e: lettre::address::AddressError| e.to_string())?,
+        )
+        .reply_to(
+            format!("\"{}\" <{}>", from_name_clean, reply_to_clean)
+                .parse()
+                .map_err(|e: lettre::address::AddressError| e.to_string())?,
+        )
+        .to(to_addr
+            .parse()
+            .map_err(|e: lettre::address::AddressError| e.to_string())?)
+        .subject(subject);
+
+    if let Some(msg_id) = orig_msg_id.filter(|s| !s.trim().is_empty()) {
+        builder = builder
+            .header(lettre::message::header::InReplyTo::from(msg_id.to_string()))
+            .header(lettre::message::header::References::from(msg_id.to_string()));
+    }
+
+    let alt = MultiPart::alternative()
+        .singlepart(SinglePart::plain(text_body.to_string()))
+        .singlepart(SinglePart::html(html_body.to_string()));
+
+    let email = if attachments.is_empty() {
+        builder.multipart(alt).map_err(|e| e.to_string())?
+    } else {
+        let mut mixed = MultiPart::mixed().multipart(alt);
+        for att in attachments {
+            let ct = ContentType::parse(&att.content_type)
+                .unwrap_or_else(|_| ContentType::parse("application/octet-stream").expect("valid ct"));
+            mixed = mixed.singlepart(
+                lettre::message::Attachment::new(att.filename.clone()).body(att.data.clone(), ct),
+            );
+        }
+        builder.multipart(mixed).map_err(|e| e.to_string())?
+    };
+
+    transport.send(email).await.map_err(|e| e.to_string())?;
+    info!(
+        "Dispatched custom branded email to {} ({} attachment(s))",
+        to_addr,
+        attachments.len()
+    );
+    Ok(())
+}

@@ -4,14 +4,18 @@
 //! footer (FZ logo + `This email was sent to ...` + footer note + dynamic year +
 //! bottom pixelated bar) with optional pill badge and hero banner slots.
 
-use crate::mailer::send_auto_reply;
+use crate::mailer::{send_custom_email, EmailAttachment};
 use crate::routes::auto_responder_api::load_auto_responder_config;
 use crate::routes::mail_contacts_api::record_incoming_contact;
 use crate::state::SharedState;
 use axum::{extract::State, http::StatusCode, response::IntoResponse, Json};
+use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use chrono::{Datelike, Utc};
 use serde::Deserialize;
 use tracing::{error, info};
+
+const MAX_ATTACHMENTS: usize = 10;
+const MAX_TOTAL_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024; // 10 MiB
 
 fn escape_html(input: &str) -> String {
     input
@@ -256,7 +260,7 @@ pub fn render_branded_email(opts: BrandedEmailOptions<'_>) -> String {
           </tr>
           <tr>
             <td style="width:100%; padding: 0;" align="center">
-              <img src="https://faizal.uk/images/mail/pixelated-bar.png" style="display: block; height: auto; border: 0; width: 100%; transform: scaleY(-1); -webkit-transform: scaleY(-1);" width="600" alt="">
+              <img src="https://faizal.uk/images/mail/pixelated-bar-bottom.png" style="display: block; height: auto; border: 0; width: 100%;" width="600" alt="">
             </td>
           </tr>
         </table>
@@ -277,6 +281,13 @@ pub fn render_branded_email(opts: BrandedEmailOptions<'_>) -> String {
 }
 
 #[derive(Deserialize)]
+pub struct ComposeAttachment {
+    pub filename: String,
+    pub content_type: Option<String>,
+    pub content_base64: String,
+}
+
+#[derive(Deserialize)]
 pub struct ComposeEmailRequest {
     pub to: Option<String>,
     pub subject: Option<String>,
@@ -288,6 +299,7 @@ pub struct ComposeEmailRequest {
     pub footer_note: Option<String>,
     pub from_name: Option<String>,
     pub reply_to_message_id: Option<String>,
+    pub attachments: Option<Vec<ComposeAttachment>>,
 }
 
 /// POST /api/admin/mail/preview
@@ -416,11 +428,70 @@ pub async fn send_composed_email(
         Utc::now().year()
     );
 
-    info!("Admin: sending branded email to '{}' (subject='{}')", to, subject);
+    let raw_attachments = payload.attachments.unwrap_or_default();
+    if raw_attachments.len() > MAX_ATTACHMENTS {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "success": false,
+                "error": format!("Maximum {MAX_ATTACHMENTS} attachments allowed.")
+            })),
+        );
+    }
 
-    match send_auto_reply(
+    let mut attachments: Vec<EmailAttachment> = Vec::with_capacity(raw_attachments.len());
+    let mut total_bytes: usize = 0;
+    for att in raw_attachments {
+        let filename = att.filename.trim().replace(['/', '\\'], "_");
+        if filename.is_empty() {
+            continue;
+        }
+        let b64_clean = att
+            .content_base64
+            .split_once(',')
+            .map(|(_, rest)| rest)
+            .unwrap_or(&att.content_base64)
+            .trim();
+        let data = match B64.decode(b64_clean) {
+            Ok(bytes) => bytes,
+            Err(_) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(serde_json::json!({
+                        "success": false,
+                        "error": format!("Invalid attachment encoding for '{filename}'.")
+                    })),
+                );
+            }
+        };
+        total_bytes = total_bytes.saturating_add(data.len());
+        if total_bytes > MAX_TOTAL_ATTACHMENT_BYTES {
+            return (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                Json(serde_json::json!({
+                    "success": false,
+                    "error": "Total attachment size exceeds 10 MB limit."
+                })),
+            );
+        }
+        attachments.push(EmailAttachment {
+            filename,
+            content_type: att
+                .content_type
+                .unwrap_or_else(|| "application/octet-stream".into()),
+            data,
+        });
+    }
+
+    info!(
+        "Admin: sending branded email to '{}' (subject='{}', attachments={})",
+        to,
+        subject,
+        attachments.len()
+    );
+
+    match send_custom_email(
         &to,
-        "",
         from_name,
         &ar.from_email,
         &ar.reply_to,
@@ -428,6 +499,7 @@ pub async fn send_composed_email(
         &subject,
         &html,
         &text,
+        &attachments,
     )
     .await
     {
