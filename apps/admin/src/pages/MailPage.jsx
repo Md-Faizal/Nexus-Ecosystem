@@ -203,19 +203,20 @@ export function MailPage({ onNotify }) {
   const loadComposePreview = useCallback(async (draft, draftAttachments) => {
     setComposePreviewLoading(true);
     try {
-      const inlineAtts = (draftAttachments || [])
-        .filter((a) => a.content_id)
-        .map(({ filename, content_type, content_base64, content_id }) => ({
-          filename,
-          content_type,
-          content_base64,
-          content_id,
-        }));
+      // Send only text fields to /preview; substitute cid:<id> locally for instant zero-upload preview.
       const res = await nexusAuth.request('/api/admin/mail/preview', {
         method: 'POST',
-        body: JSON.stringify({ ...draft, attachments: inlineAtts }),
+        body: JSON.stringify(draft),
       });
-      if (res?.html) setComposePreviewHtml(res.html);
+      if (res?.html) {
+        let rendered = res.html;
+        for (const att of draftAttachments || []) {
+          if (att.content_id && att.content_base64) {
+            rendered = rendered.replaceAll(`cid:${att.content_id}`, att.content_base64);
+          }
+        }
+        setComposePreviewHtml(rendered);
+      }
     } catch {
       // silent during typing
     } finally {
