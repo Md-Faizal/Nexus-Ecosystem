@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
+  Copy,
   Eye,
   Mail,
   Pencil,
@@ -17,6 +18,7 @@ import { nexusAuth } from '@nexus/auth';
 import { ConfirmButton, EmptyState, SubNavPills, formatDate } from '../components/ui';
 
 const SUB_TABS = [
+  { id: 'compose', label: 'Compose' },
   { id: 'composer', label: 'Acknowledgment' },
   { id: 'contacts', label: 'Contacts' },
   { id: 'filters', label: 'Rules & Filters' },
@@ -96,6 +98,21 @@ export function MailPage({ onNotify }) {
   const [contactForm, setContactForm] = useState(EMPTY_CONTACT_FORM);
   const [savingContact, setSavingContact] = useState(false);
 
+  // Manual Branded Composer state
+  const [compose, setCompose] = useState({
+    to: '',
+    subject: '',
+    from_name: 'Mohammad Faizal',
+    body: 'Hi there,\n\n',
+    show_badge: false,
+    badge_text: 'REPLY',
+    show_hero: false,
+    hero_banner_url: '',
+  });
+  const [composePreviewHtml, setComposePreviewHtml] = useState('');
+  const [composePreviewLoading, setComposePreviewLoading] = useState(false);
+  const [sendingCompose, setSendingCompose] = useState(false);
+
   const hydratedRef = useRef(false);
   const saveTimerRef = useRef(null);
 
@@ -171,6 +188,73 @@ export function MailPage({ onNotify }) {
     }
     return undefined;
   }, [sub, contactQuery, contactFilter, loadContacts]);
+
+  const loadComposePreview = useCallback(async (draft) => {
+    setComposePreviewLoading(true);
+    try {
+      const res = await nexusAuth.request('/api/admin/mail/preview', {
+        method: 'POST',
+        body: JSON.stringify(draft),
+      });
+      if (res?.html) setComposePreviewHtml(res.html);
+    } catch {
+      // silent during typing
+    } finally {
+      setComposePreviewLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (sub !== 'compose') return undefined;
+    const t = setTimeout(() => loadComposePreview(compose), 350);
+    return () => clearTimeout(t);
+  }, [sub, compose, loadComposePreview]);
+
+  const handleSendCompose = async (e) => {
+    e.preventDefault();
+    if (!compose.to.trim() || !compose.subject.trim() || !compose.body.trim()) return;
+    setSendingCompose(true);
+    try {
+      const res = await nexusAuth.request('/api/admin/mail/send', {
+        method: 'POST',
+        body: JSON.stringify(compose),
+      });
+      if (res?.success) {
+        onNotify?.('success', res.message || `Email sent to ${compose.to.trim()}.`);
+        setCompose((p) => ({ ...p, to: '', subject: '', body: 'Hi there,\n\n' }));
+        loadLogs();
+        loadContacts(contactQuery, contactFilter);
+      } else {
+        onNotify?.('error', res?.error || 'Failed to send email.');
+      }
+    } catch (err) {
+      onNotify?.('error', err.message || 'Failed to send email.');
+    } finally {
+      setSendingCompose(false);
+    }
+  };
+
+  const handleCopyComposeHtml = async () => {
+    try {
+      if (!composePreviewHtml) return;
+      await navigator.clipboard.writeText(composePreviewHtml);
+      onNotify?.('success', 'Branded email HTML copied to clipboard.');
+    } catch {
+      onNotify?.('error', 'Clipboard copy failed.');
+    }
+  };
+
+  const handleCopyGmailSignature = async () => {
+    try {
+      const res = await nexusAuth.request('/api/admin/mail/signature');
+      if (res?.html) {
+        await navigator.clipboard.writeText(res.html);
+        onNotify?.('success', 'Gmail signature HTML copied to clipboard.');
+      }
+    } catch (err) {
+      onNotify?.('error', err.message || 'Failed to copy signature.');
+    }
+  };
 
   const persistConfig = useCallback(async (nextConfig, { refreshPreview = true } = {}) => {
     setSaveState('saving');
@@ -413,6 +497,179 @@ export function MailPage({ onNotify }) {
       </section>
 
       <SubNavPills options={SUB_TABS} value={sub} onChange={setSub} />
+
+      {/* TAB 0: BRANDED COMPOSE */}
+      {sub === 'compose' && (
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+          <form onSubmit={handleSendCompose} className="squircle-surface p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                Send Branded Email
+              </h3>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleCopyGmailSignature}
+                  className="liquid-glass-pill inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] text-slate-200 cursor-pointer"
+                >
+                  <Copy className="w-3 h-3" />
+                  Gmail Signature
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCopyComposeHtml}
+                  disabled={!composePreviewHtml}
+                  className="liquid-glass-pill inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] text-slate-200 cursor-pointer disabled:opacity-40"
+                >
+                  <Copy className="w-3 h-3" />
+                  Copy HTML
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className={labelClass}>To</label>
+                <input
+                  type="email"
+                  required
+                  list="mail-contacts-datalist"
+                  className={inputClass}
+                  placeholder="recipient@example.com"
+                  value={compose.to}
+                  onChange={(e) => setCompose((p) => ({ ...p, to: e.target.value }))}
+                />
+                <datalist id="mail-contacts-datalist">
+                  {contacts.filter((c) => !c.is_system).map((c) => (
+                    <option key={c.email} value={c.email}>
+                      {c.name || c.email}
+                    </option>
+                  ))}
+                </datalist>
+              </div>
+              <div>
+                <label className={labelClass}>From name</label>
+                <input
+                  className={inputClass}
+                  value={compose.from_name}
+                  onChange={(e) => setCompose((p) => ({ ...p, from_name: e.target.value }))}
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className={labelClass}>Subject</label>
+              <input
+                required
+                className={inputClass}
+                placeholder="Re: Your message"
+                value={compose.subject}
+                onChange={(e) => setCompose((p) => ({ ...p, subject: e.target.value }))}
+              />
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-[11px] font-medium text-slate-400">
+                  Message (supports **bold**, *italic*, `code`, - lists, [text](url), &gt; quote)
+                </label>
+              </div>
+              <textarea
+                rows={10}
+                required
+                className={`${inputClass} font-mono-code leading-relaxed`}
+                value={compose.body}
+                onChange={(e) => setCompose((p) => ({ ...p, body: e.target.value }))}
+                placeholder="Write your message here…"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="rounded-xl bg-white/[0.03] border border-white/10 p-3 space-y-2">
+                <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={compose.show_badge}
+                    onChange={(e) => setCompose((p) => ({ ...p, show_badge: e.target.checked }))}
+                  />
+                  Show header badge
+                </label>
+                {compose.show_badge && (
+                  <input
+                    className={inputClass}
+                    value={compose.badge_text}
+                    onChange={(e) => setCompose((p) => ({ ...p, badge_text: e.target.value }))}
+                    placeholder="REPLY"
+                  />
+                )}
+              </div>
+              <div className="rounded-xl bg-white/[0.03] border border-white/10 p-3 space-y-2">
+                <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={compose.show_hero}
+                    onChange={(e) => setCompose((p) => ({ ...p, show_hero: e.target.checked }))}
+                  />
+                  Show hero image
+                </label>
+                {compose.show_hero && (
+                  <input
+                    className={inputClass}
+                    value={compose.hero_banner_url}
+                    onChange={(e) => setCompose((p) => ({ ...p, hero_banner_url: e.target.value }))}
+                    placeholder={config.hero_banner_url || 'https://...'}
+                  />
+                )}
+              </div>
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={sendingCompose}
+                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full text-xs font-semibold bg-[#89ff00] text-black hover:bg-[#9eff2c] disabled:opacity-50 cursor-pointer"
+              >
+                <Send className="w-3.5 h-3.5" />
+                {sendingCompose ? 'Sending…' : 'Send Branded Email'}
+              </button>
+            </div>
+          </form>
+
+          <section className="squircle-surface p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Eye className="w-4 h-4 text-[#89ff00]" />
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                  Live Branded Preview
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => loadComposePreview(compose)}
+                disabled={composePreviewLoading}
+                className="liquid-glass-pill inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] text-slate-200 cursor-pointer"
+              >
+                <RefreshCw className={`w-3 h-3 ${composePreviewLoading ? 'animate-spin' : ''}`} />
+                Refresh
+              </button>
+            </div>
+            <div className="rounded-xl overflow-hidden border border-white/10 bg-[#0d0e12]">
+              {composePreviewHtml ? (
+                <iframe
+                  title="Branded compose preview"
+                  sandbox="allow-popups allow-popups-to-escape-sandbox"
+                  srcDoc={composePreviewHtml}
+                  className="w-full h-[540px] bg-white"
+                />
+              ) : (
+                <div className="h-[540px] flex items-center justify-center text-xs text-slate-500">
+                  Loading preview…
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
+      )}
 
       {/* TAB 1: ACKNOWLEDGMENT EDITOR + LIVE PREVIEW */}
       {sub === 'composer' && (

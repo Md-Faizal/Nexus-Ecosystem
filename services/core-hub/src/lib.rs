@@ -283,6 +283,9 @@ pub async fn run_server(config: AppConfig) -> Result<(), Box<dyn std::error::Err
             "/admin/auto-responder/contacts/:email/toggle-reply",
             post(routes::mail_contacts_api::toggle_contact_reply),
         )
+        .route("/admin/mail/preview", post(routes::mail_compose_api::preview_composed_email))
+        .route("/admin/mail/send", post(routes::mail_compose_api::send_composed_email))
+        .route("/admin/mail/signature", get(routes::mail_compose_api::get_gmail_signature))
         .layer(from_fn_with_state(
             state.clone(),
             middleware::require_admin_middleware,
