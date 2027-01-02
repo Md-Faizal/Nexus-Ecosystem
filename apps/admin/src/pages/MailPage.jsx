@@ -1,21 +1,34 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Eye,
   Mail,
+  Pencil,
+  Plus,
   RefreshCw,
-  Save,
+  Search,
   Send,
   Shield,
   Trash2,
+  Users,
+  X,
 } from 'lucide-react';
 import { nexusAuth } from '@nexus/auth';
 import { ConfirmButton, EmptyState, SubNavPills, formatDate } from '../components/ui';
 
 const SUB_TABS = [
   { id: 'composer', label: 'Acknowledgment' },
+  { id: 'contacts', label: 'Contacts' },
   { id: 'filters', label: 'Rules & Filters' },
   { id: 'logs', label: 'Logs & Cooldowns' },
+];
+
+const CONTACT_FILTERS = [
+  { id: 'all', label: 'All' },
+  { id: 'people', label: 'People' },
+  { id: 'system', label: 'System / Ignored' },
+  { id: 'never', label: 'Never Reply' },
+  { id: 'always', label: 'Always Reply' },
 ];
 
 const EMPTY_CONFIG = {
@@ -42,17 +55,65 @@ const EMPTY_CONFIG = {
   footer_note: '',
 };
 
+const EMPTY_CONTACT_FORM = {
+  email: '',
+  name: '',
+  notes: '',
+  tags: '',
+  auto_reply_mode: 'auto',
+};
+
+function modeBadgeClasses(mode) {
+  if (mode === 'always') return 'bg-[#89ff00]/15 border-[#89ff00]/40 text-[#89ff00]';
+  if (mode === 'never') return 'bg-rose-500/15 border-rose-500/35 text-rose-300';
+  return 'bg-white/[0.05] border-white/15 text-slate-300';
+}
+
+function modeLabel(mode) {
+  if (mode === 'always') return 'Always';
+  if (mode === 'never') return 'Never';
+  return 'Auto';
+}
+
 export function MailPage({ onNotify }) {
   const [sub, setSub] = useState('composer');
   const [config, setConfig] = useState(EMPTY_CONFIG);
-  const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
+  const [saveState, setSaveState] = useState('saved'); // 'saved' | 'saving' | 'error'
   const [testing, setTesting] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [testTo, setTestTo] = useState('');
   const [previewHtml, setPreviewHtml] = useState('');
   const [previewLoading, setPreviewLoading] = useState(false);
+  const [logs, setLogs] = useState([]);
+
+  // Contact Book state
+  const [contacts, setContacts] = useState([]);
+  const [contactsLoading, setContactsLoading] = useState(false);
+  const [contactQuery, setContactQuery] = useState('');
+  const [contactFilter, setContactFilter] = useState('all');
+  const [editingContact, setEditingContact] = useState(null); // null | contact object (or { isNew: true })
+  const [contactForm, setContactForm] = useState(EMPTY_CONTACT_FORM);
+  const [savingContact, setSavingContact] = useState(false);
+
+  const hydratedRef = useRef(false);
+  const saveTimerRef = useRef(null);
+
+  const loadPreview = useCallback(async (emailOverride) => {
+    setPreviewLoading(true);
+    try {
+      const targetEmail = (emailOverride ?? testTo).trim() || 'preview@example.com';
+      const html = await nexusAuth.request(
+        `/api/admin/auto-responder/preview-html?email=${encodeURIComponent(targetEmail)}`,
+        { responseType: 'text' }
+      );
+      if (typeof html === 'string') setPreviewHtml(html);
+    } catch (err) {
+      onNotify?.('error', err.message || 'Failed to load preview.');
+    } finally {
+      setPreviewLoading(false);
+    }
+  }, [onNotify, testTo]);
 
   const loadConfig = useCallback(async () => {
     setLoading(true);
@@ -61,7 +122,10 @@ export function MailPage({ onNotify }) {
       if (res?.config) {
         setConfig((prev) => ({ ...prev, ...res.config }));
       }
+      hydratedRef.current = true;
+      setSaveState('saved');
     } catch (err) {
+      setSaveState('error');
       onNotify?.('error', err.message || 'Failed to load auto-responder config.');
     } finally {
       setLoading(false);
@@ -77,56 +141,83 @@ export function MailPage({ onNotify }) {
     }
   }, [onNotify]);
 
-  const loadPreview = useCallback(async () => {
-    setPreviewLoading(true);
+  const loadContacts = useCallback(async (q = contactQuery, filter = contactFilter) => {
+    setContactsLoading(true);
     try {
-      const html = await nexusAuth.request(
-        `/api/admin/auto-responder/preview-html?email=${encodeURIComponent(testTo.trim() || 'preview@example.com')}`,
-        { responseType: 'text' }
-      );
-      if (typeof html === 'string') {
-        setPreviewHtml(html);
-      } else {
-        onNotify?.('error', 'Unexpected preview response format.');
-      }
+      const qs = new URLSearchParams();
+      if (q.trim()) qs.set('q', q.trim());
+      if (filter && filter !== 'all') qs.set('filter', filter);
+      const res = await nexusAuth.request(`/api/admin/auto-responder/contacts?${qs.toString()}`);
+      setContacts(Array.isArray(res?.contacts) ? res.contacts : []);
     } catch (err) {
-      onNotify?.('error', err.message || 'Failed to load preview.');
+      onNotify?.('error', err.message || 'Failed to load contacts.');
     } finally {
-      setPreviewLoading(false);
+      setContactsLoading(false);
     }
-  }, [onNotify, testTo]);
+  }, [contactFilter, contactQuery, onNotify]);
 
   useEffect(() => {
     loadConfig();
     loadLogs();
-    loadPreview();
+    loadPreview('preview@example.com');
+    loadContacts('', 'all');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const updateField = (key, value) => {
-    setConfig((prev) => ({ ...prev, [key]: value }));
-  };
+  useEffect(() => {
+    if (sub === 'contacts') {
+      const t = setTimeout(() => loadContacts(contactQuery, contactFilter), 200);
+      return () => clearTimeout(t);
+    }
+    return undefined;
+  }, [sub, contactQuery, contactFilter, loadContacts]);
 
-  const handleSave = async (e) => {
-    e?.preventDefault();
-    setSaving(true);
+  const persistConfig = useCallback(async (nextConfig, { refreshPreview = true } = {}) => {
+    setSaveState('saving');
     try {
       const settings = {};
-      Object.entries(config).forEach(([k, v]) => {
+      Object.entries(nextConfig).forEach(([k, v]) => {
         settings[`auto_responder_${k}`] = String(v ?? '');
       });
       await nexusAuth.request('/api/admin/auto-responder/config', {
         method: 'POST',
         body: JSON.stringify({ settings }),
       });
-      onNotify?.('success', 'Auto-responder settings saved.');
-      await loadPreview();
+      setSaveState('saved');
+      if (refreshPreview) loadPreview();
     } catch (err) {
-      onNotify?.('error', err.message || 'Failed to save auto-responder settings.');
-    } finally {
-      setSaving(false);
+      setSaveState('error');
+      onNotify?.('error', err.message || 'Auto-save failed.');
     }
+  }, [loadPreview, onNotify]);
+
+  // Debounced auto-save for text/filter fields
+  const updateField = (key, value) => {
+    setConfig((prev) => {
+      const next = { ...prev, [key]: value };
+      if (hydratedRef.current) {
+        if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+        setSaveState('saving');
+        saveTimerRef.current = setTimeout(() => {
+          persistConfig(next);
+        }, 600);
+      }
+      return next;
+    });
   };
+
+  // Immediate save for master ON/OFF toggle
+  const toggleEnabled = () => {
+    const nextEnabled = String(config.enabled).toLowerCase() === 'true' ? 'false' : 'true';
+    const next = { ...config, enabled: nextEnabled };
+    setConfig(next);
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    persistConfig(next, { refreshPreview: false });
+  };
+
+  useEffect(() => () => {
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+  }, []);
 
   const handleSendTest = async (e) => {
     e.preventDefault();
@@ -140,7 +231,7 @@ export function MailPage({ onNotify }) {
       });
       if (res?.success) {
         onNotify?.('success', res.message || `Test auto-reply sent to ${to}.`);
-        await loadLogs();
+        loadLogs();
       } else {
         onNotify?.('error', res?.error || 'Test auto-reply failed.');
       }
@@ -159,11 +250,93 @@ export function MailPage({ onNotify }) {
         body: JSON.stringify(email ? { email } : {}),
       });
       onNotify?.('success', `Cleared ${res?.cleared ?? 0} cooldown record(s).`);
-      await loadLogs();
+      loadLogs();
     } catch (err) {
       onNotify?.('error', err.message || 'Failed to clear cooldown.');
     } finally {
       setClearing(false);
+    }
+  };
+
+  // ── Contact Book Actions ────────────────────────────────────────────────────
+
+  const openAddContact = () => {
+    setContactForm(EMPTY_CONTACT_FORM);
+    setEditingContact({ isNew: true });
+  };
+
+  const openEditContact = (c) => {
+    setContactForm({
+      email: c.email || '',
+      name: c.name || '',
+      notes: c.notes || '',
+      tags: c.tags || '',
+      auto_reply_mode: c.auto_reply_mode || 'auto',
+    });
+    setEditingContact(c);
+  };
+
+  const handleSaveContact = async (e) => {
+    e.preventDefault();
+    setSavingContact(true);
+    try {
+      if (editingContact?.isNew) {
+        await nexusAuth.request('/api/admin/auto-responder/contacts', {
+          method: 'POST',
+          body: JSON.stringify(contactForm),
+        });
+        onNotify?.('success', `Added ${contactForm.email.trim()}.`);
+      } else {
+        await nexusAuth.request(
+          `/api/admin/auto-responder/contacts/${encodeURIComponent(editingContact.email)}`,
+          {
+            method: 'PUT',
+            body: JSON.stringify({
+              name: contactForm.name,
+              notes: contactForm.notes,
+              tags: contactForm.tags,
+              auto_reply_mode: contactForm.auto_reply_mode,
+            }),
+          }
+        );
+        onNotify?.('success', `Updated ${editingContact.email}.`);
+      }
+      setEditingContact(null);
+      loadContacts(contactQuery, contactFilter);
+    } catch (err) {
+      onNotify?.('error', err.message || 'Failed to save contact.');
+    } finally {
+      setSavingContact(false);
+    }
+  };
+
+  const handleToggleContactReply = async (c) => {
+    try {
+      const res = await nexusAuth.request(
+        `/api/admin/auto-responder/contacts/${encodeURIComponent(c.email)}/toggle-reply`,
+        { method: 'POST', body: JSON.stringify({}) }
+      );
+      setContacts((prev) =>
+        prev.map((item) =>
+          item.email === c.email ? { ...item, auto_reply_mode: res.auto_reply_mode } : item
+        )
+      );
+    } catch (err) {
+      onNotify?.('error', err.message || 'Failed to update contact auto-reply mode.');
+    }
+  };
+
+  const handleDeleteContact = async (email) => {
+    try {
+      await nexusAuth.request(
+        `/api/admin/auto-responder/contacts/${encodeURIComponent(email)}`,
+        { method: 'DELETE' }
+      );
+      onNotify?.('success', `Deleted ${email}.`);
+      if (editingContact?.email === email) setEditingContact(null);
+      loadContacts(contactQuery, contactFilter);
+    } catch (err) {
+      onNotify?.('error', err.message || 'Failed to delete contact.');
     }
   };
 
@@ -175,54 +348,78 @@ export function MailPage({ onNotify }) {
 
   return (
     <div className="space-y-4">
-      {/* Header status banner */}
+      {/* Header with simple ON/OFF toggle + auto-save status */}
       <section className="squircle-surface p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div className="flex items-start gap-3">
           <div className="w-10 h-10 rounded-xl bg-[#89ff00]/10 border border-[#89ff00]/25 flex items-center justify-center shrink-0">
             <Mail className="w-5 h-5 text-[#89ff00]" />
           </div>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-sm font-semibold text-white">Auto Mail Acknowledgment</h2>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-white/[0.05] border border-white/10 text-slate-200">
+              <span
+                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] border ${
+                  saveState === 'error'
+                    ? 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+                    : saveState === 'saving'
+                      ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                      : 'bg-white/[0.04] border-white/10 text-slate-300'
+                }`}
+              >
                 <span
-                  className={`w-2 h-2 rounded-full ${isEnabled ? 'bg-[#89ff00] shadow-[0_0_8px_#89ff00]' : 'bg-amber-400'}`}
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    saveState === 'error'
+                      ? 'bg-rose-400'
+                      : saveState === 'saving'
+                        ? 'bg-amber-400 animate-pulse'
+                        : 'bg-[#89ff00]'
+                  }`}
                 />
-                {isEnabled ? 'Active' : 'Paused'}
+                {saveState === 'error' ? 'Save failed' : saveState === 'saving' ? 'Saving…' : 'Auto-saved'}
               </span>
             </div>
             <p className="text-xs text-slate-400 mt-1">
-              Automatically replies to incoming emails via Stalwart IMAP/SMTP with cooldown and bulk suppression.
+              Changes save automatically. Automated/DMARC/system senders are ignored by default.
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => updateField('enabled', isEnabled ? 'false' : 'true')}
-            className="liquid-glass-pill px-4 py-2 rounded-full text-xs font-medium text-slate-100 cursor-pointer"
+
+        <button
+          type="button"
+          role="switch"
+          aria-checked={isEnabled}
+          aria-label="Toggle auto mail acknowledgment"
+          disabled={loading}
+          onClick={toggleEnabled}
+          className={`inline-flex items-center gap-2.5 px-3 py-1.5 rounded-full border transition cursor-pointer shrink-0 disabled:opacity-50 ${
+            isEnabled
+              ? 'bg-[#89ff00]/15 border-[#89ff00]/40 text-white'
+              : 'bg-white/[0.04] border-white/15 text-slate-400'
+          }`}
+        >
+          <span className="text-xs font-semibold">{isEnabled ? 'ON' : 'OFF'}</span>
+          <span
+            className={`relative w-9 h-5 rounded-full transition-colors ${
+              isEnabled ? 'bg-[#89ff00]' : 'bg-white/20'
+            }`}
           >
-            {isEnabled ? 'Pause Responder' : 'Enable Responder'}
-          </button>
-          <button
-            type="button"
-            onClick={handleSave}
-            disabled={saving || loading}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold bg-[#89ff00] text-black hover:bg-[#9eff2c] disabled:opacity-50 cursor-pointer"
-          >
-            <Save className="w-3.5 h-3.5" />
-            {saving ? 'Saving…' : 'Save Changes'}
-          </button>
-        </div>
+            <span
+              className={`absolute top-0.5 w-4 h-4 rounded-full bg-black transition-transform ${
+                isEnabled ? 'left-4.5' : 'left-0.5'
+              }`}
+            />
+          </span>
+        </button>
       </section>
 
       <SubNavPills options={SUB_TABS} value={sub} onChange={setSub} />
 
+      {/* TAB 1: ACKNOWLEDGMENT EDITOR + LIVE PREVIEW */}
       {sub === 'composer' && (
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-          <form onSubmit={handleSave} className="squircle-surface p-5 space-y-4">
+          <div className="squircle-surface p-5 space-y-4">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Sender & Template Copy
+              Sender & Acknowledgment Copy
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
@@ -318,41 +515,6 @@ export function MailPage({ onNotify }) {
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className={labelClass}>Primary CTA label</label>
-                <input
-                  className={inputClass}
-                  value={config.cta_primary_text}
-                  onChange={(e) => updateField('cta_primary_text', e.target.value)}
-                />
-              </div>
-              <div>
-                <label className={labelClass}>Primary CTA URL</label>
-                <input
-                  className={inputClass}
-                  value={config.cta_primary_url}
-                  onChange={(e) => updateField('cta_primary_url', e.target.value)}
-                />
-              </div>
-              <div>
-                <label className={labelClass}>Secondary CTA label</label>
-                <input
-                  className={inputClass}
-                  value={config.cta_secondary_text}
-                  onChange={(e) => updateField('cta_secondary_text', e.target.value)}
-                />
-              </div>
-              <div>
-                <label className={labelClass}>Secondary CTA URL</label>
-                <input
-                  className={inputClass}
-                  value={config.cta_secondary_url}
-                  onChange={(e) => updateField('cta_secondary_url', e.target.value)}
-                />
-              </div>
-            </div>
-
             <div>
               <label className={labelClass}>Footer note</label>
               <input
@@ -361,7 +523,7 @@ export function MailPage({ onNotify }) {
                 onChange={(e) => updateField('footer_note', e.target.value)}
               />
             </div>
-          </form>
+          </div>
 
           <div className="space-y-4">
             <section className="squircle-surface p-5 space-y-3">
@@ -374,7 +536,7 @@ export function MailPage({ onNotify }) {
                 </div>
                 <button
                   type="button"
-                  onClick={loadPreview}
+                  onClick={() => loadPreview()}
                   disabled={previewLoading}
                   className="liquid-glass-pill inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] text-slate-200 cursor-pointer"
                 >
@@ -388,11 +550,11 @@ export function MailPage({ onNotify }) {
                     title="Auto-reply preview"
                     sandbox="allow-popups allow-popups-to-escape-sandbox"
                     srcDoc={previewHtml}
-                    className="w-full h-[460px] bg-white"
+                    className="w-full h-[500px] bg-white"
                   />
                 ) : (
-                  <div className="h-[460px] flex items-center justify-center text-xs text-slate-500">
-                    Save changes and click Refresh to preview the rendered email.
+                  <div className="h-[500px] flex items-center justify-center text-xs text-slate-500">
+                    Loading preview…
                   </div>
                 )}
               </div>
@@ -425,6 +587,225 @@ export function MailPage({ onNotify }) {
         </div>
       )}
 
+      {/* TAB 2: CONTACT BOOK */}
+      {sub === 'contacts' && (
+        <section className="squircle-surface p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Users className="w-4 h-4 text-[#89ff00]" />
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                Mail Contact Book ({contacts.length})
+              </h3>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  value={contactQuery}
+                  onChange={(e) => setContactQuery(e.target.value)}
+                  placeholder="Search email, name, tags…"
+                  className="liquid-glass-pill pl-8 pr-3 py-1.5 rounded-full text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-[#89ff00]/50"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={openAddContact}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[#89ff00] text-black hover:bg-[#9eff2c] cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Add Contact
+              </button>
+            </div>
+          </div>
+
+          <SubNavPills options={CONTACT_FILTERS} value={contactFilter} onChange={setContactFilter} />
+
+          {contactsLoading ? (
+            <div className="py-10 text-center text-xs text-slate-500">Loading contacts…</div>
+          ) : contacts.length === 0 ? (
+            <EmptyState
+              icon={Users}
+              title="No contacts found"
+              description="Every incoming email address is automatically recorded here. You can also add contacts manually."
+            />
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-white/10 text-[11px] uppercase tracking-wider text-slate-500">
+                    <th className="py-2 pr-3">Contact</th>
+                    <th className="py-2 pr-3">Type</th>
+                    <th className="py-2 pr-3">Auto-Reply</th>
+                    <th className="py-2 pr-3">Received / Replied</th>
+                    <th className="py-2 pr-3">Last Seen</th>
+                    <th className="py-2 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/[0.06]">
+                  {contacts.map((c) => (
+                    <tr key={c.email} className="text-slate-300">
+                      <td className="py-2.5 pr-3">
+                        <div className="font-medium text-white">{c.name || c.email}</div>
+                        {c.name && <div className="text-[11px] font-mono-code text-slate-400">{c.email}</div>}
+                        {c.tags && (
+                          <div className="text-[10px] text-[#89ff00]/80 mt-0.5">{c.tags}</div>
+                        )}
+                      </td>
+                      <td className="py-2.5 pr-3">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[11px] border ${
+                            c.is_system
+                              ? 'bg-amber-500/10 border-amber-500/25 text-amber-200'
+                              : 'bg-sky-500/10 border-sky-500/25 text-sky-200'
+                          }`}
+                        >
+                          {c.is_system ? 'System' : 'Person'}
+                        </span>
+                      </td>
+                      <td className="py-2.5 pr-3">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleContactReply(c)}
+                          title="Click to cycle: Auto → Never → Always"
+                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium border cursor-pointer transition ${modeBadgeClasses(c.auto_reply_mode)}`}
+                        >
+                          {modeLabel(c.auto_reply_mode)}
+                        </button>
+                      </td>
+                      <td className="py-2.5 pr-3 font-mono-code text-slate-400">
+                        {c.received_count} / {c.replied_count}
+                      </td>
+                      <td className="py-2.5 pr-3 whitespace-nowrap text-slate-400">
+                        {formatDate(c.last_seen_at)}
+                      </td>
+                      <td className="py-2.5 text-right">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openEditContact(c)}
+                            title="View / Edit"
+                            className="p-1.5 rounded-lg hover:bg-white/10 text-slate-300 hover:text-white cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <ConfirmButton
+                            label="Delete"
+                            confirmLabel="Confirm"
+                            icon={Trash2}
+                            onConfirm={() => handleDeleteContact(c.email)}
+                          />
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {/* Add / View / Edit Contact Drawer Modal */}
+          {editingContact && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+              <form
+                onSubmit={handleSaveContact}
+                className="squircle-surface w-full max-w-md p-5 space-y-4 border border-white/15"
+              >
+                <div className="flex items-center justify-between">
+                  <h4 className="text-sm font-semibold text-white">
+                    {editingContact.isNew ? 'Add Contact' : 'View / Edit Contact'}
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={() => setEditingContact(null)}
+                    className="p-1 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div>
+                  <label className={labelClass}>Email address</label>
+                  <input
+                    type="email"
+                    required
+                    disabled={!editingContact.isNew}
+                    className={`${inputClass} disabled:opacity-60`}
+                    value={contactForm.email}
+                    onChange={(e) => setContactForm((p) => ({ ...p, email: e.target.value }))}
+                  />
+                </div>
+                <div>
+                  <label className={labelClass}>Name</label>
+                  <input
+                    className={inputClass}
+                    value={contactForm.name}
+                    onChange={(e) => setContactForm((p) => ({ ...p, name: e.target.value }))}
+                    placeholder="Optional display name"
+                  />
+                </div>
+                <div>
+                  <label className={labelClass}>Auto-Reply Mode</label>
+                  <select
+                    className={inputClass}
+                    value={contactForm.auto_reply_mode}
+                    onChange={(e) => setContactForm((p) => ({ ...p, auto_reply_mode: e.target.value }))}
+                  >
+                    <option value="auto">Auto (respect rules & cooldown)</option>
+                    <option value="always">Always reply (override rules)</option>
+                    <option value="never">Never reply (ignore sender)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className={labelClass}>Tags (comma-separated)</label>
+                  <input
+                    className={inputClass}
+                    value={contactForm.tags}
+                    onChange={(e) => setContactForm((p) => ({ ...p, tags: e.target.value }))}
+                    placeholder="client, friend, vendor"
+                  />
+                </div>
+                <div>
+                  <label className={labelClass}>Notes</label>
+                  <textarea
+                    rows={3}
+                    className={inputClass}
+                    value={contactForm.notes}
+                    onChange={(e) => setContactForm((p) => ({ ...p, notes: e.target.value }))}
+                  />
+                </div>
+
+                {!editingContact.isNew && (
+                  <div className="rounded-xl bg-white/[0.03] border border-white/10 p-3 text-[11px] text-slate-400 space-y-1">
+                    <div>Received: <span className="text-slate-200">{editingContact.received_count}</span> · Replied: <span className="text-slate-200">{editingContact.replied_count}</span></div>
+                    <div>Last subject: <span className="text-slate-200">{editingContact.last_subject || '—'}</span></div>
+                    <div>Last seen: <span className="text-slate-200">{formatDate(editingContact.last_seen_at)}</span></div>
+                    <div>Last replied: <span className="text-slate-200">{formatDate(editingContact.last_replied_at)}</span></div>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setEditingContact(null)}
+                    className="liquid-glass-pill px-4 py-2 rounded-full text-xs text-slate-300 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingContact}
+                    className="px-4 py-2 rounded-full text-xs font-semibold bg-[#89ff00] text-black hover:bg-[#9eff2c] disabled:opacity-50 cursor-pointer"
+                  >
+                    {savingContact ? 'Saving…' : 'Save Contact'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* TAB 3: RULES & FILTERS */}
       {sub === 'filters' && (
         <section className="squircle-surface p-5 space-y-4">
           <div className="flex items-center gap-2">
@@ -480,13 +861,14 @@ export function MailPage({ onNotify }) {
                 className={inputClass}
                 value={config.blacklist}
                 onChange={(e) => updateField('blacklist', e.target.value)}
-                placeholder="noreply@example.com&#10;newsletter.example.com"
+                placeholder="noreply@example.com&#10;@stalwart.email"
               />
             </div>
           </div>
         </section>
       )}
 
+      {/* TAB 4: LOGS & COOLDOWNS */}
       {sub === 'logs' && (
         <section className="squircle-surface p-5 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">

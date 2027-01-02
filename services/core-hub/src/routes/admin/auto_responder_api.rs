@@ -24,15 +24,15 @@ fn default_config() -> AutoResponderConfig {
         hero_banner_url: "https://faizal.uk/images/mail/hero_aurora_v2.jpg?v=2".into(),
         headline: "Got your message.".into(),
         salutation: "Hi there,".into(),
-        body_paragraph: "Thanks so much for reaching out and taking the time to check out my work. This is a quick automated note to let you know your email landed safely in my inbox.".into(),
+        body_paragraph: "Thanks for reaching out. This is a quick automated note to let you know your email landed safely in my inbox.".into(),
         response_window: "1–2 DAYS".into(),
         callout_message: "I personally read every message and typically reply within 1 to 2 business days.".into(),
-        closing_paragraph: "In the meantime, feel free to browse some of my latest projects and engineering work below.".into(),
-        cta_primary_text: "Explore Portfolio →".into(),
-        cta_primary_url: "https://faizal.uk".into(),
-        cta_secondary_text: "Selected Works".into(),
-        cta_secondary_url: "https://faizal.uk/work".into(),
-        footer_note: "Made with love & curiosity 🤍".into(),
+        closing_paragraph: "No action is needed on your end — I'll follow up directly as soon as I can.".into(),
+        cta_primary_text: "".into(),
+        cta_primary_url: "".into(),
+        cta_secondary_text: "".into(),
+        cta_secondary_url: "".into(),
+        footer_note: "Automated acknowledgment".into(),
     }
 }
 
@@ -84,39 +84,60 @@ pub struct ClearCooldownRequest {
 
 pub async fn load_auto_responder_config(db: &DbPool) -> AutoResponderConfig {
     let defaults = default_config();
-    let conn = db.lock().await;
+    let mut map: HashMap<String, String> = HashMap::new();
 
-    fn get(conn: &rusqlite::Connection, key: &str, default: &str) -> String {
-        conn.query_row(
-            "SELECT value FROM settings WHERE key = ?1",
-            params![key],
-            |r| r.get::<_, String>(0),
+    if crate::turso::is_configured() {
+        if let Ok(res) = crate::turso::execute(
+            "SELECT key, value FROM settings WHERE key LIKE 'auto_responder_%'",
+            vec![],
         )
-        .unwrap_or_else(|_| default.to_string())
+        .await
+        {
+            for row in crate::turso::rows_of(&res) {
+                if let (Some(k), Some(v)) = (crate::turso::cell_str(&row, 0), crate::turso::cell_str(&row, 1)) {
+                    map.insert(k, v);
+                }
+            }
+        }
     }
 
+    if map.is_empty() {
+        let conn = db.lock().await;
+        if let Ok(mut stmt) = conn.prepare("SELECT key, value FROM settings WHERE key LIKE 'auto_responder_%'") {
+            if let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) {
+                for row in rows.flatten() {
+                    map.insert(row.0, row.1);
+                }
+            }
+        };
+    }
+
+    let get = |key: &str, default: &str| -> String {
+        map.get(key).cloned().unwrap_or_else(|| default.to_string())
+    };
+
     AutoResponderConfig {
-        enabled: get(&conn, "auto_responder_enabled", &defaults.enabled),
-        cooldown_days: get(&conn, "auto_responder_cooldown_days", &defaults.cooldown_days),
-        suppress_self: get(&conn, "auto_responder_suppress_self", &defaults.suppress_self),
-        suppress_bulk: get(&conn, "auto_responder_suppress_bulk", &defaults.suppress_bulk),
-        whitelist: get(&conn, "auto_responder_whitelist", &defaults.whitelist),
-        blacklist: get(&conn, "auto_responder_blacklist", &defaults.blacklist),
-        from_name: get(&conn, "auto_responder_from_name", &defaults.from_name),
-        from_email: get(&conn, "auto_responder_from_email", &defaults.from_email),
-        reply_to: get(&conn, "auto_responder_reply_to", &defaults.reply_to),
-        hero_banner_url: get(&conn, "auto_responder_hero_banner_url", &defaults.hero_banner_url),
-        headline: get(&conn, "auto_responder_headline", &defaults.headline),
-        salutation: get(&conn, "auto_responder_salutation", &defaults.salutation),
-        body_paragraph: get(&conn, "auto_responder_body_paragraph", &defaults.body_paragraph),
-        response_window: get(&conn, "auto_responder_response_window", &defaults.response_window),
-        callout_message: get(&conn, "auto_responder_callout_message", &defaults.callout_message),
-        closing_paragraph: get(&conn, "auto_responder_closing_paragraph", &defaults.closing_paragraph),
-        cta_primary_text: get(&conn, "auto_responder_cta_primary_text", &defaults.cta_primary_text),
-        cta_primary_url: get(&conn, "auto_responder_cta_primary_url", &defaults.cta_primary_url),
-        cta_secondary_text: get(&conn, "auto_responder_cta_secondary_text", &defaults.cta_secondary_text),
-        cta_secondary_url: get(&conn, "auto_responder_cta_secondary_url", &defaults.cta_secondary_url),
-        footer_note: get(&conn, "auto_responder_footer_note", &defaults.footer_note),
+        enabled: get("auto_responder_enabled", &defaults.enabled),
+        cooldown_days: get("auto_responder_cooldown_days", &defaults.cooldown_days),
+        suppress_self: get("auto_responder_suppress_self", &defaults.suppress_self),
+        suppress_bulk: get("auto_responder_suppress_bulk", &defaults.suppress_bulk),
+        whitelist: get("auto_responder_whitelist", &defaults.whitelist),
+        blacklist: get("auto_responder_blacklist", &defaults.blacklist),
+        from_name: get("auto_responder_from_name", &defaults.from_name),
+        from_email: get("auto_responder_from_email", &defaults.from_email),
+        reply_to: get("auto_responder_reply_to", &defaults.reply_to),
+        hero_banner_url: get("auto_responder_hero_banner_url", &defaults.hero_banner_url),
+        headline: get("auto_responder_headline", &defaults.headline),
+        salutation: get("auto_responder_salutation", &defaults.salutation),
+        body_paragraph: get("auto_responder_body_paragraph", &defaults.body_paragraph),
+        response_window: get("auto_responder_response_window", &defaults.response_window),
+        callout_message: get("auto_responder_callout_message", &defaults.callout_message),
+        closing_paragraph: get("auto_responder_closing_paragraph", &defaults.closing_paragraph),
+        cta_primary_text: get("auto_responder_cta_primary_text", &defaults.cta_primary_text),
+        cta_primary_url: get("auto_responder_cta_primary_url", &defaults.cta_primary_url),
+        cta_secondary_text: get("auto_responder_cta_secondary_text", &defaults.cta_secondary_text),
+        cta_secondary_url: get("auto_responder_cta_secondary_url", &defaults.cta_secondary_url),
+        footer_note: get("auto_responder_footer_note", &defaults.footer_note),
     }
 }
 
@@ -196,6 +217,7 @@ fn apply_substitutions(html: &str, config: &AutoResponderConfig, recipient_email
     out = out.replace("{{cta_secondary_url}}", &config.cta_secondary_url);
     out = out.replace("{{footer_note}}", &config.footer_note);
     out = out.replace("{{hero_banner_url}}", &config.hero_banner_url);
+    out = out.replace("{{current_year}}", &chrono::Datelike::year(&chrono::Utc::now()).to_string());
 
     out
 }
@@ -213,7 +235,10 @@ fn apply_txt_substitutions(txt: &str, config: &AutoResponderConfig, recipient_em
     out = out.replace("{{salutation}}", &config.salutation);
     out = out.replace("{{body_paragraph}}", &config.body_paragraph);
     out = out.replace("{{response_window}}", &config.response_window);
+    out = out.replace("{{callout_message}}", &config.callout_message);
+    out = out.replace("{{closing_paragraph}}", &config.closing_paragraph);
     out = out.replace("{{footer_note}}", &config.footer_note);
+    out = out.replace("{{current_year}}", &chrono::Datelike::year(&chrono::Utc::now()).to_string());
     out
 }
 

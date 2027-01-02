@@ -411,6 +411,23 @@ fn init_schema(conn: &Connection) -> Result<()> {
 
         CREATE INDEX IF NOT EXISTS idx_responder_sender ON mail_responder_cooldown(sender_email);
 
+        -- Mail Contact Book (auto-recorded senders + per-contact auto-reply overrides)
+        CREATE TABLE IF NOT EXISTS mail_contacts (
+            email TEXT PRIMARY KEY,
+            name TEXT NOT NULL DEFAULT '',
+            notes TEXT NOT NULL DEFAULT '',
+            tags TEXT NOT NULL DEFAULT '',
+            auto_reply_mode TEXT NOT NULL DEFAULT 'auto',
+            is_system INTEGER NOT NULL DEFAULT 0,
+            received_count INTEGER NOT NULL DEFAULT 0,
+            replied_count INTEGER NOT NULL DEFAULT 0,
+            last_subject TEXT NOT NULL DEFAULT '',
+            last_seen_at TEXT,
+            last_replied_at TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+
         -- Unified Nexus Store Catalog (Docker + SQLite Workloads)
         CREATE TABLE IF NOT EXISTS store_apps (
             id TEXT PRIMARY KEY,

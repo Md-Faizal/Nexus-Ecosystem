@@ -270,6 +270,19 @@ pub async fn run_server(config: AppConfig) -> Result<(), Box<dyn std::error::Err
         .route("/admin/auto-responder/test", post(routes::auto_responder_api::send_test))
         .route("/admin/auto-responder/logs", get(routes::auto_responder_api::get_logs))
         .route("/admin/auto-responder/clear-cooldown", post(routes::auto_responder_api::clear_cooldown))
+        .route(
+            "/admin/auto-responder/contacts",
+            get(routes::mail_contacts_api::list_contacts).post(routes::mail_contacts_api::create_contact),
+        )
+        .route(
+            "/admin/auto-responder/contacts/:email",
+            axum::routing::put(routes::mail_contacts_api::update_contact)
+                .delete(routes::mail_contacts_api::delete_contact),
+        )
+        .route(
+            "/admin/auto-responder/contacts/:email/toggle-reply",
+            post(routes::mail_contacts_api::toggle_contact_reply),
+        )
         .layer(from_fn_with_state(
             state.clone(),
             middleware::require_admin_middleware,

@@ -259,6 +259,15 @@ async fn check_inbox_and_reply(
             continue;
         }
 
+        // Auto-record every incoming sender in the Contact Book
+        crate::routes::mail_contacts_api::record_incoming_contact(
+            &state.db,
+            &sender_email,
+            &sender_name,
+            &subject,
+        )
+        .await;
+
         // Check Suppression
         let (suppressed, reason) = evaluate_suppression(&headers, &sender_email, state, &ar_config).await;
         if suppressed {
@@ -308,6 +317,7 @@ async fn check_inbox_and_reply(
         {
             Ok(_) => {
                 let _ = record_mail_responder_reply(&state.db, &sender_email).await;
+                crate::routes::mail_contacts_api::record_contact_replied(&state.db, &sender_email).await;
                 let _ = log_mail_responder_event(
                     &state.db,
                     &msg_id,
@@ -396,6 +406,16 @@ async fn evaluate_suppression(
 ) -> (bool, &'static str) {
     let sender_lower = sender.to_lowercase();
 
+    // -1. Contact Book per-contact override (highest priority)
+    match crate::routes::mail_contacts_api::get_contact_reply_mode(&state.db, &sender_lower)
+        .await
+        .as_deref()
+    {
+        Some("never") => return (true, "Disabled via Contact Book setting"),
+        Some("always") => return (false, "Approved (Contact Book override)"),
+        _ => {}
+    }
+
     // 0. Never Auto-Reply List (Exclusions)
     for entry in ar_config.blacklist.split(|c| c == ',' || c == '\n' || c == ';') {
         let trimmed = entry.trim().to_lowercase();
@@ -432,21 +452,9 @@ async fn evaluate_suppression(
         }
     }
 
-    // 3. Drop common automated bot patterns
-    for pattern in &[
-        "noreply",
-        "no-reply",
-        "mailer-daemon",
-        "postmaster",
-        "bounce",
-        "notifications",
-        "cron",
-        "reports",
-        "alerts",
-    ] {
-        if sender_lower.contains(pattern) {
-            return (true, "Automated or system notification sender");
-        }
+    // 3. Drop common automated / DMARC / bounce / system bot patterns
+    if crate::routes::mail_contacts_api::is_automated_sender(&sender_lower) {
+        return (true, "Automated or system notification sender");
     }
 
     // 4. RFC 3834 Loop Prevention & Bulk Suppression
