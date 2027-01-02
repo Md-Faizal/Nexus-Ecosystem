@@ -216,7 +216,7 @@ export function MailPage({ onNotify }) {
         </div>
       </section>
 
-      <SubNavPills items={SUB_TABS} value={sub} onChange={setSub} />
+      <SubNavPills options={SUB_TABS} value={sub} onChange={setSub} />
 
       {sub === 'composer' && (
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
