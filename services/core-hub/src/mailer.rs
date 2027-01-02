@@ -683,7 +683,9 @@ pub struct EmailAttachment {
 /// Sends a manually composed email via Stalwart SMTPS (with optional attachments
 /// and without auto-reply suppression headers or forced `Re:` subject prefixes).
 pub async fn send_custom_email(
-    to_addr: &str,
+    to_addrs: &[String],
+    cc_addrs: &[String],
+    bcc_addrs: &[String],
     from_name: &str,
     from_email: &str,
     reply_to: &str,
@@ -744,10 +746,23 @@ pub async fn send_custom_email(
                 .parse()
                 .map_err(|e: lettre::address::AddressError| e.to_string())?,
         )
-        .to(to_addr
-            .parse()
-            .map_err(|e: lettre::address::AddressError| e.to_string())?)
         .subject(subject);
+
+    for addr in to_addrs {
+        builder = builder.to(addr
+            .parse()
+            .map_err(|e: lettre::address::AddressError| format!("Invalid To address '{addr}': {e}"))?);
+    }
+    for addr in cc_addrs {
+        builder = builder.cc(addr
+            .parse()
+            .map_err(|e: lettre::address::AddressError| format!("Invalid Cc address '{addr}': {e}"))?);
+    }
+    for addr in bcc_addrs {
+        builder = builder.bcc(addr
+            .parse()
+            .map_err(|e: lettre::address::AddressError| format!("Invalid Bcc address '{addr}': {e}"))?);
+    }
 
     if let Some(msg_id) = orig_msg_id.filter(|s| !s.trim().is_empty()) {
         builder = builder
@@ -794,8 +809,10 @@ pub async fn send_custom_email(
 
     transport.send(email).await.map_err(|e| e.to_string())?;
     info!(
-        "Dispatched custom branded email to {} ({} attachment(s))",
-        to_addr,
+        "Dispatched custom branded email to {:?} (cc={}, bcc={}, {} attachment(s))",
+        to_addrs,
+        cc_addrs.len(),
+        bcc_addrs.len(),
         attachments.len()
     );
     Ok(())

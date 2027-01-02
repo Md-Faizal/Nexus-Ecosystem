@@ -9,16 +9,22 @@ import {
   Italic,
   Link2,
   List,
+  ListOrdered,
   Mail,
   Paperclip,
   Pencil,
   Plus,
   Quote,
+  Redo2,
   RefreshCw,
+  RemoveFormatting,
   Search,
   Send,
   Shield,
+  Strikethrough,
   Trash2,
+  Underline,
+  Undo2,
   Users,
   X,
 } from 'lucide-react';
@@ -109,6 +115,9 @@ export function MailPage({ onNotify }) {
   // Manual Branded Composer state
   const [compose, setCompose] = useState({
     to: '',
+    cc: '',
+    bcc: '',
+    reply_to: '',
     subject: '',
     from_name: 'Mohammad Faizal',
     body: 'Hi there,\n\n',
@@ -117,6 +126,9 @@ export function MailPage({ onNotify }) {
     show_hero: false,
     hero_banner_url: '',
   });
+  const [showCc, setShowCc] = useState(false);
+  const [showBcc, setShowBcc] = useState(false);
+  const [showReplyTo, setShowReplyTo] = useState(false);
   const [composePreviewHtml, setComposePreviewHtml] = useState('');
   const [composePreviewLoading, setComposePreviewLoading] = useState(false);
   const [sendingCompose, setSendingCompose] = useState(false);
@@ -269,6 +281,8 @@ export function MailPage({ onNotify }) {
     const inner = Array.from(node.childNodes).map(serializeEditorNode).join('');
     if (tag === 'strong' || tag === 'b') return inner ? `**${inner}**` : '';
     if (tag === 'em' || tag === 'i') return inner ? `*${inner}*` : '';
+    if (tag === 'u') return inner ? `__${inner}__` : '';
+    if (tag === 's' || tag === 'strike' || tag === 'del') return inner ? `~~${inner}~~` : '';
     if (tag === 'code') return inner ? `\`${inner}\`` : '';
     if (tag === 'a') {
       const href = node.getAttribute('href') || '';
@@ -304,16 +318,28 @@ export function MailPage({ onNotify }) {
     const el = composeEditorRef.current;
     if (!el) return;
     el.focus();
-    if (kind === 'bold') {
+    if (kind === 'undo') {
+      document.execCommand('undo', false, null);
+    } else if (kind === 'redo') {
+      document.execCommand('redo', false, null);
+    } else if (kind === 'bold') {
       document.execCommand('bold', false, null);
     } else if (kind === 'italic') {
       document.execCommand('italic', false, null);
+    } else if (kind === 'underline') {
+      document.execCommand('underline', false, null);
+    } else if (kind === 'strike') {
+      document.execCommand('strikeThrough', false, null);
     } else if (kind === 'heading') {
       document.execCommand('formatBlock', false, '<h2>');
     } else if (kind === 'quote') {
       document.execCommand('formatBlock', false, '<blockquote>');
     } else if (kind === 'list') {
       document.execCommand('insertUnorderedList', false, null);
+    } else if (kind === 'ordered') {
+      document.execCommand('insertOrderedList', false, null);
+    } else if (kind === 'clear') {
+      document.execCommand('removeFormat', false, null);
     } else if (kind === 'code') {
       const sel = window.getSelection()?.toString() || 'code';
       document.execCommand('insertHTML', false, `<code>${sel.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</code>`);
@@ -769,34 +795,102 @@ export function MailPage({ onNotify }) {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className={labelClass}>To</label>
-                <input
-                  type="email"
-                  required
-                  list="mail-contacts-datalist"
-                  className={inputClass}
-                  placeholder="recipient@example.com"
-                  value={compose.to}
-                  onChange={(e) => setCompose((p) => ({ ...p, to: e.target.value }))}
-                />
-                <datalist id="mail-contacts-datalist">
-                  {contacts.filter((c) => !c.is_system).map((c) => (
-                    <option key={c.email} value={c.email}>
-                      {c.name || c.email}
-                    </option>
-                  ))}
-                </datalist>
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-[11px] font-medium text-slate-400">To (comma-separated)</label>
+                    <div className="flex items-center gap-2 text-[11px] text-slate-400">
+                      <button
+                        type="button"
+                        onClick={() => setShowCc((v) => !v)}
+                        className={`hover:text-white cursor-pointer ${showCc ? 'text-[#89ff00]' : ''}`}
+                      >
+                        Cc
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowBcc((v) => !v)}
+                        className={`hover:text-white cursor-pointer ${showBcc ? 'text-[#89ff00]' : ''}`}
+                      >
+                        Bcc
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowReplyTo((v) => !v)}
+                        className={`hover:text-white cursor-pointer ${showReplyTo ? 'text-[#89ff00]' : ''}`}
+                      >
+                        Reply-To
+                      </button>
+                    </div>
+                  </div>
+                  <input
+                    type="text"
+                    required
+                    list="mail-contacts-datalist"
+                    className={inputClass}
+                    placeholder="recipient@example.com, other@example.com"
+                    value={compose.to}
+                    onChange={(e) => setCompose((p) => ({ ...p, to: e.target.value }))}
+                  />
+                  <datalist id="mail-contacts-datalist">
+                    {contacts.filter((c) => !c.is_system).map((c) => (
+                      <option key={c.email} value={c.email}>
+                        {c.name || c.email}
+                      </option>
+                    ))}
+                  </datalist>
+                </div>
+                <div>
+                  <label className={labelClass}>From name</label>
+                  <input
+                    className={inputClass}
+                    value={compose.from_name}
+                    onChange={(e) => setCompose((p) => ({ ...p, from_name: e.target.value }))}
+                  />
+                </div>
               </div>
-              <div>
-                <label className={labelClass}>From name</label>
-                <input
-                  className={inputClass}
-                  value={compose.from_name}
-                  onChange={(e) => setCompose((p) => ({ ...p, from_name: e.target.value }))}
-                />
-              </div>
+
+              {showCc && (
+                <div>
+                  <label className={labelClass}>Cc (comma-separated)</label>
+                  <input
+                    type="text"
+                    list="mail-contacts-datalist"
+                    className={inputClass}
+                    placeholder="cc@example.com"
+                    value={compose.cc}
+                    onChange={(e) => setCompose((p) => ({ ...p, cc: e.target.value }))}
+                  />
+                </div>
+              )}
+
+              {showBcc && (
+                <div>
+                  <label className={labelClass}>Bcc (comma-separated)</label>
+                  <input
+                    type="text"
+                    list="mail-contacts-datalist"
+                    className={inputClass}
+                    placeholder="bcc@example.com"
+                    value={compose.bcc}
+                    onChange={(e) => setCompose((p) => ({ ...p, bcc: e.target.value }))}
+                  />
+                </div>
+              )}
+
+              {showReplyTo && (
+                <div>
+                  <label className={labelClass}>Reply-To (optional override)</label>
+                  <input
+                    type="email"
+                    className={inputClass}
+                    placeholder={config.reply_to || 'me@faizal.uk'}
+                    value={compose.reply_to}
+                    onChange={(e) => setCompose((p) => ({ ...p, reply_to: e.target.value }))}
+                  />
+                </div>
+              )}
             </div>
 
             <div>
@@ -815,13 +909,19 @@ export function MailPage({ onNotify }) {
                 <label className="text-[11px] font-medium text-slate-400">Message</label>
                 <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-white/[0.04] border border-white/10">
                   {[
+                    { id: 'undo', label: 'Undo', Icon: Undo2 },
+                    { id: 'redo', label: 'Redo', Icon: Redo2 },
                     { id: 'bold', label: 'Bold', Icon: Bold },
                     { id: 'italic', label: 'Italic', Icon: Italic },
+                    { id: 'underline', label: 'Underline', Icon: Underline },
+                    { id: 'strike', label: 'Strikethrough', Icon: Strikethrough },
                     { id: 'heading', label: 'Heading', Icon: Heading2 },
                     { id: 'list', label: 'Bullet List', Icon: List },
+                    { id: 'ordered', label: 'Numbered List', Icon: ListOrdered },
                     { id: 'quote', label: 'Quote', Icon: Quote },
                     { id: 'code', label: 'Code', Icon: Code },
                     { id: 'link', label: 'Insert Link', Icon: Link2 },
+                    { id: 'clear', label: 'Clear Formatting', Icon: RemoveFormatting },
                   ].map(({ id, label, Icon }) => (
                     <button
                       key={id}
@@ -928,7 +1028,29 @@ export function MailPage({ onNotify }) {
               </div>
             </div>
 
-            <div className="flex justify-end">
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setCompose((p) => ({
+                    ...p,
+                    to: '',
+                    cc: '',
+                    bcc: '',
+                    reply_to: '',
+                    subject: '',
+                    body: 'Hi there,\n\n',
+                  }));
+                  if (composeEditorRef.current) composeEditorRef.current.innerHTML = '<p>Hi there,</p><p><br></p>';
+                  inlineImagesRef.current.clear();
+                  setAttachments([]);
+                  onNotify?.('info', 'Draft cleared.');
+                }}
+                className="liquid-glass-pill inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs text-slate-300 hover:text-rose-300 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Discard
+              </button>
               <button
                 type="submit"
                 disabled={sendingCompose}

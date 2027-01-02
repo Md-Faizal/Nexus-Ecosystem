@@ -152,6 +152,10 @@ fn render_inline(input: &str) -> String {
 
     // Inline **bold**
     s = replace_delimited(&s, "**", "<strong style=\"color: #111111; font-weight: 700;\">", "</strong>");
+    // Inline __underline__
+    s = replace_delimited(&s, "__", "<u>", "</u>");
+    // Inline ~~strikethrough~~
+    s = replace_delimited(&s, "~~", "<s>", "</s>");
     // Inline *italic*
     s = replace_delimited(&s, "*", "<em>", "</em>");
     // Inline `code`
@@ -289,7 +293,7 @@ pub fn render_branded_email(opts: BrandedEmailOptions<'_>) -> String {
           </tr>
           <tr>
             <td style="width:100%; padding: 0;" align="center">
-              <img src="https://faizal.uk/images/mail/pixelated-bar-bottom.png" style="display: block; height: auto; border: 0; width: 100%;" width="600" alt="">
+              <img src="https://faizal.uk/images/mail/pixelated-bar-bottom.png?v=2" style="display: block; height: auto; border: 0; width: 100%;" width="600" alt="">
             </td>
           </tr>
         </table>
@@ -320,6 +324,9 @@ pub struct ComposeAttachment {
 #[derive(Deserialize)]
 pub struct ComposeEmailRequest {
     pub to: Option<String>,
+    pub cc: Option<String>,
+    pub bcc: Option<String>,
+    pub reply_to: Option<String>,
     pub subject: Option<String>,
     pub body: Option<String>,
     pub badge_text: Option<String>,
@@ -330,6 +337,14 @@ pub struct ComposeEmailRequest {
     pub from_name: Option<String>,
     pub reply_to_message_id: Option<String>,
     pub attachments: Option<Vec<ComposeAttachment>>,
+}
+
+fn parse_email_list(raw: Option<&str>) -> Vec<String> {
+    raw.unwrap_or("")
+        .split(|c| c == ',' || c == ';')
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| !s.is_empty() && s.contains('@'))
+        .collect()
 }
 
 /// POST /api/admin/mail/preview
@@ -406,16 +421,19 @@ pub async fn send_composed_email(
     State(state): State<SharedState>,
     Json(payload): Json<ComposeEmailRequest>,
 ) -> impl IntoResponse {
-    let to = payload.to.as_deref().unwrap_or("").trim().to_lowercase();
+    let to_list = parse_email_list(payload.to.as_deref());
+    let cc_list = parse_email_list(payload.cc.as_deref());
+    let bcc_list = parse_email_list(payload.bcc.as_deref());
     let subject = payload.subject.as_deref().unwrap_or("").trim().to_string();
     let raw_body = payload.body.as_deref().unwrap_or("").trim().to_string();
 
-    if to.is_empty() || !to.contains('@') {
+    if to_list.is_empty() {
         return (
             StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "success": false, "error": "Valid recipient email is required." })),
+            Json(serde_json::json!({ "success": false, "error": "At least one valid To email is required." })),
         );
     }
+    let primary_to = to_list[0].clone();
     if subject.is_empty() {
         return (
             StatusCode::BAD_REQUEST,
@@ -458,17 +476,24 @@ pub async fn send_composed_email(
         .filter(|s| !s.is_empty())
         .unwrap_or("Mohammad Faizal");
 
+    let reply_to = payload
+        .reply_to
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| s.contains('@'))
+        .unwrap_or(&ar.reply_to);
+
     let html = render_branded_email(BrandedEmailOptions {
         title: &subject,
         preheader: raw_body.lines().next().unwrap_or(&subject),
         badge_text: badge,
         hero_banner_url: hero,
         body_html: &body_html,
-        recipient_email: &to,
+        recipient_email: &primary_to,
         footer_note,
     });
     let text = format!(
-        "{raw_body}\n\n---\nThis email was sent to {to} · {footer_note}\n© {} Mohammad Faizal. All rights reserved.",
+        "{raw_body}\n\n---\nThis email was sent to {primary_to} · {footer_note}\n© {} Mohammad Faizal. All rights reserved.",
         Utc::now().year()
     );
 
@@ -532,17 +557,21 @@ pub async fn send_composed_email(
     }
 
     info!(
-        "Admin: sending branded email to '{}' (subject='{}', attachments={})",
-        to,
+        "Admin: sending branded email to {:?} (cc={}, bcc={}, subject='{}', attachments={})",
+        to_list,
+        cc_list.len(),
+        bcc_list.len(),
         subject,
         attachments.len()
     );
 
     match send_custom_email(
-        &to,
+        &to_list,
+        &cc_list,
+        &bcc_list,
         from_name,
         &ar.from_email,
-        &ar.reply_to,
+        reply_to,
         payload.reply_to_message_id.as_deref(),
         &subject,
         &html,
@@ -552,22 +581,27 @@ pub async fn send_composed_email(
     .await
     {
         Ok(()) => {
-            record_incoming_contact(&state.db, &to, "", &subject).await;
+            for addr in to_list.iter().chain(cc_list.iter()).chain(bcc_list.iter()) {
+                record_incoming_contact(&state.db, addr, "", &subject).await;
+            }
             let _ = crate::db::log_mail_responder_event(
                 &state.db,
                 payload.reply_to_message_id.as_deref().unwrap_or(""),
-                &to,
+                &to_list.join(", "),
                 &subject,
                 "MANUAL_SENT",
             )
             .await;
             (
                 StatusCode::OK,
-                Json(serde_json::json!({ "success": true, "message": format!("Sent to {to}.") })),
+                Json(serde_json::json!({
+                    "success": true,
+                    "message": format!("Sent to {}.", to_list.join(", "))
+                })),
             )
         }
         Err(e) => {
-            error!("Admin manual email send failed for '{}': {}", to, e);
+            error!("Admin manual email send failed for {:?}: {}", to_list, e);
             (
                 StatusCode::BAD_GATEWAY,
                 Json(serde_json::json!({ "success": false, "error": e })),
